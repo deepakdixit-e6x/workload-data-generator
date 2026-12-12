@@ -1,0 +1,3377 @@
+{
+ "$comment": "workload-data-generator.plan/1.0",
+ "$defs": {
+  "Binary": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "binary",
+     "title": "Kind",
+     "type": "string"
+    },
+    "length": {
+     "$ref": "#/$defs/Length"
+    }
+   },
+   "required": [
+    "kind",
+    "length"
+   ],
+   "title": "Binary",
+   "type": "object"
+  },
+  "Bool": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "bool",
+     "title": "Kind",
+     "type": "string"
+    },
+    "p_true": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "P True",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "p_true"
+   ],
+   "title": "Bool",
+   "type": "object"
+  },
+  "CalendarPart": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "calendar_part",
+     "title": "Kind",
+     "type": "string"
+    },
+    "part": {
+     "enum": [
+      "year",
+      "month",
+      "day",
+      "quarter",
+      "day_of_week",
+      "month_seq",
+      "quarter_seq",
+      "week_seq"
+     ],
+     "title": "Part",
+     "type": "string"
+    },
+    "source": {
+     "title": "Source",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "source",
+    "part"
+   ],
+   "title": "CalendarPart",
+   "type": "object"
+  },
+  "CalendarSequence": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "end": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+     "title": "End",
+     "type": "string"
+    },
+    "kind": {
+     "const": "calendar_sequence",
+     "title": "Kind",
+     "type": "string"
+    },
+    "start": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+     "title": "Start",
+     "type": "string"
+    },
+    "step": {
+     "const": "1 day",
+     "title": "Step",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "start",
+    "end",
+    "step"
+   ],
+   "title": "CalendarSequence",
+   "type": "object"
+  },
+  "CanonicalCsv": {
+   "additionalProperties": false,
+   "properties": {
+    "binary": {
+     "title": "Binary",
+     "type": "string"
+    },
+    "boolean": {
+     "title": "Boolean",
+     "type": "string"
+    },
+    "complex": {
+     "title": "Complex",
+     "type": "string"
+    },
+    "date": {
+     "title": "Date",
+     "type": "string"
+    },
+    "decimal": {
+     "title": "Decimal",
+     "type": "string"
+    },
+    "delimiter": {
+     "title": "Delimiter",
+     "type": "string"
+    },
+    "float": {
+     "title": "Float",
+     "type": "string"
+    },
+    "header": {
+     "title": "Header",
+     "type": "boolean"
+    },
+    "integer": {
+     "title": "Integer",
+     "type": "string"
+    },
+    "line_terminator": {
+     "title": "Line Terminator",
+     "type": "string"
+    },
+    "null": {
+     "title": "Null",
+     "type": "string"
+    },
+    "quote": {
+     "title": "Quote",
+     "type": "string"
+    },
+    "quote_when": {
+     "title": "Quote When",
+     "type": "string"
+    },
+    "time": {
+     "title": "Time",
+     "type": "string"
+    },
+    "timestamp": {
+     "title": "Timestamp",
+     "type": "string"
+    },
+    "uuid": {
+     "title": "Uuid",
+     "type": "string"
+    }
+   },
+   "required": [
+    "delimiter",
+    "line_terminator",
+    "header",
+    "null",
+    "quote",
+    "quote_when",
+    "integer",
+    "decimal",
+    "float",
+    "boolean",
+    "date",
+    "timestamp",
+    "time",
+    "binary",
+    "uuid",
+    "complex"
+   ],
+   "title": "CanonicalCsv",
+   "type": "object"
+  },
+  "CellRef": {
+   "additionalProperties": false,
+   "properties": {
+    "column": {
+     "title": "Column",
+     "type": "string"
+    },
+    "row": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Row"
+    },
+    "table": {
+     "title": "Table",
+     "type": "string"
+    }
+   },
+   "required": [
+    "table",
+    "row",
+    "column"
+   ],
+   "title": "CellRef",
+   "type": "object"
+  },
+  "Chunks": {
+   "additionalProperties": false,
+   "properties": {
+    "count": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Count"
+    },
+    "rows_per_chunk": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Rows Per Chunk"
+    }
+   },
+   "required": [
+    "rows_per_chunk",
+    "count"
+   ],
+   "title": "Chunks",
+   "type": "object"
+  },
+  "Classification": {
+   "additionalProperties": false,
+   "properties": {
+    "ambiguous": {
+     "title": "Ambiguous",
+     "type": "boolean"
+    },
+    "reasons": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Reasons",
+     "type": "array"
+    }
+   },
+   "required": [
+    "reasons",
+    "ambiguous"
+   ],
+   "title": "Classification",
+   "type": "object"
+  },
+  "Column": {
+   "additionalProperties": false,
+   "properties": {
+    "expected_width": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Expected Width",
+     "type": "string"
+    },
+    "generator": {
+     "discriminator": {
+      "mapping": {
+       "binary": "#/$defs/Binary",
+       "bool": "#/$defs/Bool",
+       "calendar_part": "#/$defs/CalendarPart",
+       "calendar_sequence": "#/$defs/CalendarSequence",
+       "composite_key_component": "#/$defs/CompositeKeyComponent",
+       "default_complex": "#/$defs/DefaultComplex",
+       "foreign_key": "#/$defs/ForeignKey",
+       "key_from_parent": "#/$defs/KeyFromParent",
+       "key_int": "#/$defs/KeyInt",
+       "key_string": "#/$defs/KeyString",
+       "key_unsupported": "#/$defs/KeyUnsupported",
+       "key_uuid": "#/$defs/KeyUuid",
+       "mixture": "#/$defs/Mixture",
+       "string": "#/$defs/String",
+       "uniform_date": "#/$defs/UniformDate",
+       "uniform_decimal": "#/$defs/UniformDecimal",
+       "uniform_float": "#/$defs/UniformFloat",
+       "uniform_int": "#/$defs/UniformInt",
+       "uniform_time": "#/$defs/UniformTime",
+       "uniform_timestamp": "#/$defs/UniformTimestamp",
+       "uuid": "#/$defs/Uuid"
+      },
+      "propertyName": "kind"
+     },
+     "oneOf": [
+      {
+       "$ref": "#/$defs/KeyInt"
+      },
+      {
+       "$ref": "#/$defs/KeyString"
+      },
+      {
+       "$ref": "#/$defs/KeyUuid"
+      },
+      {
+       "$ref": "#/$defs/KeyFromParent"
+      },
+      {
+       "$ref": "#/$defs/KeyUnsupported"
+      },
+      {
+       "$ref": "#/$defs/CompositeKeyComponent"
+      },
+      {
+       "$ref": "#/$defs/ForeignKey"
+      },
+      {
+       "$ref": "#/$defs/CalendarSequence"
+      },
+      {
+       "$ref": "#/$defs/CalendarPart"
+      },
+      {
+       "$ref": "#/$defs/Mixture"
+      },
+      {
+       "$ref": "#/$defs/UniformInt"
+      },
+      {
+       "$ref": "#/$defs/UniformDecimal"
+      },
+      {
+       "$ref": "#/$defs/UniformFloat"
+      },
+      {
+       "$ref": "#/$defs/UniformDate"
+      },
+      {
+       "$ref": "#/$defs/UniformTimestamp"
+      },
+      {
+       "$ref": "#/$defs/UniformTime"
+      },
+      {
+       "$ref": "#/$defs/Bool"
+      },
+      {
+       "$ref": "#/$defs/String"
+      },
+      {
+       "$ref": "#/$defs/Binary"
+      },
+      {
+       "$ref": "#/$defs/Uuid"
+      },
+      {
+       "$ref": "#/$defs/DefaultComplex"
+      }
+     ],
+     "title": "Generator"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "null_fraction": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Null Fraction",
+     "type": "string"
+    },
+    "nullable": {
+     "title": "Nullable",
+     "type": "boolean"
+    },
+    "rules": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Rules"
+    },
+    "stats_sources": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Stats Sources"
+    },
+    "type": {
+     "title": "Type",
+     "type": "string"
+    },
+    "usage": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Usage"
+    },
+    "width_estimated": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Width Estimated"
+    }
+   },
+   "required": [
+    "name",
+    "type",
+    "nullable",
+    "null_fraction",
+    "generator",
+    "expected_width"
+   ],
+   "title": "Column",
+   "type": "object"
+  },
+  "CompositeKeyComponent": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "composite_key_component",
+     "title": "Kind",
+     "type": "string"
+    },
+    "parent": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Parent"
+    },
+    "parent_column": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Parent Column"
+    },
+    "position": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Position"
+    },
+    "relationship": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Relationship"
+    }
+   },
+   "required": [
+    "kind",
+    "position"
+   ],
+   "title": "CompositeKeyComponent",
+   "type": "object"
+  },
+  "DateDomain": {
+   "additionalProperties": false,
+   "properties": {
+    "max": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+     "title": "Max",
+     "type": "string"
+    },
+    "min": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+     "title": "Min",
+     "type": "string"
+    },
+    "source": {
+     "title": "Source",
+     "type": "string"
+    }
+   },
+   "required": [
+    "min",
+    "max",
+    "source"
+   ],
+   "title": "DateDomain",
+   "type": "object"
+  },
+  "DefaultComplex": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "default_complex",
+     "title": "Kind",
+     "type": "string"
+    },
+    "list_length": {
+     "items": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "pattern": "^-?(0|[1-9][0-9]*)$",
+        "type": "string"
+       }
+      ],
+      "description": "integer; a decimal string when its magnitude exceeds 2^53"
+     },
+     "title": "List Length",
+     "type": "array"
+    },
+    "type": {
+     "title": "Type",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "type",
+    "list_length"
+   ],
+   "title": "DefaultComplex",
+   "type": "object"
+  },
+  "Defaults": {
+   "additionalProperties": false,
+   "description": "Planner defaults, recorded for the reader of the plan; generators do not use them.",
+   "properties": {
+    "char_length": {
+     "title": "Char Length",
+     "type": "string"
+    },
+    "date_domain": {
+     "items": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "type": "string"
+     },
+     "title": "Date Domain",
+     "type": "array"
+    },
+    "decimal_integer_digits_max": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Decimal Integer Digits Max"
+    },
+    "dimension_reference_rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Dimension Reference Rows"
+    },
+    "fixed_reference_rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Fixed Reference Rows"
+    },
+    "float_domain": {
+     "items": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "pattern": "^-?(0|[1-9][0-9]*)$",
+        "type": "string"
+       }
+      ],
+      "description": "integer; a decimal string when its magnitude exceeds 2^53"
+     },
+     "title": "Float Domain",
+     "type": "array"
+    },
+    "int_domain": {
+     "additionalProperties": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      "type": "array"
+     },
+     "title": "Int Domain",
+     "type": "object"
+    },
+    "list_length": {
+     "items": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "pattern": "^-?(0|[1-9][0-9]*)$",
+        "type": "string"
+       }
+      ],
+      "description": "integer; a decimal string when its magnitude exceeds 2^53"
+     },
+     "title": "List Length",
+     "type": "array"
+    },
+    "literal_weight_total": {
+     "title": "Literal Weight Total",
+     "type": "string"
+    },
+    "null_fraction_nullable": {
+     "title": "Null Fraction Nullable",
+     "type": "string"
+    },
+    "null_fraction_witness_rows": {
+     "title": "Null Fraction Witness Rows",
+     "type": "string"
+    },
+    "numeric_literal_domain": {
+     "title": "Numeric Literal Domain",
+     "type": "string"
+    },
+    "string_length": {
+     "items": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "pattern": "^-?(0|[1-9][0-9]*)$",
+        "type": "string"
+       }
+      ],
+      "description": "integer; a decimal string when its magnitude exceeds 2^53"
+     },
+     "title": "String Length",
+     "type": "array"
+    },
+    "time_calendar_rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Time Calendar Rows"
+    },
+    "varchar_length": {
+     "title": "Varchar Length",
+     "type": "string"
+    }
+   },
+   "required": [
+    "int_domain",
+    "decimal_integer_digits_max",
+    "numeric_literal_domain",
+    "float_domain",
+    "date_domain",
+    "string_length",
+    "char_length",
+    "varchar_length",
+    "list_length",
+    "null_fraction_nullable",
+    "null_fraction_witness_rows",
+    "literal_weight_total",
+    "dimension_reference_rows",
+    "fixed_reference_rows",
+    "time_calendar_rows"
+   ],
+   "title": "Defaults",
+   "type": "object"
+  },
+  "Diagnostic": {
+   "additionalProperties": false,
+   "properties": {
+    "code": {
+     "title": "Code",
+     "type": "string"
+    },
+    "context": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Context"
+    },
+    "level": {
+     "enum": [
+      "info",
+      "warning",
+      "error"
+     ],
+     "title": "Level",
+     "type": "string"
+    },
+    "message": {
+     "title": "Message",
+     "type": "string"
+    }
+   },
+   "required": [
+    "level",
+    "code",
+    "message"
+   ],
+   "title": "Diagnostic",
+   "type": "object"
+  },
+  "DomainGroup": {
+   "additionalProperties": false,
+   "properties": {
+    "columns": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Columns",
+     "type": "array"
+    },
+    "id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Id"
+    }
+   },
+   "required": [
+    "id",
+    "columns"
+   ],
+   "title": "DomainGroup",
+   "type": "object"
+  },
+  "ForeignKey": {
+   "additionalProperties": false,
+   "properties": {
+    "component": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Component"
+    },
+    "distribution": {
+     "const": "uniform",
+     "title": "Distribution",
+     "type": "string"
+    },
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "foreign_key",
+     "title": "Kind",
+     "type": "string"
+    },
+    "orphan_rate": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Orphan Rate",
+     "type": "string"
+    },
+    "parent": {
+     "title": "Parent",
+     "type": "string"
+    },
+    "parent_column": {
+     "title": "Parent Column",
+     "type": "string"
+    },
+    "relationship": {
+     "title": "Relationship",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "relationship",
+    "parent",
+    "parent_column",
+    "component",
+    "distribution",
+    "orphan_rate"
+   ],
+   "title": "ForeignKey",
+   "type": "object"
+  },
+  "InputFile": {
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "sha256": {
+     "title": "Sha256",
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "sha256"
+   ],
+   "title": "InputFile",
+   "type": "object"
+  },
+  "Inputs": {
+   "additionalProperties": false,
+   "properties": {
+    "ddl_files": {
+     "items": {
+      "$ref": "#/$defs/InputFile"
+     },
+     "title": "Ddl Files",
+     "type": "array"
+    },
+    "dialect": {
+     "title": "Dialect",
+     "type": "string"
+    },
+    "name_rules": {
+     "title": "Name Rules",
+     "type": "boolean"
+    },
+    "overrides": {
+     "additionalProperties": {
+      "$ref": "#/$defs/TableOverride"
+     },
+     "title": "Overrides",
+     "type": "object"
+    },
+    "row_counts": {
+     "additionalProperties": {
+      "$ref": "#/$defs/RowCount"
+     },
+     "title": "Row Counts",
+     "type": "object"
+    },
+    "workload_files": {
+     "items": {
+      "$ref": "#/$defs/InputFile"
+     },
+     "title": "Workload Files",
+     "type": "array"
+    }
+   },
+   "required": [
+    "dialect",
+    "ddl_files",
+    "workload_files",
+    "row_counts",
+    "overrides",
+    "name_rules"
+   ],
+   "title": "Inputs",
+   "type": "object"
+  },
+  "JsonValue": {},
+  "KeyFromParent": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "key_from_parent",
+     "title": "Kind",
+     "type": "string"
+    },
+    "note": {
+     "title": "Note",
+     "type": "string"
+    },
+    "parent": {
+     "title": "Parent",
+     "type": "string"
+    },
+    "parent_column": {
+     "title": "Parent Column",
+     "type": "string"
+    },
+    "relationship": {
+     "title": "Relationship",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "relationship",
+    "parent",
+    "parent_column",
+    "note"
+   ],
+   "title": "KeyFromParent",
+   "type": "object"
+  },
+  "KeyInt": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "key_int",
+     "title": "Kind",
+     "type": "string"
+    },
+    "literals": {
+     "items": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "pattern": "^-?(0|[1-9][0-9]*)$",
+        "type": "string"
+       }
+      ],
+      "description": "integer; a decimal string when its magnitude exceeds 2^53"
+     },
+     "title": "Literals",
+     "type": "array"
+    }
+   },
+   "required": [
+    "kind",
+    "literals"
+   ],
+   "title": "KeyInt",
+   "type": "object"
+  },
+  "KeyString": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "format": {
+     "title": "Format",
+     "type": "string"
+    },
+    "kind": {
+     "const": "key_string",
+     "title": "Kind",
+     "type": "string"
+    },
+    "literals": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Literals",
+     "type": "array"
+    },
+    "width": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Width"
+    }
+   },
+   "required": [
+    "kind",
+    "width",
+    "format",
+    "literals"
+   ],
+   "title": "KeyString",
+   "type": "object"
+  },
+  "KeyUnsupported": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "key_unsupported",
+     "title": "Kind",
+     "type": "string"
+    },
+    "type": {
+     "title": "Type",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "type"
+   ],
+   "title": "KeyUnsupported",
+   "type": "object"
+  },
+  "KeyUuid": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "key_uuid",
+     "title": "Kind",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "title": "KeyUuid",
+   "type": "object"
+  },
+  "Length": {
+   "additionalProperties": false,
+   "properties": {
+    "max": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Max"
+    },
+    "min": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Min"
+    }
+   },
+   "required": [
+    "min",
+    "max"
+   ],
+   "title": "Length",
+   "type": "object"
+  },
+  "LiteralPattern": {
+   "additionalProperties": false,
+   "properties": {
+    "pattern": {
+     "title": "Pattern",
+     "type": "string"
+    },
+    "queries": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Queries"
+    },
+    "runs": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Runs"
+    }
+   },
+   "required": [
+    "pattern"
+   ],
+   "title": "LiteralPattern",
+   "type": "object"
+  },
+  "LiteralRegistry": {
+   "additionalProperties": false,
+   "properties": {
+    "patterns": {
+     "additionalProperties": {
+      "items": {
+       "$ref": "#/$defs/LiteralPattern"
+      },
+      "type": "array"
+     },
+     "title": "Patterns",
+     "type": "object"
+    },
+    "values": {
+     "additionalProperties": {
+      "items": {
+       "$ref": "#/$defs/LiteralValue"
+      },
+      "type": "array"
+     },
+     "title": "Values",
+     "type": "object"
+    }
+   },
+   "required": [
+    "values",
+    "patterns"
+   ],
+   "title": "LiteralRegistry",
+   "type": "object"
+  },
+  "LiteralValue": {
+   "additionalProperties": false,
+   "properties": {
+    "ops": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Ops",
+     "type": "array"
+    },
+    "queries": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Queries"
+    },
+    "runs": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Runs"
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "string"
+      }
+     ],
+     "title": "Value"
+    }
+   },
+   "required": [
+    "value",
+    "ops"
+   ],
+   "title": "LiteralValue",
+   "type": "object"
+  },
+  "Location": {
+   "additionalProperties": false,
+   "properties": {
+    "catalog": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Catalog"
+    },
+    "schema": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Schema"
+    },
+    "table": {
+     "title": "Table",
+     "type": "string"
+    }
+   },
+   "required": [
+    "catalog",
+    "schema",
+    "table"
+   ],
+   "title": "Location",
+   "type": "object"
+  },
+  "Mixture": {
+   "additionalProperties": false,
+   "properties": {
+    "background": {
+     "discriminator": {
+      "mapping": {
+       "binary": "#/$defs/Binary",
+       "bool": "#/$defs/Bool",
+       "default_complex": "#/$defs/DefaultComplex",
+       "string": "#/$defs/String",
+       "uniform_date": "#/$defs/UniformDate",
+       "uniform_decimal": "#/$defs/UniformDecimal",
+       "uniform_float": "#/$defs/UniformFloat",
+       "uniform_int": "#/$defs/UniformInt",
+       "uniform_time": "#/$defs/UniformTime",
+       "uniform_timestamp": "#/$defs/UniformTimestamp",
+       "uuid": "#/$defs/Uuid"
+      },
+      "propertyName": "kind"
+     },
+     "oneOf": [
+      {
+       "$ref": "#/$defs/UniformInt"
+      },
+      {
+       "$ref": "#/$defs/UniformDecimal"
+      },
+      {
+       "$ref": "#/$defs/UniformFloat"
+      },
+      {
+       "$ref": "#/$defs/UniformDate"
+      },
+      {
+       "$ref": "#/$defs/UniformTimestamp"
+      },
+      {
+       "$ref": "#/$defs/UniformTime"
+      },
+      {
+       "$ref": "#/$defs/Bool"
+      },
+      {
+       "$ref": "#/$defs/String"
+      },
+      {
+       "$ref": "#/$defs/Binary"
+      },
+      {
+       "$ref": "#/$defs/Uuid"
+      },
+      {
+       "$ref": "#/$defs/DefaultComplex"
+      }
+     ],
+     "title": "Background"
+    },
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "entries": {
+     "items": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/ValueEntry"
+       },
+       {
+        "$ref": "#/$defs/PatternEntry"
+       }
+      ]
+     },
+     "title": "Entries",
+     "type": "array"
+    },
+    "kind": {
+     "const": "mixture",
+     "title": "Kind",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "entries",
+    "background"
+   ],
+   "title": "Mixture",
+   "type": "object"
+  },
+  "NullCell": {
+   "additionalProperties": false,
+   "properties": {
+    "null": {
+     "const": true,
+     "title": "Null",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "null"
+   ],
+   "title": "NullCell",
+   "type": "object"
+  },
+  "ObservedMetric": {
+   "additionalProperties": false,
+   "properties": {
+    "max": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Max"
+    },
+    "mean": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Mean",
+     "type": "string"
+    },
+    "min": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Min"
+    },
+    "runs": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Runs"
+    }
+   },
+   "required": [
+    "runs",
+    "min",
+    "max",
+    "mean"
+   ],
+   "title": "ObservedMetric",
+   "type": "object"
+  },
+  "PatternEntry": {
+   "additionalProperties": false,
+   "properties": {
+    "pattern": {
+     "title": "Pattern",
+     "type": "string"
+    },
+    "weight": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Weight",
+     "type": "string"
+    }
+   },
+   "required": [
+    "pattern",
+    "weight"
+   ],
+   "title": "PatternEntry",
+   "type": "object"
+  },
+  "Planner": {
+   "additionalProperties": false,
+   "properties": {
+    "name_rules": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Name Rules"
+    },
+    "sqlglot_version": {
+     "title": "Sqlglot Version",
+     "type": "string"
+    }
+   },
+   "required": [
+    "sqlglot_version",
+    "name_rules"
+   ],
+   "title": "Planner",
+   "type": "object"
+  },
+  "PrimaryKey": {
+   "additionalProperties": false,
+   "properties": {
+    "columns": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Columns",
+     "type": "array"
+    },
+    "construction": {
+     "title": "Construction",
+     "type": "string"
+    },
+    "group_size": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Group Size"
+    },
+    "source": {
+     "title": "Source",
+     "type": "string"
+    }
+   },
+   "required": [
+    "columns",
+    "source",
+    "construction"
+   ],
+   "title": "PrimaryKey",
+   "type": "object"
+  },
+  "Queries": {
+   "additionalProperties": false,
+   "properties": {
+    "items": {
+     "items": {
+      "$ref": "#/$defs/QueryItem"
+     },
+     "title": "Items",
+     "type": "array"
+    },
+    "summary": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "pattern": "^-?(0|[1-9][0-9]*)$",
+        "type": "string"
+       }
+      ],
+      "description": "integer; a decimal string when its magnitude exceeds 2^53"
+     },
+     "title": "Summary",
+     "type": "object"
+    },
+    "templates": {
+     "anyOf": [
+      {
+       "items": {
+        "$ref": "#/$defs/Template"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Templates"
+    }
+   },
+   "required": [
+    "summary",
+    "items"
+   ],
+   "title": "Queries",
+   "type": "object"
+  },
+  "QueryItem": {
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "title": "Id",
+     "type": "string"
+    },
+    "l0": {
+     "enum": [
+      "guaranteed",
+      "approximate",
+      "at_risk",
+      "unsupported"
+     ],
+     "title": "L0",
+     "type": "string"
+    },
+    "notes": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Notes"
+    },
+    "observed": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "$ref": "#/$defs/ObservedMetric"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Observed"
+    },
+    "risks": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Risks"
+    },
+    "runs": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Runs"
+    },
+    "tables": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Tables",
+     "type": "array"
+    },
+    "template": {
+     "title": "Template",
+     "type": "string"
+    },
+    "views": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Views"
+    },
+    "witness_rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Witness Rows"
+    }
+   },
+   "required": [
+    "id",
+    "template",
+    "tables",
+    "l0",
+    "witness_rows"
+   ],
+   "title": "QueryItem",
+   "type": "object"
+  },
+  "RefCell": {
+   "additionalProperties": false,
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/CellRef"
+    }
+   },
+   "required": [
+    "ref"
+   ],
+   "title": "RefCell",
+   "type": "object"
+  },
+  "Relationship": {
+   "additionalProperties": false,
+   "properties": {
+    "child": {
+     "title": "Child",
+     "type": "string"
+    },
+    "child_columns": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Child Columns",
+     "type": "array"
+    },
+    "generator": {
+     "title": "Generator",
+     "type": "boolean"
+    },
+    "id": {
+     "title": "Id",
+     "type": "string"
+    },
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Note"
+    },
+    "parent": {
+     "title": "Parent",
+     "type": "string"
+    },
+    "parent_columns": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Parent Columns",
+     "type": "array"
+    },
+    "queries": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Queries"
+    },
+    "source": {
+     "title": "Source",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "child",
+    "child_columns",
+    "parent",
+    "parent_columns",
+    "source",
+    "generator",
+    "queries"
+   ],
+   "title": "Relationship",
+   "type": "object"
+  },
+  "RowCount": {
+   "additionalProperties": false,
+   "properties": {
+    "mode": {
+     "enum": [
+      "fixed",
+      "reference"
+     ],
+     "title": "Mode",
+     "type": "string"
+    },
+    "rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Rows"
+    }
+   },
+   "required": [
+    "rows",
+    "mode"
+   ],
+   "title": "RowCount",
+   "type": "object"
+  },
+  "Session": {
+   "additionalProperties": false,
+   "properties": {
+    "catalog": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Catalog"
+    },
+    "schema": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Schema"
+    }
+   },
+   "required": [
+    "catalog",
+    "schema"
+   ],
+   "title": "Session",
+   "type": "object"
+  },
+  "Sizing": {
+   "additionalProperties": false,
+   "properties": {
+    "canonical_csv": {
+     "$ref": "#/$defs/CanonicalCsv"
+    },
+    "chunk_target_bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Chunk Target Bytes"
+    },
+    "date_domain": {
+     "$ref": "#/$defs/DateDomain"
+    },
+    "defaults": {
+     "$ref": "#/$defs/Defaults"
+    },
+    "difference_bytes": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Difference Bytes"
+    },
+    "growth_factor": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Growth Factor",
+     "type": "string"
+    },
+    "planned_bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Planned Bytes"
+    },
+    "planned_bytes_exact": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Planned Bytes Exact",
+     "type": "string"
+    },
+    "row_formula": {
+     "title": "Row Formula",
+     "type": "string"
+    },
+    "scale_factor": {
+     "anyOf": [
+      {
+       "description": "exact number p/q",
+       "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Scale Factor"
+    },
+    "target_bytes": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Target Bytes"
+    },
+    "unit": {
+     "const": "canonical CSV bytes",
+     "title": "Unit",
+     "type": "string"
+    }
+   },
+   "required": [
+    "unit",
+    "canonical_csv",
+    "target_bytes",
+    "scale_factor",
+    "planned_bytes",
+    "planned_bytes_exact",
+    "difference_bytes",
+    "growth_factor",
+    "row_formula",
+    "date_domain",
+    "defaults",
+    "chunk_target_bytes"
+   ],
+   "title": "Sizing",
+   "type": "object"
+  },
+  "String": {
+   "additionalProperties": false,
+   "properties": {
+    "alphabet": {
+     "const": "alnum",
+     "title": "Alphabet",
+     "type": "string"
+    },
+    "distinct": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Distinct"
+    },
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "string",
+     "title": "Kind",
+     "type": "string"
+    },
+    "length": {
+     "$ref": "#/$defs/Length"
+    },
+    "pool": {
+     "anyOf": [
+      {
+       "const": "domain_group",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Pool"
+    },
+    "semantic": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Semantic"
+    }
+   },
+   "required": [
+    "kind",
+    "length",
+    "alphabet"
+   ],
+   "title": "String",
+   "type": "object"
+  },
+  "Table": {
+   "additionalProperties": false,
+   "properties": {
+    "alpha": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Alpha",
+     "type": "string"
+    },
+    "chunks": {
+     "$ref": "#/$defs/Chunks"
+    },
+    "class": {
+     "enum": [
+      "fact",
+      "dimension",
+      "fixed",
+      "calendar"
+     ],
+     "title": "Class",
+     "type": "string"
+    },
+    "classification": {
+     "$ref": "#/$defs/Classification"
+    },
+    "columns": {
+     "items": {
+      "$ref": "#/$defs/Column"
+     },
+     "title": "Columns",
+     "type": "array"
+    },
+    "location": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Location"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "partitioned_by": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Partitioned By",
+     "type": "array"
+    },
+    "planned_bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Planned Bytes"
+    },
+    "primary_key": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/PrimaryKey"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "reference_rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Reference Rows"
+    },
+    "reference_rows_source": {
+     "title": "Reference Rows Source",
+     "type": "string"
+    },
+    "row_width": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Row Width",
+     "type": "string"
+    },
+    "rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Rows"
+    }
+   },
+   "required": [
+    "name",
+    "class",
+    "alpha",
+    "classification",
+    "reference_rows",
+    "reference_rows_source",
+    "rows",
+    "row_width",
+    "planned_bytes",
+    "primary_key",
+    "partitioned_by",
+    "chunks",
+    "columns"
+   ],
+   "title": "Table",
+   "type": "object"
+  },
+  "TableOverride": {
+   "additionalProperties": false,
+   "properties": {
+    "alpha": {
+     "anyOf": [
+      {
+       "description": "exact number p/q",
+       "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Alpha"
+    },
+    "class": {
+     "anyOf": [
+      {
+       "enum": [
+        "fact",
+        "dimension",
+        "fixed",
+        "calendar"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Class"
+    }
+   },
+   "title": "TableOverride",
+   "type": "object"
+  },
+  "Template": {
+   "additionalProperties": false,
+   "properties": {
+    "observed": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "$ref": "#/$defs/ObservedMetric"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Observed"
+    },
+    "queries": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Queries"
+    },
+    "runs": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Runs"
+    },
+    "session": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Session"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tables": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Tables",
+     "type": "array"
+    },
+    "template": {
+     "title": "Template",
+     "type": "string"
+    },
+    "witnessed": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Witnessed",
+     "type": "array"
+    }
+   },
+   "required": [
+    "template",
+    "tables",
+    "queries",
+    "runs",
+    "witnessed"
+   ],
+   "title": "Template",
+   "type": "object"
+  },
+  "UniformDate": {
+   "additionalProperties": false,
+   "properties": {
+    "distinct": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Distinct"
+    },
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "uniform_date",
+     "title": "Kind",
+     "type": "string"
+    },
+    "max": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+     "title": "Max",
+     "type": "string"
+    },
+    "min": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+     "title": "Min",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "min",
+    "max"
+   ],
+   "title": "UniformDate",
+   "type": "object"
+  },
+  "UniformDecimal": {
+   "additionalProperties": false,
+   "properties": {
+    "distinct": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Distinct"
+    },
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "uniform_decimal",
+     "title": "Kind",
+     "type": "string"
+    },
+    "max": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Max",
+     "type": "string"
+    },
+    "min": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Min",
+     "type": "string"
+    },
+    "scale": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Scale"
+    }
+   },
+   "required": [
+    "kind",
+    "min",
+    "max",
+    "scale"
+   ],
+   "title": "UniformDecimal",
+   "type": "object"
+  },
+  "UniformFloat": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "uniform_float",
+     "title": "Kind",
+     "type": "string"
+    },
+    "max": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Max"
+    },
+    "min": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Min"
+    }
+   },
+   "required": [
+    "kind",
+    "min",
+    "max"
+   ],
+   "title": "UniformFloat",
+   "type": "object"
+  },
+  "UniformInt": {
+   "additionalProperties": false,
+   "properties": {
+    "distinct": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Distinct"
+    },
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "uniform_int",
+     "title": "Kind",
+     "type": "string"
+    },
+    "max": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Max"
+    },
+    "min": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Min"
+    }
+   },
+   "required": [
+    "kind",
+    "min",
+    "max"
+   ],
+   "title": "UniformInt",
+   "type": "object"
+  },
+  "UniformTime": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "uniform_time",
+     "title": "Kind",
+     "type": "string"
+    },
+    "max": {
+     "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$",
+     "title": "Max",
+     "type": "string"
+    },
+    "min": {
+     "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$",
+     "title": "Min",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "min",
+    "max"
+   ],
+   "title": "UniformTime",
+   "type": "object"
+  },
+  "UniformTimestamp": {
+   "additionalProperties": false,
+   "properties": {
+    "distinct": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Distinct"
+    },
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "uniform_timestamp",
+     "title": "Kind",
+     "type": "string"
+    },
+    "max": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$",
+     "title": "Max",
+     "type": "string"
+    },
+    "min": {
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$",
+     "title": "Min",
+     "type": "string"
+    },
+    "unit": {
+     "const": "second",
+     "title": "Unit",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "min",
+    "max",
+    "unit"
+   ],
+   "title": "UniformTimestamp",
+   "type": "object"
+  },
+  "Uuid": {
+   "additionalProperties": false,
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "kind": {
+     "const": "uuid",
+     "title": "Kind",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "title": "Uuid",
+   "type": "object"
+  },
+  "ValueCell": {
+   "additionalProperties": false,
+   "properties": {
+    "value": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "string"
+      }
+     ],
+     "title": "Value"
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "title": "ValueCell",
+   "type": "object"
+  },
+  "ValueEntry": {
+   "additionalProperties": false,
+   "properties": {
+    "value": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "string"
+      }
+     ],
+     "title": "Value"
+    },
+    "weight": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Weight",
+     "type": "string"
+    }
+   },
+   "required": [
+    "value",
+    "weight"
+   ],
+   "title": "ValueEntry",
+   "type": "object"
+  },
+  "WitnessRow": {
+   "additionalProperties": false,
+   "properties": {
+    "cells": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/ValueCell"
+       },
+       {
+        "$ref": "#/$defs/NullCell"
+       },
+       {
+        "$ref": "#/$defs/RefCell"
+       }
+      ]
+     },
+     "title": "Cells",
+     "type": "object"
+    },
+    "fk_rows": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "pattern": "^-?(0|[1-9][0-9]*)$",
+        "type": "string"
+       }
+      ],
+      "description": "integer; a decimal string when its magnitude exceeds 2^53"
+     },
+     "title": "Fk Rows",
+     "type": "object"
+    },
+    "queries": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Queries",
+     "type": "array"
+    },
+    "row": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Row"
+    }
+   },
+   "required": [
+    "row",
+    "queries",
+    "cells",
+    "fk_rows"
+   ],
+   "title": "WitnessRow",
+   "type": "object"
+  }
+ },
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "additionalProperties": false,
+ "properties": {
+  "config_fingerprint": {
+   "title": "Config Fingerprint",
+   "type": "string"
+  },
+  "diagnostics": {
+   "items": {
+    "$ref": "#/$defs/Diagnostic"
+   },
+   "title": "Diagnostics",
+   "type": "array"
+  },
+  "domain_groups": {
+   "items": {
+    "$ref": "#/$defs/DomainGroup"
+   },
+   "title": "Domain Groups",
+   "type": "array"
+  },
+  "generator_version": {
+   "title": "Generator Version",
+   "type": "string"
+  },
+  "inputs": {
+   "$ref": "#/$defs/Inputs"
+  },
+  "literal_registry": {
+   "$ref": "#/$defs/LiteralRegistry"
+  },
+  "plan_format": {
+   "title": "Plan Format",
+   "type": "string"
+  },
+  "planner": {
+   "$ref": "#/$defs/Planner"
+  },
+  "queries": {
+   "$ref": "#/$defs/Queries"
+  },
+  "relationships": {
+   "items": {
+    "$ref": "#/$defs/Relationship"
+   },
+   "title": "Relationships",
+   "type": "array"
+  },
+  "seed": {
+   "pattern": "^(0|[1-9][0-9]*)$",
+   "title": "Seed",
+   "type": "string"
+  },
+  "sizing": {
+   "$ref": "#/$defs/Sizing"
+  },
+  "tables": {
+   "items": {
+    "$ref": "#/$defs/Table"
+   },
+   "title": "Tables",
+   "type": "array"
+  },
+  "witnesses": {
+   "additionalProperties": {
+    "items": {
+     "$ref": "#/$defs/WitnessRow"
+    },
+    "type": "array"
+   },
+   "title": "Witnesses",
+   "type": "object"
+  }
+ },
+ "required": [
+  "plan_format",
+  "generator_version",
+  "planner",
+  "config_fingerprint",
+  "seed",
+  "inputs",
+  "sizing",
+  "tables",
+  "relationships",
+  "domain_groups",
+  "literal_registry",
+  "queries",
+  "witnesses",
+  "diagnostics"
+ ],
+ "title": "Plan",
+ "type": "object"
+}

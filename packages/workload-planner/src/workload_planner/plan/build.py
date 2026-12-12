@@ -11,6 +11,8 @@ from typing import Any
 
 import sqlglot
 
+from workload_models.plan import JSON_INT_LIMIT, PLAN_FORMAT
+
 from ..adapters.plain_sql import split_workload
 from ..analyze.classify import classify_tables
 from ..analyze.ddl import load_schema
@@ -28,8 +30,8 @@ from .witness import WitnessPlanner
 GENERATOR_VERSION = "0.1.0-proto"
 # 0.2: tables[].location; 0.3: queries runs, observed, templates; 0.4: null_fraction applies to
 # joined and IS NOT NULL columns too, never to witness rows; 0.5: tables[].reference_rows_source;
-# 0.6: columns[].stats_sources, generator "distinct"; 0.7: queries[].views
-PLAN_FORMAT = "workload-data-generator.plan/0.7"
+# 0.6: columns[].stats_sources, generator "distinct"; 0.7: queries[].views; 1.0: frozen as the
+# workload_models.plan contract (integers beyond 2^53 as strings, value texts without CSV quoting)
 DEFAULT_CHUNK_BYTES = 128 * 2**20
 DEFAULT_WITNESS_VARIANTS = 3
 
@@ -74,6 +76,10 @@ class PlanningError(Exception):
 
 
 def jsonable(o: Any) -> Any:
+    if isinstance(o, bool):
+        return o
+    if isinstance(o, int) and abs(o) > JSON_INT_LIMIT:
+        return str(o)  # beyond 2^53 a JSON number loses precision in many readers
     if isinstance(o, Fraction):
         return frac_str(o)
     if isinstance(o, dt.datetime):

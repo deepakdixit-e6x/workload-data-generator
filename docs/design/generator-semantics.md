@@ -1,0 +1,257 @@
+# Generator semantics
+
+What a generator must produce for a `plan.json` of format `workload-data-generator.plan/1.x`.
+Every generator (the Python reference, the Rust engine) follows this page bit for bit: the same
+plan gives the same values, nulls and CSV bytes, whatever the language, thread count or row range.
+
+The plan's fields are defined by the models in `packages/workload-models/src/workload_models/plan.py`
+(JSON Schema: `packages/workload-models/schemas/plan.schema.json`). This page defines what they mean
+for the data.
+
+Status: frozen with plan format 1.0. A change to anything here changes generated data: it needs a
+new generator version and new known-answer vectors.
+
+## 1. Notation
+
+- All integers are exact. `u64` arithmetic wraps modulo 2^64; nothing else wraps.
+- `a >> k`, `a ^ b`, `a & b` are the usual bit operations on non-negative integers.
+- `le64(b)`: the unsigned integer of 8 bytes `b`, little-endian.
+- `utf8(s)`: the UTF-8 bytes of text `s`.
+- Rows are numbered from 0. A table has `rows` rows: `0 .. rows-1`.
+- `seed` is the plan's `seed` string (an unsigned 64-bit integer in decimal).
+- Table names are `tables[].name`; column names are `tables[].columns[].name`.
+
+## 2. Random draws
+
+### 2.1 Mixing function
+
+```
+GAMMA = 0x9E3779B97F4A7C15
+
+mix(z):                      # SplitMix64 finalizer, on u64
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    return z ^ (z >> 31)
+
+sm(z) = mix(z + GAMMA)       # one SplitMix64 step; a bijection on u64
+```
+
+### 2.2 Stream keys
+
+A stream is named by a list of texts. Its key is a u64:
+
+```
+enc(s)          = le64-bytes(len(utf8(s))) ‖ utf8(s)       # length-prefixed
+key(p1, ..., pn) = le64(SHA-256(enc("wdg-gen/1") ‖ enc(p1) ‖ ... ‖ enc(pn))[0:8])
+```
+
+`le64-bytes(n)` is `n` written as 8 bytes, little-endian. Keys are computed once per
+(column, purpose), not per row.
+
+| Stream | Key |
+|---|---|
+| null decision of a column | `key(seed, table, column, "null")` |
+| mixture entry choice | `key(seed, table, column, "choice")` |
+| length of a string or binary | `key(seed, table, column, "length")` |
+| value | `key(seed, table, column, "value")` |
+| `_` fill of a LIKE pattern | `key(seed, table, column, "fill")` |
+| length of the i-th distinct string | `key(seed, table, column, "distinct_length")` |
+| characters of the i-th distinct string | `key(seed, table, column, "distinct_value")` |
+| parent row of a foreign key | `key(seed, table, relationship, "parent")` (`relationship` is the generator's relationship id) |
+
+All columns of one relationship share its parent-row stream, so a multi-column foreign key
+references one parent row.
+
+### 2.3 Draws
+
+The `i`-th draw (i = 0, 1, ...) of stream `K` at row `r`:
+
+```
+draw(K, r, i) = sm(sm(K ^ sm(r)) + i)
+```
+
+### 2.4 Bounded integers
+
+`bounded(n, K, r, i)` is an integer in `[0, n)`, for `1 <= n <= 2^128`:
+
+- if `n <= 2^64`: `x = draw(K, r, i)`; result `(x * n) >> 64`. Uses draw `i`.
+- else: `x = draw(K, r, i) * 2^64 + draw(K, r, i+1)`; result `(x * n) >> 128`. Uses draws `i` and
+  `i+1`.
+
+The products are exact (up to 192 or 256 bits). A plan needing `n > 2^128` is refused.
+
+`chance(p/q, K, r, i)` (an exact fraction in lowest terms, `0 <= p/q <= 1`) is true iff
+`bounded(q, K, r, i) < p`.
+
+## 3. The value of a cell
+
+The value of column `c` of table `t` at row `r` is decided in this order:
+
+1. **Witness cell.** If `witnesses[t]` has an entry with `row == r` whose `cells` has `c`:
+   - `{"value": v}`: the value is `v` (section 6 says how to read it);
+   - `{"null": true}`: null;
+   - `{"ref": {"table", "row", "column"}}`: the final value of that cell (recursively).
+2. **Null decision.** A row that has an entry in `witnesses[t]` is a witness row: its cells are
+   never null (except pinned nulls, above). Otherwise, if the column's `null_fraction` is above 0,
+   the cell is null iff `chance(null_fraction, key(seed, t, c, "null"), r, 0)`.
+3. **Generator.** Otherwise the column's `generator` gives the value (section 4).
+
+"Final value" of a cell always means the result of these three steps.
+
+## 4. Generators
+
+`K_len`, `K_val`, `K_choice`, `K_fill` are the column's streams from 2.2.
+
+### 4.1 Keys
+
+- **`key_int`** (`literals`): with `L` the sorted, distinct literals (only the first `rows` of them
+  if there are more), and `m = |L|`:
+  - the j-th literal (0-based) is at row `floor(j * rows / m)`;
+  - every other row `r` takes the `(r - d)`-th positive integer not in `L` (0-based), where `d` is
+    the number of literal rows before `r`.
+
+  Unique; every literal exists. Reference: `workload_planner.plan.keys.IntKey`.
+- **`key_string`** (`width`): `r + 1` in decimal, left-padded with `0` to `width` characters.
+  Literals are not placed by the generator: witness cells pin them.
+- **`key_uuid`**: `lo = sm(K_val ^ sm(r))`, `hi = sm(lo ^ K_val)`; the UUID is the 128-bit number
+  `hi * 2^64 + lo`. `lo` is a bijection of `r`, so the keys are unique. No version or variant bits
+  are set.
+- **`key_from_parent`** (`parent`, `parent_column`): the final value of `parent_column` at row `r`
+  of `parent`.
+- **`composite_key_component`** (`position`; `parent`, `parent_column` when the component is a
+  foreign key): with `n = rows`, `n_lead` the leading component's parent rows (or `n` if the
+  leading component is not a foreign key), and the constructions of
+  `workload_planner.plan.keys`:
+  - position 0: the final value of `parent_column` at parent row `lead_row(r, n, n_lead)`, or `r + 1`
+    when the component is not a foreign key;
+  - position k > 0: `v = composite_components(r, n, n_lead, sizes)[k-1]`, where `sizes[j]` of the
+    later components is `0` for a component of the leading component's relationship, its parent's
+    `rows` for another foreign key, and none (unbounded) for a non-key component. The value is the
+    final value of `parent_column` at parent row `v` for a foreign key, else `v`.
+- **`key_unsupported`**: no construction. A generator refuses the plan.
+
+### 4.2 Foreign keys
+
+**`foreign_key`** (`relationship`, `parent`, `parent_column`): the parent row is the witness row's
+`fk_rows[relationship]` if the row is a witness row that has it, else
+`bounded(parent rows, key(seed, t, relationship, "parent"), r, 0)`. The value is the final value of
+`parent_column` at that parent row. `distribution` is `uniform`; `orphan_rate` is 0 (other values
+are refused by the contract).
+
+### 4.3 Calendar
+
+- **`calendar_sequence`** (`start`): the date `start + r days`. (`end` is informational.)
+- **`calendar_part`** (`source`, `part`): computed from the source column's date `d` at row `r`:
+  its witness-pinned value if pinned (null if pinned to null), else its generated date (its null
+  decision is not applied). Parts: `year`; `month` 1-12; `day` 1-31; `quarter` 1-4;
+  `day_of_week` 0 = Sunday .. 6; `month_seq = (year - 1900) * 12 + month - 1`;
+  `quarter_seq = (year - 1900) * 4 + (month - 1) // 3`;
+  `week_seq = (d - 1900-01-01 in days) // 7 + 1`.
+
+### 4.4 Uniform values
+
+Bounds are inclusive. `U(n) = bounded(n, K_val, r, 0)` (with the wide form when `n > 2^64`).
+
+- **`uniform_int`**: `min + U(max - min + 1)`.
+- **`uniform_decimal`** (`scale` s): `units = (max - min) * 10^s` (an integer: the contract requires
+  bounds that are multiples of `10^-s`); value `min + U(units + 1) / 10^s`.
+- **`uniform_float`**: `x = draw(K_val, r, 0) >> 11`; in IEEE-754 binary64 with round-to-nearest-even
+  and no fused multiply-add: `t = x * 2^-53` (exact), `v = (max - min) * t + min`, computed as
+  `fl(fl(fl(max - min) * t) + min)`. For a `float32` column the value is `v` rounded to binary32
+  (nearest, ties to even).
+- **`uniform_date`**: `min + U(days from min to max + 1)` days.
+- **`uniform_timestamp`** (unit `second`): `min + U(seconds from min to max + 1)` seconds.
+- **`uniform_time`**: `min + U(seconds from min to max + 1)` seconds.
+- **`bool`**: true iff `chance(p_true, K_val, r, 0)`.
+- **`uuid`**: `hi = draw(K_val, r, 0)`, `lo = draw(K_val, r, 1)`; the UUID `hi * 2^64 + lo`.
+- **`string`** (`length`, alphabet `alnum`): `string_at(K_len, K_val, r)`, with
+
+  ```
+  ALNUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+  string_at(Kl, Kv, r):
+      L = length.min + bounded(length.max - length.min + 1, Kl, r, 0)
+      out = ""
+      for j in 0, 1, ... while len(out) < L:
+          x = draw(Kv, r, j)
+          repeat 10 times while len(out) < L:
+              y = x * 62
+              out += ALNUM[y >> 64]
+              x = y mod 2^64
+      return out
+  ```
+
+  `semantic` does not change values. `pool: "domain_group"` does not change values in this
+  version: joins on such columns find matches through witness rows.
+- **`binary`** (`length`): `L` as for strings, from `K_len`; bytes `j*8 .. j*8+7` are the
+  little-endian bytes of `draw(K_val, r, j)`, cut to `L` bytes.
+- **`default_complex`** (`type`): the JSON text `[]` for `list`, `{}` for `map` and `struct`.
+  (Nested values come with nested-type support.)
+
+### 4.5 Distinct values
+
+A `uniform_int`, `uniform_decimal`, `uniform_date`, `uniform_timestamp` or `string` generator with
+`distinct = n` takes one of `n` values: `i = bounded(n, K_val, r, 0)`, then
+
+- numbers, dates, timestamps: with `S` the number of steps (units, days or seconds) from `min` to
+  `max`, the value is `min + s` steps, where `s = i mod (S + 1)` if `n > S`, else
+  `s = (i * S) // max(1, n - 1)`;
+- strings: `string_at(key(seed, t, c, "distinct_length"), key(seed, t, c, "distinct_value"), i)`.
+
+### 4.6 Mixtures
+
+**`mixture`** (`entries`, `background`): entries have exact weights `w_1 .. w_k` (sum at most 1);
+the background takes the rest. With `D` the least common multiple of the weights' denominators,
+`T_j = (w_1 + ... + w_j) * D` and `u = bounded(D, K_choice, r, 0)`:
+
+- the first entry `j` with `u < T_j` is chosen; if none, the background.
+- **value entry** `{"value": v}`: the value is `v` (read as in section 6).
+- **pattern entry** `{"pattern": p}` (SQL LIKE): `p` read left to right; the first `%` becomes the
+  background's value at row `r` (as text), any later `%` becomes nothing, the j-th `_` (0-based)
+  becomes `ALNUM[bounded(62, K_fill, r, j)]`, and every other character is itself.
+- **background**: the background generator's value at row `r`, with the column's own streams.
+
+## 5. Chunks and files
+
+A table's rows are split into `chunks.count` chunks of `chunks.rows_per_chunk` rows: chunk `k` holds
+rows `k * rows_per_chunk .. min(rows, (k + 1) * rows_per_chunk) - 1`. Values depend only on
+(plan, table, column, row): any chunk, or any row range, is generated without the rows before it,
+and the thread count, chunk order and machine do not change any byte.
+
+## 6. Canonical CSV
+
+Matches `sizing.canonical_csv` in the plan, which is also the unit of the planned sizes.
+
+- One line per row, rows in row order, no header. Fields are separated by `|`; every line ends with
+  `\n` (also the last).
+- **Null** is the empty field.
+- A non-null value is written as its **text** (below), quoted when the text is empty or contains `|`,
+  `"`, CR or LF: `"` + text with every `"` doubled + `"`. So an empty string is `""`, never the
+  empty field.
+
+Texts by column type (the plan's `columns[].type`):
+
+| Type | Text |
+|---|---|
+| `int8` .. `int64`, `uint8` .. `uint64` | base 10, `-` for negatives, no leading zeros |
+| `decimal(p,s)` | the exact value in plain notation with exactly `s` fraction digits (none and no `.` when `s` = 0); `-` only for negatives |
+| `float64` | shortest text that reads back as the same binary64 (as Python `repr`): plain notation when the decimal exponent `e` (value = d.ddd × 10^e) satisfies -4 <= e < 16, with `.0` when there are no fraction digits; else `d[.ddd]e±XX` with at least two exponent digits |
+| `float32` | as `float64`, with the shortest text that reads back as the same binary32 |
+| `bool` | `true` or `false` |
+| `date` | `YYYY-MM-DD` |
+| `timestamp`, `timestamptz` | `YYYY-MM-DD HH:MM:SS`, with `.ffffff` only when there are microseconds |
+| `time` | `HH:MM:SS` |
+| `uuid` | 8-4-4-4-12 lowercase hex of the 128-bit number |
+| `binary`, `binary(n)` | lowercase hex, two digits a byte |
+| `char(n)`, `varchar(n)`, `string` | the string itself |
+| `list<..>`, `map<..>`, `struct<..>` | compact JSON |
+
+**Values in plan.json** (witness `value` cells, mixture value entries, literal registry): a JSON
+integer for integer columns (a decimal string beyond ±2^53), else the text above, unquoted. A
+generator writes them through the same quoting rule.
+
+## 7. Known-answer vectors
+
+Frozen vectors for the primitives (section 2) and for cells and chunks of small plans are checked in
+with the reference generator (`packages/workload-planner/tests/vectors/`). Every generator must
+reproduce them exactly.

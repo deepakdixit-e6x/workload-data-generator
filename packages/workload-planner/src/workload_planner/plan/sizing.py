@@ -104,10 +104,10 @@ class Sizer:
             return FIXED_WIDTH["time"]
         if k == "bool":
             return FIXED_WIDTH["bool"]
-        if k == "string":
-            return Fraction(g["length"]["min"] + g["length"]["max"], 2)
-        if k == "binary":
-            return Fraction(g["length"]["min"] + g["length"]["max"])  # hex doubles bytes; mean = (min+max)/2
+        if k in ("string", "binary"):
+            lo, hi = g["length"]["min"], g["length"]["max"]
+            mean = Fraction(lo + hi, 2) * (2 if k == "binary" else 1)  # binary: two hex digits a byte
+            return mean + (Fraction(2, hi - lo + 1) if lo == 0 else 0)  # an empty value is written as ""
         if k == "mixture":
             bg = self._gen_width(p, g["background"], rows, memo)
             total_w = Fraction(0)

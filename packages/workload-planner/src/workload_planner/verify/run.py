@@ -92,7 +92,7 @@ class Materializer:
         for n, cols in self.cols.items():
             for c in cols.values():
                 if c["generator"]["kind"] == "key_int":
-                    self.keys[n] = IntKey(self.rows[n], c["generator"]["literals"])
+                    self.keys[n] = IntKey(self.rows[n], [int(v) for v in c["generator"]["literals"]])
         self.cache: dict[tuple[str, int, str], Any] = {}
         self.needed: dict[str, set[int]] = defaultdict(set)
 
@@ -181,8 +181,8 @@ class Materializer:
         h = _h(t, row, col)
         if "distinct" in g:  # n values, evenly spaced over the domain
             return self._distinct(g, col, h % g["distinct"])
-        if k == "uniform_int":
-            return g["min"] + h % (g["max"] - g["min"] + 1)
+        if k == "uniform_int":  # bounds beyond 2^53 are strings in plan.json
+            return int(g["min"]) + h % (int(g["max"]) - int(g["min"]) + 1)
         if k == "uniform_decimal":
             lo, hi = _frac(g["min"]), _frac(g["max"])
             units = int((hi - lo) * 10 ** g["scale"])
@@ -216,7 +216,7 @@ class Materializer:
 
         k = g["kind"]
         if k == "uniform_int":
-            return g["min"] + spread(g["max"] - g["min"])
+            return int(g["min"]) + spread(int(g["max"]) - int(g["min"]))
         if k == "uniform_decimal":
             lo, hi, unit = _frac(g["min"]), _frac(g["max"]), Fraction(1, 10 ** g["scale"])
             v = lo + spread(int((hi - lo) / unit)) * unit

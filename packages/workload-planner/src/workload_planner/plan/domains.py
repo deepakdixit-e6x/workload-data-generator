@@ -14,7 +14,7 @@ from ..analyze import namerules
 from ..analyze.classify import Classification
 from ..analyze.model import Schema, Table
 from ..analyze.relationships import Relationship
-from .canonical import render
+from .canonical import text as value_text
 
 # Frozen defaults of this planner version (all recorded in the plan).
 DEFAULTS = {
@@ -494,4 +494,4 @@ def _unify_groups(plans: dict[str, list[ColumnPlan]], groups: list) -> None:
 def render_literal(v: Any, t: dict[str, Any]) -> Any:
     if t["kind"] == "int" and isinstance(v, int):
         return v
-    return render(v, t)
+    return value_text(v, t)
