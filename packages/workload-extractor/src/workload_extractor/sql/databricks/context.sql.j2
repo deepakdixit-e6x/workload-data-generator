@@ -1,0 +1,8 @@
+{#- context: the engine's own clock (UTC), version and session. One row. -#}
+SELECT
+    date_format(to_utc_timestamp(current_timestamp(), current_timezone()), {{ utc_iso }}) AS `server_time`,
+    CAST(version() AS STRING) AS `engine_version`,
+    CAST(current_user() AS STRING) AS `current_user`,
+    CAST(NULL AS STRING) AS `current_role`,
+    CAST(current_catalog() AS STRING) AS `current_catalog`,
+    CAST(current_schema() AS STRING) AS `current_schema`

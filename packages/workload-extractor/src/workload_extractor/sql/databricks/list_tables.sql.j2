@@ -1,0 +1,9 @@
+{#- list_tables: tables and views in scope (Unity Catalog; FOREIGN tables are left out). -#}
+SELECT
+    CAST(`table_catalog` AS STRING) AS `catalog`,
+    CAST(`table_schema` AS STRING) AS `schema`,
+    CAST(`table_name` AS STRING) AS `name`,
+    {{ kind }} AS `kind`
+FROM `system`.`information_schema`.`tables`
+WHERE {{ type_filter }} AND {{ scope_filter }}
+ORDER BY `catalog`, `schema`, `name`

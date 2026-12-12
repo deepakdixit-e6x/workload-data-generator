@@ -1,0 +1,14 @@
+{#- list_columns: columns of the tables and views in scope, in table order (ordinal 1-based). -#}
+SELECT
+    CAST(c.`table_catalog` AS STRING) AS `catalog`,
+    CAST(c.`table_schema` AS STRING) AS `schema`,
+    CAST(c.`table_name` AS STRING) AS `table`,
+    CAST(c.`column_name` AS STRING) AS `column`,
+    CAST(c.`ordinal_position` + 1 AS STRING) AS `ordinal`,
+    CAST(c.`full_data_type` AS STRING) AS `data_type`,
+    CASE WHEN c.`is_nullable` = 'YES' THEN 'true' ELSE 'false' END AS `nullable`
+FROM `system`.`information_schema`.`columns` AS c
+JOIN `system`.`information_schema`.`tables` AS t
+    ON t.`table_catalog` = c.`table_catalog` AND t.`table_schema` = c.`table_schema` AND t.`table_name` = c.`table_name`
+WHERE {{ type_filter }} AND {{ scope_filter }}
+ORDER BY `catalog`, `schema`, `table`, c.`ordinal_position`
