@@ -43,6 +43,10 @@ class PlanInputs:
     overrides: dict[str, dict] = field(default_factory=dict)
     name_rules: bool = True
     chunk_bytes: int = DEFAULT_CHUNK_BYTES
+    # workload_files entries that come from a query history: their statements that are not queries,
+    # or read no table of the schema, are left out (counted in the diagnostics)
+    history: frozenset[str] = frozenset()
+    notes: tuple[tuple[str, str], ...] = ()  # (code, message) from reading the sources
 
 
 class PlanningError(Exception):
@@ -89,8 +93,37 @@ def _generator_json(gen: dict[str, Any], ctype: dict[str, Any]) -> dict[str, Any
     return out
 
 
+def history_queries_only(
+    statements: list[tuple[str, str, Any]], history: frozenset[str], diags: Diagnostics
+) -> list[tuple[str, str, Any]]:
+    """Leave out history statements that are not queries (SHOW, DESCRIBE, INSERT, CREATE, ...)."""
+    kept, dropped = [], 0
+    for st in statements:
+        if st[1] in history and not isinstance(st[2], sqlglot.exp.Query):
+            dropped += 1
+        else:
+            kept.append(st)
+    if dropped:
+        diags.info("workload.history_not_query", f"{dropped} statements in the history are not queries, left out")
+    return kept
+
+
+def _history_reading_schema(analyses: list, history: frozenset[str], diags: Diagnostics) -> list:
+    """Leave out history queries that read no table of the schema (system catalogs, SELECT 1). A query
+    whose analysis failed stays, marked, so the failure is visible in the plan."""
+    kept = [qa for qa in analyses if qa.source not in history or qa.instances or not qa.ok]
+    if len(kept) < len(analyses):
+        diags.info(
+            "workload.history_no_table",
+            f"{len(analyses) - len(kept)} queries in the history read no table of the schema, left out",
+        )
+    return kept
+
+
 def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, Any]]:
     diags = Diagnostics()
+    for code, message in inp.notes:
+        diags.info(code, message)
     schema, ddl_norm = load_schema(inp.ddl_files, inp.dialect, diags)
     if not schema.tables:
         diags.error("ddl.empty", "no tables found in the DDL")
@@ -102,8 +135,9 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     if diags.has_errors:
         raise PlanningError(diags)
 
-    statements = split_workload(inp.workload_files, inp.dialect, diags)
+    statements = history_queries_only(split_workload(inp.workload_files, inp.dialect, diags), inp.history, diags)
     analyses = analyze_workload(statements, schema, inp.dialect, diags)
+    analyses = _history_reading_schema(analyses, inp.history, diags)
     rels, groups = build_relationships(schema, analyses, inp.name_rules, diags, inp.counts)
     usage = set().union(*(qa.usage for qa in analyses)) if analyses else set()
     classes = classify_tables(schema, rels, usage, inp.counts, inp.fixed_tables, inp.overrides, inp.name_rules)

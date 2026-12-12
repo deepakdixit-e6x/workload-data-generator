@@ -6,8 +6,8 @@ in `schemas/` and are checked in.
 | Model | Written by | Read by |
 |---|---|---|
 | `bundle` (DDL, query and stats records + manifest) | workload-extractor | workload-planner, via `ExtractedWorkloadBundle` |
-| `profile` (schema graph, templates, instances) | `workload-planner analyze` | `workload-planner plan` |
-| `plan` | `workload-planner plan` | engine (Rust) |
+| `profile` (schema graph, templates, instances) | workload-planner (planned) | workload-planner |
+| `plan` | workload-planner `plan()` | engine (Rust) |
 | `manifest` (generated files) | engine | verify |
 
 ## Reading a bundle

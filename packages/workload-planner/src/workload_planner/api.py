@@ -1,0 +1,188 @@
+"""Planner API: plan(workload, ...) -> PlanResult, verify(result, workload) -> VerifyResult.
+
+    from workload_planner import Workload, plan, verify
+
+    w = Workload.from_sql("duckdb", ddl=["tpch/dss.ddl"], queries=["tpch/queries"])
+    p = plan(w, seed=42, size="10GB")
+    Path("plan.json").write_text(p.to_json())
+    r = verify(p, w)
+
+Nothing here writes files or prints: results are values, problems are exceptions.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Any
+
+from .adapters.plain_sql import split_workload
+from .analyze.model import Diagnostics
+from .plan.build import DEFAULT_CHUNK_BYTES, PlanInputs, PlanningError, build_plan, history_queries_only, jsonable
+from .plan.report import render_report
+from .workload import Workload
+
+__all__ = ["PlanResult", "PlanningError", "VerifyResult", "parse_scale_factor", "parse_size", "plan", "verify"]
+
+_UNITS = {
+    "": 1,
+    "B": 1,
+    "KB": 10**3,
+    "MB": 10**6,
+    "GB": 10**9,
+    "TB": 10**12,
+    "PB": 10**15,
+    "KIB": 2**10,
+    "MIB": 2**20,
+    "GIB": 2**30,
+    "TIB": 2**40,
+    "PIB": 2**50,
+}
+SF_MIN, SF_MAX = Fraction(1, 10), Fraction(100000)
+
+
+def parse_size(size: int | str) -> int:
+    """Bytes from an int or a text such as "10GB", "1.5TB", "512MiB" (decimal and binary units)."""
+    if isinstance(size, bool):
+        raise ValueError(f"invalid size {size!r}")
+    if isinstance(size, int):
+        value = Fraction(size)
+    else:
+        m = re.fullmatch(r"\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]*)\s*", size)
+        if not m or m.group(2).upper() not in _UNITS:
+            raise ValueError(f"invalid size {size!r} (examples: 10GB, 1.5TB, 512MiB)")
+        value = Fraction(m.group(1)) * _UNITS[m.group(2).upper()]
+    if value.denominator != 1 or value <= 0:
+        raise ValueError(f"size {size!r} must be a positive whole number of bytes")
+    return int(value)
+
+
+def parse_scale_factor(sf: int | str | Fraction) -> Fraction:
+    """Scale factor (1 = 1 GB canonical CSV), between 0.1 and 100000, as an exact fraction."""
+    if isinstance(sf, (bool, float)):
+        raise ValueError(f"invalid scale factor {sf!r}: give an int, a decimal text or a Fraction")
+    try:
+        value = Fraction(sf.strip() if isinstance(sf, str) else sf)
+    except ValueError as e:
+        raise ValueError(f"invalid scale factor {sf!r}") from e
+    if not SF_MIN <= value <= SF_MAX:
+        raise ValueError("scale factor must be between 0.1 and 100000")
+    if (value * 10**9).denominator != 1:
+        raise ValueError("scale factor implies a fractional byte count")
+    return value
+
+
+def _row_counts(row_counts: Mapping[str, int | Mapping[str, Any]]) -> tuple[dict[str, int], set[str]]:
+    """{"table": rows} or {"table": {"rows": n, "mode": "fixed" | "reference"}}."""
+    counts, fixed = {}, set()
+    for t, v in row_counts.items():
+        if isinstance(v, Mapping):
+            mode = v.get("mode", "reference")
+            if mode not in ("fixed", "reference"):
+                raise ValueError(f"row count mode for {t} must be fixed or reference, not {mode!r}")
+            n = v["rows"]
+            if mode == "fixed":
+                fixed.add(t)
+        else:
+            n = v
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ValueError(f"row count for {t} must be a positive integer")
+        counts[t] = n
+    return counts, fixed
+
+
+@dataclass(frozen=True)
+class PlanResult:
+    plan: dict[str, Any]  # JSON-ready: exact numbers are "p/q" strings
+    diagnostics: list[dict[str, Any]]
+
+    def to_json(self) -> str:
+        """plan.json text. Same inputs, seed and version give the same bytes."""
+        return json.dumps(self.plan, indent=1, ensure_ascii=False) + "\n"
+
+    def report(self) -> str:
+        """Planning report as Markdown."""
+        return render_report(self.plan)
+
+
+def plan(
+    workload: Workload,
+    *,
+    seed: int,
+    size: int | str | None = None,
+    scale_factor: int | str | Fraction | None = None,
+    row_counts: Mapping[str, int | Mapping[str, Any]] | None = None,
+    overrides: Mapping[str, Mapping[str, Any]] | None = None,
+    name_rules: bool = True,
+    chunk_size: int | str = DEFAULT_CHUNK_BYTES,
+) -> PlanResult:
+    """Plan synthetic data for the workload.
+
+    Give the target as `size` (bytes of canonical CSV, e.g. "10GB") or `scale_factor` (1 = 1 GB),
+    or give `row_counts` alone for exact counts. `overrides`: {"table": {"class": "fact" |
+    "dimension" | "fixed" | "calendar", "alpha": "1/2"}}. `name_rules=False` turns off meaning
+    inferred from column and table names. Raises ValueError for bad arguments and PlanningError
+    (with `.diags`) when no plan can be made.
+    """
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**64:
+        raise ValueError("seed must be an unsigned 64-bit integer")
+    if size is not None and scale_factor is not None:
+        raise ValueError("give size or scale_factor, not both")
+    counts, fixed = _row_counts(row_counts or {})
+    if size is None and scale_factor is None and not counts:
+        raise ValueError("give size or scale_factor, or row_counts for exact counts")
+    sf = parse_scale_factor(scale_factor) if scale_factor is not None else None
+    target = parse_size(size) if size is not None else (int(sf * 10**9) if sf is not None else None)
+    inputs = PlanInputs(
+        dialect=workload.dialect,
+        ddl_files=list(workload.ddl),
+        workload_files=[(q.id, q.sql) for q in workload.queries],
+        seed=seed,
+        target_bytes=target,
+        scale_factor=sf,
+        counts=counts,
+        fixed_tables=fixed,
+        overrides={t: dict(o) for t, o in (overrides or {}).items()},
+        name_rules=name_rules,
+        chunk_bytes=parse_size(chunk_size),
+        history=frozenset(q.id for q in workload.queries if q.from_history),
+        notes=workload.notes,
+    )
+    result, diags, _ = build_plan(inputs)
+    return PlanResult(jsonable(result), diags.items)
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    materialized_rows: dict[str, int]
+    summary: dict[str, dict[str, int]]  # per plan status: queries, non_empty, errors
+    guaranteed_failures: list[dict[str, Any]]  # guaranteed queries that returned no rows
+    results: list[dict[str, Any]]  # per query: id, l0 status, rows, error
+
+    @property
+    def ok(self) -> bool:
+        return not self.guaranteed_failures
+
+    def to_json(self) -> str:
+        return json.dumps(self.__dict__, indent=1, default=str) + "\n"
+
+
+def verify(result: PlanResult | Mapping[str, Any], workload: Workload) -> VerifyResult:
+    """Materialize the plan's witness rows in DuckDB and run the workload's queries on them.
+
+    `result` is a PlanResult or a plan read back from plan.json. History queries the plan left out
+    are not run. Needs the `verify` extra (duckdb).
+    """
+    from .verify.run import verify as run_verify
+
+    p = result.plan if isinstance(result, PlanResult) else dict(result)
+    history = frozenset(q.id for q in workload.queries if q.from_history)
+    planned = {q["id"] for q in p["queries"]["items"]}
+    diags = Diagnostics()
+    statements = split_workload([(q.id, q.sql) for q in workload.queries], workload.dialect, diags)
+    statements = [s for s in history_queries_only(statements, history, diags) if s[1] not in history or s[0] in planned]
+    res = run_verify(p, statements, workload.dialect)
+    return VerifyResult(res["materialized_rows"], res["summary"], res["guaranteed_failures"], res["results"])

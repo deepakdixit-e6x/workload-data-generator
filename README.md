@@ -19,7 +19,7 @@ docs/design/     specs, architecture, decisions
 packages/        Python packages (one uv workspace)
 engine/          Rust engine
 benchmarks/      public TPC-H, TPC-DS, ClickBench DDL and queries
-scripts/         check.sh, run_benchmarks.sh, build_spec_html.py
+scripts/         check.sh, run_benchmarks.py, build_spec_html.py
 out/             generated output (gitignored)
 ```
 
@@ -28,7 +28,7 @@ out/             generated output (gitignored)
 ```sh
 uv sync                        # all packages + dev tools
 scripts/check.sh               # lint + format check + tests
-scripts/run_benchmarks.sh      # plan + verify the three benchmarks into out/benchmarks/
+uv run python scripts/run_benchmarks.py   # plan + verify the three benchmarks into out/benchmarks/
 ```
 
 Start with [docs/design/architecture.md](docs/design/architecture.md). Contribution rules: [AGENTS.md](AGENTS.md).

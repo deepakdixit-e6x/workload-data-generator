@@ -1359,6 +1359,7 @@ version = "0.1.0"
 source = { editable = "packages/workload-planner" }
 dependencies = [
     { name = "sqlglot" },
+    { name = "workload-models" },
 ]
 
 [package.optional-dependencies]
@@ -1370,6 +1371,7 @@ verify = [
 requires-dist = [
     { name = "duckdb", marker = "extra == 'verify'", specifier = ">=2.0.1" },
     { name = "sqlglot", specifier = "==30.40.0" },
+    { name = "workload-models", editable = "packages/workload-models" },
 ]
 provides-extras = ["verify"]
 

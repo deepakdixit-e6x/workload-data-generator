@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from fractions import Fraction
 from itertools import product
@@ -11,8 +10,8 @@ from pathlib import Path
 import pytest
 import sqlglot
 
+from workload_planner import Workload, parse_scale_factor, parse_size, plan, verify
 from workload_planner.analyze.workload import inline_ctes
-from workload_planner.cli import main, parse_scale_factor, parse_size
 from workload_planner.plan.canonical import avg_int_width, iroot
 from workload_planner.plan.keys import IntKey, composite_capacity, composite_components, first_child, lead_row
 from workload_planner.plan.sizing import G_DENOM, rows_at
@@ -90,9 +89,9 @@ def test_parse_size_and_scale_factor():
     assert parse_size("1.5TB") == 15 * 10**11
     assert parse_scale_factor("100") == 100
     for bad in ("10XB", "-1GB", "abc"):
-        with pytest.raises(argparse.ArgumentTypeError):
+        with pytest.raises(ValueError):
             parse_size(bad)
-    with pytest.raises(argparse.ArgumentTypeError):
+    with pytest.raises(ValueError):
         parse_scale_factor("0.01")
 
 
@@ -113,43 +112,25 @@ def test_inline_ctes_per_reference():
 
 
 # ---- end to end ----------------------------------------------------------------------------
-def _plan(tmp_path: Path, name: str, args: list[str]) -> dict:
-    out = tmp_path / f"{name}.json"
-    assert main(["plan", *args, "--seed", "42", "--out", str(out)]) == 0
-    return json.loads(out.read_text())
+def _counts(name: str) -> dict:
+    return json.loads((BENCH / name).read_text())
 
 
-TPCH = [
-    "--dialect",
-    "duckdb",
-    "--ddl",
-    str(BENCH / "tpch/dss.ddl"),
-    "--ddl",
-    str(BENCH / "tpch/constraints_ansi.sql"),
-    "--workload",
-    str(BENCH / "tpch/queries"),
-    "--row-counts",
-    str(BENCH / "tpch/row_counts_sf1.json"),
-]
-TPCDS = [
-    "--dialect",
-    "duckdb",
-    "--ddl",
-    str(BENCH / "tpcds/tpcds.sql"),
-    "--ddl",
-    str(BENCH / "tpcds/tpcds_ri.sql"),
-    "--workload",
-    str(BENCH / "tpcds/queries"),
-    "--row-counts",
-    str(BENCH / "tpcds/row_counts_sf1.json"),
-]
+TPCH = Workload.from_sql(
+    "duckdb", ddl=[BENCH / "tpch/dss.ddl", BENCH / "tpch/constraints_ansi.sql"], queries=[BENCH / "tpch/queries"]
+)
+TPCDS = Workload.from_sql(
+    "duckdb", ddl=[BENCH / "tpcds/tpcds.sql", BENCH / "tpcds/tpcds_ri.sql"], queries=[BENCH / "tpcds/queries"]
+)
+TPCH_COUNTS = _counts("tpch/row_counts_sf1.json")
+TPCDS_COUNTS = _counts("tpcds/row_counts_sf1.json")
 
 
-def test_tpch_plan_classes_size_and_determinism(tmp_path):
-    a = _plan(tmp_path, "a", TPCH + ["--size", "10GB"])
-    b = _plan(tmp_path, "b", TPCH + ["--size", "10GB"])
-    assert a == b
-    cls = {t["name"]: t["class"] for t in a["tables"]}
+def test_tpch_plan_classes_size_and_determinism():
+    a = plan(TPCH, seed=42, size="10GB", row_counts=TPCH_COUNTS)
+    b = plan(TPCH, seed=42, size="10GB", row_counts=TPCH_COUNTS)
+    assert a.to_json() == b.to_json()
+    cls = {t["name"]: t["class"] for t in a.plan["tables"]}
     assert cls == {
         "nation": "fixed",
         "region": "fixed",
@@ -160,13 +141,13 @@ def test_tpch_plan_classes_size_and_determinism(tmp_path):
         "orders": "fact",
         "lineitem": "fact",
     }
-    total = sum(t["planned_bytes"] for t in a["tables"])
+    total = sum(t["planned_bytes"] for t in a.plan["tables"])
     assert 0.999 * 10**10 <= total <= 10**10
-    assert a["queries"]["summary"].get("at_risk", 0) == 0
+    assert a.plan["queries"]["summary"].get("at_risk", 0) == 0
 
 
-def test_tpcds_plan_classes(tmp_path):
-    p = _plan(tmp_path, "ds", TPCDS + ["--scale-factor", "1"])
+def test_tpcds_plan_classes():
+    p = plan(TPCDS, seed=42, scale_factor=1, row_counts=TPCDS_COUNTS).plan
     cls = {t["name"]: t["class"] for t in p["tables"]}
     for t in ("store_sales", "catalog_sales", "web_sales", "store_returns", "inventory"):
         assert cls[t] == "fact", t
@@ -175,8 +156,8 @@ def test_tpcds_plan_classes(tmp_path):
     assert p["queries"]["summary"].get("at_risk", 0) == 0
 
 
-def test_small_target_shrinks_but_keeps_witnesses(tmp_path):
-    p = _plan(tmp_path, "small", TPCH + ["--size", "1MB"])
+def test_small_target_shrinks_but_keeps_witnesses():
+    p = plan(TPCH, seed=42, size="1MB", row_counts=TPCH_COUNTS).plan
     assert sum(t["planned_bytes"] for t in p["tables"]) <= 10**6
     rows = {t["name"]: t["rows"] for t in p["tables"]}
     for t, ws in p["witnesses"].items():
@@ -184,20 +165,15 @@ def test_small_target_shrinks_but_keeps_witnesses(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name,args,workload,dialect",
+    "workload,target",
     [
-        ("tpch", TPCH + ["--size", "1GB"], BENCH / "tpch/queries", "duckdb"),
-        ("tpcds", TPCDS + ["--scale-factor", "1"], BENCH / "tpcds/queries", "duckdb"),
+        (TPCH, {"size": "1GB", "row_counts": TPCH_COUNTS}),
+        (TPCDS, {"scale_factor": 1, "row_counts": TPCDS_COUNTS}),
     ],
+    ids=["tpch", "tpcds"],
 )
-def test_witnesses_make_guaranteed_queries_non_empty(tmp_path, name, args, workload, dialect):
-    duckdb = pytest.importorskip("duckdb")  # noqa: F841
-    from workload_planner.adapters.plain_sql import read_sql_paths, split_workload
-    from workload_planner.analyze.model import Diagnostics
-    from workload_planner.verify.run import verify
-
-    plan = _plan(tmp_path, name, args)
-    stmts = split_workload(read_sql_paths([str(workload)]), dialect, Diagnostics())
-    res = verify(plan, stmts, dialect)
-    assert res["guaranteed_failures"] == []
-    assert all("error" not in r for r in res["results"])
+def test_witnesses_make_guaranteed_queries_non_empty(workload, target):
+    pytest.importorskip("duckdb")
+    res = verify(plan(workload, seed=42, **target), workload)
+    assert res.ok and res.guaranteed_failures == []
+    assert all("error" not in r for r in res.results)

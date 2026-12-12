@@ -5,11 +5,9 @@ description = "Analyzes DDL, workload and query history and plans synthetic data
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "workload-models",  # ExtractedWorkloadBundle, the input of Workload.from_bundle
     "sqlglot==30.40.0",  # pinned: AST shapes are part of planner semantics
 ]
-
-[project.scripts]
-workload-planner = "workload_planner.cli:main"
 
 [project.optional-dependencies]
 verify = ["duckdb>=2.0.1"]
