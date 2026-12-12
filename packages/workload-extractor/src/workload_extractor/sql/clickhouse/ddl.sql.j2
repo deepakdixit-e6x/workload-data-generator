@@ -1,0 +1,14 @@
+{#-
+ddl: CREATE statements as ClickHouse stores them (system.tables.create_table_query). Credentials in
+table engine arguments are shown as [HIDDEN] by the server.
+-#}
+/* workload-extractor */
+SELECT
+    CAST(NULL AS Nullable(String)) AS "catalog",
+    "database" AS "schema",
+    "name" AS "name",
+    multiIf("engine" = 'View', 'view', "engine" = 'MaterializedView', 'materialized_view', 'table') AS "kind",
+    toValidUTF8("create_table_query") AS "sql"
+FROM system.tables
+WHERE NOT "is_temporary" AND NOT startsWith("name", '.inner') AND "create_table_query" != '' AND {{ table_filter }}
+ORDER BY {{ order }}

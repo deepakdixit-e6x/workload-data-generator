@@ -1,0 +1,26 @@
+{#-
+query_history: finished, failed and cancelled SELECT queries sent by clients (not the sub-queries a
+server sends to other servers) that read a table in scope, from system.query_log on the server
+this runs on. Times are converted to UTC; started_at has millisecond precision. The extractor's own
+queries (marked with the comment below) are left out.
+-#}
+/* workload-extractor */
+SELECT
+    "ql"."query_id" AS "query_id",
+    toValidUTF8("ql"."query") AS "sql",
+    CAST(NULL AS Nullable(String)) AS "session_catalog",
+    toString("ql"."current_database") AS "session_schema",
+    multiIf("ql"."type" = 'QueryFinish', 'succeeded', startsWith(errorCodeToName("ql"."exception_code"), 'QUERY_WAS_CANCELLED'), 'cancelled', 'failed') AS "status",
+    concat(replaceOne(substring(toString(toTimeZone("ql"."query_start_time_microseconds", 'UTC')), 1, 23), ' ', 'T'), 'Z') AS "started_at",
+    toString("ql"."query_duration_ms") AS "duration_ms",
+    if("ql"."type" = 'QueryFinish', toString("ql"."result_rows"), NULL) AS "result_rows",
+    toString("ql"."read_rows") AS "rows_scanned",
+    toString("ql"."read_bytes") AS "bytes_scanned"
+FROM system.query_log AS "ql"
+WHERE "ql"."type" IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')
+    AND "ql"."is_initial_query" = 1
+    AND "ql"."query_kind" = 'Select'
+    AND {{ window }}
+    AND {{ history_filter }}
+    AND position("ql"."query", '/* workload-extractor */') = 0
+ORDER BY {{ order }}

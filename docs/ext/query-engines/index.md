@@ -8,7 +8,7 @@
 | [Starburst Galaxy](starburst-galaxy.md) | yes | yes, last 30 days (`galaxy_telemetry` catalog) | yes | implemented (draft: checked on open-source Trino) |
 | [Trino](trino.md) | planned | planned | planned | not implemented |
 | [Spark](spark.md) | planned | planned | planned | not implemented |
-| [ClickHouse](clickhouse.md) | planned | planned | planned | not implemented |
+| [ClickHouse](clickhouse.md) | yes | yes (`system.query_log`) | yes | implemented (draft: not yet checked against ClickHouse Cloud) |
 
 Each engine page has the same sections: what we collect, prerequisites and permissions, schema,
 query history, statistics, the automated extractor command, and what to send us.

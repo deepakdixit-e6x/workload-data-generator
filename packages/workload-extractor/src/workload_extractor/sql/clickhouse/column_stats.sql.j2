@@ -1,0 +1,56 @@
+{#-
+column_stats: one scan per table for all value-free metrics, plus (values on) min/max and quantiles
+in the same scan and one grouped scan per column for its top 20 values. distinct_count is uniq()
+(approximate, deterministic). Lengths are in bytes. avg_length is an exact fraction
+"total bytes/non-null count". top_values and quantiles are JSON text built here, so they do not
+depend on the server's JSON output settings.
+-#}
+/* workload-extractor */
+SELECT * FROM (
+{% for t in tables %}
+    {% if not loop.first %}UNION ALL
+    {% endif %}SELECT CAST(NULL AS Nullable(String)) AS "catalog", {{ t.sch }} AS "schema", {{ t.name }} AS "table", tupleElement("__wdg_m", 1) AS "column", tupleElement("__wdg_m", 2) AS "metric", tupleElement("__wdg_m", 3) AS "value", {{ source }} AS "source"
+    FROM (
+        SELECT arrayJoin([
+{% for r in t.rows %}
+            tuple({{ r.c.name }}, {{ q.lit(r.metric) }}, CAST({% if r.metric == "rows_examined" %}toString("__wdg_rows"){% elif r.metric == "null_count" %}toString("__wdg_rows" - {{ r.c.n }}){% elif r.metric == "distinct_count" %}toString({{ r.c.d }}){% elif r.metric == "avg_length" %}if({{ r.c.n }} > 0, concat(toString({{ r.c.lsum }}), '/', toString({{ r.c.n }})), NULL){% elif r.metric == "max_length" %}if({{ r.c.n }} > 0, toString({{ r.c.lmax }}), NULL){% elif r.metric == "min" %}if({{ r.c.n }} > 0, toValidUTF8({{ r.c.mn }}), NULL){% elif r.metric == "max" %}if({{ r.c.n }} > 0, toValidUTF8({{ r.c.mx }}), NULL){% elif r.metric == "quantiles" %}if({{ r.c.n }} > 0, concat('[', arrayStringConcat(arrayMap("__wdg_x" -> {{ r.c.qfmt }}, {{ r.c.qt }}), ','), ']'), NULL){% elif r.metric == "top_values" %}(
+                SELECT if(count() > 0, concat('[', arrayStringConcat(arrayMap("__wdg_x" -> concat('{"value":', toJSONString(toValidUTF8(tupleElement("__wdg_x", 2))), ',"count":', toString(tupleElement("__wdg_x", 1)), '}'), arraySort("__wdg_x" -> tuple(-toInt64(tupleElement("__wdg_x", 1)), tupleElement("__wdg_x", 2)), groupArray(tuple("__wdg_k", "__wdg_v")))), ','), ']'), NULL)
+                FROM (
+                    SELECT toString({{ r.c.ref }}) AS "__wdg_v", count() AS "__wdg_k"
+                    FROM {{ t.ref }}
+                    WHERE {{ r.c.ref }} IS NOT NULL{{ t.sample_and }}
+                    GROUP BY "__wdg_v"
+                    ORDER BY "__wdg_k" DESC, "__wdg_v"
+                    LIMIT 20
+                )
+            ){% endif %} AS Nullable(String))){% if not loop.last %},{% endif %}
+
+{% endfor %}
+        ]) AS "__wdg_m"
+        FROM (
+            SELECT
+                count() AS "__wdg_rows"
+{% for c in t.columns %}
+                , count({{ c.ref }}) AS {{ c.n }}
+{% if c.d is not none %}
+                , uniq({{ c.ref }}) AS {{ c.d }}
+{% endif %}
+{% if c.length is not none %}
+                , sum({{ c.length }}) AS {{ c.lsum }}
+                , max({{ c.length }}) AS {{ c.lmax }}
+{% endif %}
+{% if values and c.ordered %}
+                , toString(min({{ c.ref }})) AS {{ c.mn }}
+                , toString(max({{ c.ref }})) AS {{ c.mx }}
+{% endif %}
+{% if values and c.qfmt is not none %}
+                , quantilesExactLow(0, 0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99, 1)({{ c.ref }}) AS {{ c.qt }}
+{% endif %}
+{% endfor %}
+            FROM {{ t.ref }}{{ t.sample_where }}
+        )
+    )
+{% endfor %}
+)
+WHERE "value" IS NOT NULL
+ORDER BY {{ order }}
