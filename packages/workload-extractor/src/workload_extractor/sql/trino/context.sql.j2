@@ -1,0 +1,8 @@
+{#- context: the engine's own clock (UTC), version and session. One row. Trino has no SQL function for the current role. -#}
+SELECT
+    CAST(at_timezone(current_timestamp, 'UTC') AS VARCHAR) AS "server_time",
+    CAST(version() AS VARCHAR) AS "engine_version",
+    CAST(current_user AS VARCHAR) AS "current_user",
+    CAST(NULL AS VARCHAR) AS "current_role",
+    CAST(current_catalog AS VARCHAR) AS "current_catalog",
+    CAST(current_schema AS VARCHAR) AS "current_schema"

@@ -5,7 +5,7 @@
 | [DuckDB](duckdb.md) | yes | not available in DuckDB (send .sql files) | yes | implemented |
 | [Snowflake](snowflake.md) | yes | yes (`ACCOUNT_USAGE.QUERY_HISTORY`, read queries) | yes | implemented (draft: not yet checked against a live Snowflake) |
 | [Databricks](databricks.md) | yes (Unity Catalog) | yes (`system.query.history`) | yes | implemented (draft, not checked on a live workspace) |
-| [Starburst Galaxy](starburst-galaxy.md) | planned | planned | planned | not implemented |
+| [Starburst Galaxy](starburst-galaxy.md) | yes | yes, last 30 days (`galaxy_telemetry` catalog) | yes | implemented (draft: checked on open-source Trino) |
 | [Trino](trino.md) | planned | planned | planned | not implemented |
 | [Spark](spark.md) | planned | planned | planned | not implemented |
 | [ClickHouse](clickhouse.md) | planned | planned | planned | not implemented |

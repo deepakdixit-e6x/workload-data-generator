@@ -1,0 +1,20 @@
+{#-
+list_tables: tables and views in scope, from each catalog's information_schema. Materialized
+views are listed there too; system.metadata.materialized_views tells them apart.
+-#}
+SELECT * FROM (
+{% for s in sources %}
+    {% if not loop.first %}UNION ALL
+    {% endif %}SELECT
+        CAST(t.table_catalog AS VARCHAR) AS "catalog",
+        CAST(t.table_schema AS VARCHAR) AS "schema",
+        CAST(t.table_name AS VARCHAR) AS "name",
+        CASE WHEN m.name IS NOT NULL THEN 'materialized_view' WHEN t.table_type = 'VIEW' THEN 'view' ELSE 'table' END AS "kind"
+    FROM {{ s.info }}."tables" AS t
+    LEFT JOIN (
+        SELECT schema_name, name FROM system.metadata.materialized_views WHERE catalog_name = {{ s.cat }}
+    ) AS m ON m.schema_name = t.table_schema AND m.name = t.table_name
+    WHERE {{ s.where }}
+{% endfor %}
+)
+ORDER BY "catalog", "schema", "name"

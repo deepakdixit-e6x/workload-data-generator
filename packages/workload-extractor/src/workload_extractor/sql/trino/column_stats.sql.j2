@@ -1,0 +1,58 @@
+{#-
+column_stats: per table, one scan for all value-free metrics (plus, values on, min/max and
+quantiles), and one grouped scan per column for its top 20 values; the single result row is
+turned into one row per metric with UNNEST. Trino does not materialize WITH queries, so each
+table's aggregates are computed exactly once in its own branch.
+avg_length is an exact fraction "total bytes/non-null count". Quantiles are approximate
+(approx_percentile).
+-#}
+SELECT * FROM (
+{% for t in tables %}
+    {% if not loop.first %}UNION ALL
+    {% endif %}SELECT {{ t.cat }} AS "catalog", {{ t.sch }} AS "schema", {{ t.name }} AS "table", u."column", u."metric", u."value", {{ source }} AS "source"
+    FROM (
+        SELECT
+            count(*) AS "rows"
+{% for c in t.columns %}
+            , count({{ c.ref }}) AS {{ c.n }}
+{% if c.d is not none %}
+            , approx_distinct({{ c.ref }}) AS {{ c.d }}
+{% endif %}
+{% if c.length is not none %}
+            , sum({{ c.length }}) AS {{ c.lsum }}
+            , max({{ c.length }}) AS {{ c.lmax }}
+{% endif %}
+{% if values and c.ordered %}
+            , CAST(min({{ c.ref }}) AS VARCHAR) AS {{ c.mn }}
+            , CAST(max({{ c.ref }}) AS VARCHAR) AS {{ c.mx }}
+{% endif %}
+{% if values and c.quantile_arg is not none %}
+            , json_format(CAST(approx_percentile({{ c.quantile_arg }}, {{ points }}) AS JSON)) AS {{ c.qt }}
+{% endif %}
+{% endfor %}
+        FROM {{ t.ref }}{{ sample }}
+    ) AS a
+{% if values %}
+{% for c in t.columns if c.ordered %}
+    CROSS JOIN (
+        SELECT json_format(CAST(array_agg(CAST(ROW(v, k) AS ROW("value" VARCHAR, "count" BIGINT)) ORDER BY k DESC, v) AS JSON)) AS "top"
+        FROM (
+            SELECT CAST({{ c.ref }} AS VARCHAR) AS v, count(*) AS k
+            FROM {{ t.ref }}{{ sample }}
+            WHERE {{ c.ref }} IS NOT NULL
+            GROUP BY 1
+            ORDER BY k DESC, v
+            LIMIT 20
+        )
+    ) AS {{ c.top }}
+{% endfor %}
+{% endif %}
+    CROSS JOIN UNNEST(
+        ARRAY[{% for m in t.metrics %}{{ m.column }}{% if not loop.last %}, {% endif %}{% endfor %}],
+        ARRAY[{% for m in t.metrics %}{{ m.metric }}{% if not loop.last %}, {% endif %}{% endfor %}],
+        ARRAY[{% for m in t.metrics %}{{ m.value }}{% if not loop.last %}, {% endif %}{% endfor %}]
+    ) AS u ("column", "metric", "value")
+{% endfor %}
+)
+WHERE "value" IS NOT NULL
+ORDER BY "catalog", "schema", "table", "column", "metric"

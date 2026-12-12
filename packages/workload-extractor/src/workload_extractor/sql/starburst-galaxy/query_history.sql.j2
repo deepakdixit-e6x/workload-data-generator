@@ -1,0 +1,28 @@
+{#-
+query_history: Starburst Galaxy keeps the last 30 days of query history, for every cluster of
+the account, in galaxy_telemetry.public.query_history (new queries appear about two hours after
+they finish). Its time columns are UTC timestamps without a time zone. Window: start inclusive,
+end exclusive, on create_time.
+-#}
+SELECT
+    CAST(query_id AS VARCHAR) AS "query_id",
+    CAST(query AS VARCHAR) AS "sql",
+    CAST(session_catalog AS VARCHAR) AS "session_catalog",
+    CAST(session_schema AS VARCHAR) AS "session_schema",
+    CASE
+        WHEN query_state = 'FINISHED' THEN 'succeeded'
+        WHEN query_state = 'FAILED' AND error_code_name = 'USER_CANCELED' THEN 'cancelled'
+        WHEN query_state = 'FAILED' THEN 'failed'
+        ELSE 'unknown'
+    END AS "status",
+    to_iso8601(CAST(create_time AS TIMESTAMP(3))) || 'Z' AS "started_at",
+    CAST(date_diff('millisecond', create_time, end_time) AS VARCHAR) AS "duration_ms",
+    CAST(output_rows AS VARCHAR) AS "result_rows",
+    CAST(physical_input_rows AS VARCHAR) AS "rows_scanned",
+    CAST(physical_input_bytes AS VARCHAR) AS "bytes_scanned"
+FROM {{ source }}
+WHERE CAST(create_time AS TIMESTAMP(3)) >= {{ start }}
+{% if end is not none %}
+    AND CAST(create_time AS TIMESTAMP(3)) < {{ end }}
+{% endif %}
+ORDER BY create_time, query_id
