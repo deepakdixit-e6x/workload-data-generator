@@ -45,13 +45,18 @@ class Column:
 @dataclass
 class ForeignKeyDecl:
     columns: list[str]
-    ref_table: str
+    ref_table: str  # as written; the parent's table key once resolved
     ref_columns: list[str] | None  # None: references the parent's primary key
     name: str | None = None
+    ref_schema: str | None = None  # qualifiers as written in REFERENCES
+    ref_catalog: str | None = None
 
 
 @dataclass
 class Table:
+    """`name` is the table's key: its bare name, or as much of catalog.schema.name as tells it apart
+    from tables of the same bare name in other schemas."""
+
     name: str
     qualified: str
     columns: list[Column]
@@ -60,6 +65,13 @@ class Table:
     unique_keys: list[list[str]] = field(default_factory=list)
     foreign_keys: list[ForeignKeyDecl] = field(default_factory=list)
     partitioned_by: list[str] = field(default_factory=list)
+    catalog: str | None = None  # where the table lives, when known
+    schema: str | None = None
+    bare: str = ""  # bare table name; set with the key
+
+    @property
+    def location(self) -> tuple[str | None, str | None]:
+        return self.catalog, self.schema
 
     def column(self, name: str) -> Column | None:
         for c in self.columns:
@@ -85,7 +97,48 @@ class Table:
 
 @dataclass
 class Schema:
-    tables: dict[str, Table] = field(default_factory=dict)  # DDL order
+    tables: dict[str, Table] = field(default_factory=dict)  # by key, DDL order
 
     def get(self, name: str) -> Table | None:
         return self.tables.get(name)
+
+    def resolve(
+        self, name: str, schema: str | None = None, catalog: str | None = None, defaults: Location = (None, None)
+    ) -> tuple[Table | None, list[Table]]:
+        """The table a reference means: (table, []) when it is clear, (None, candidates) when
+        several tables fit, (None, []) when none does.
+
+        Qualifiers written in the reference must match where the table lives (a table whose
+        location is unknown matches any). If several tables still fit, the default catalog and
+        schema (the query's session, or the DDL statement's location) pick one. Names compare
+        exactly, then without case.
+        """
+        for fold in (False, True):
+            f = (lambda x: x.lower()) if fold else (lambda x: x)
+            same = [t for t in self.tables.values() if f(t.bare or t.name) == f(name)]
+            fit = [t for t in same if _fits(t, catalog, schema, f)]
+            if len(fit) > 1:
+                fit = [t for t in fit if _fits(t, catalog or defaults[0], schema or defaults[1], f, strict=True)] or fit
+            if len(fit) == 1:
+                return fit[0], []
+            if fit:
+                return None, fit
+        return None, []
+
+
+Location = tuple[str | None, str | None]  # (catalog, schema)
+
+
+def _fits(t: Table, catalog: str | None, schema: str | None, f, strict: bool = False) -> bool:
+    """Whether a table can be meant by these qualifiers. `strict`: an unknown location does not fit
+    a given qualifier."""
+    for have, want in ((t.catalog, catalog), (t.schema, schema)):
+        if want is None:
+            continue
+        if have is None:
+            if strict:
+                return False
+            continue
+        if f(have) != f(want):
+            return False
+    return True

@@ -222,23 +222,76 @@ class Materializer:
         return out
 
 
-def verify(plan: dict[str, Any], statements: list[tuple[str, str, Any]], dialect: str) -> dict[str, Any]:
+def _q(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _places(m: Materializer, con: Any) -> dict[str, str]:
+    """Create the catalogs and schemas tables live in (an in-memory database per catalog). Returns
+    each table's quoted DuckDB name: its location, or its plain name when the location is unknown."""
+    names, attached, made = {}, set(), set()
+    default_catalog = con.execute("SELECT current_database()").fetchone()[0]
+    for name, t in m.tables.items():
+        loc = t.get("location")
+        if loc is None:
+            names[name] = _q(name)
+            continue
+        cat = loc["catalog"] or default_catalog
+        if cat != default_catalog and cat not in attached:
+            con.execute(f"ATTACH ':memory:' AS {_q(cat)}")
+            attached.add(cat)
+        sch = loc["schema"] or "main"
+        if (cat, sch) not in made:
+            con.execute(f"CREATE SCHEMA IF NOT EXISTS {_q(cat)}.{_q(sch)}")
+            made.add((cat, sch))
+        names[name] = f"{_q(cat)}.{_q(sch)}.{_q(loc['table'])}"
+    return names
+
+
+def _use(con: Any, session: tuple[str | None, str | None], schemas: list[tuple[str, str]]) -> None:
+    """Resolve unqualified names as the query's session did: its schema first, then every other."""
+    cat, sch = (x.lower() if x else None for x in session)
+    first = [(c, s) for c, s in schemas if (cat is None or c.lower() == cat) and (sch is None or s.lower() == sch)]
+    if not (cat or sch):
+        first = []
+    target = first[0] if first else ("memory", "main")
+    con.execute(f"USE {_q(target[0])}.{_q(target[1])}")
+    path = first + [x for x in schemas if x not in first]
+    con.execute("SET search_path = " + "'" + ",".join(f"{_q(c)}.{_q(s)}" for c, s in path).replace("'", "''") + "'")
+
+
+def verify(
+    plan: dict[str, Any],
+    statements: list[tuple[str, str, Any]],
+    dialect: str,
+    sessions: dict[str, tuple[str | None, str | None]] | None = None,
+) -> dict[str, Any]:
+    """`sessions`: the (catalog, schema) a statement's source ran in, for tables with a location."""
     import duckdb
 
     m = Materializer(plan)
     data = m.materialize()
     con = duckdb.connect()
+    places = _places(m, con)
     for name, t in m.tables.items():
         cols = t["columns"]
-        con.execute(f'CREATE TABLE "{name}" (' + ", ".join(f'"{c["name"]}" {duck_type(c["type"])}' for c in cols) + ")")
+        where = places[name]
+        con.execute(f"CREATE TABLE {where} (" + ", ".join(f'"{c["name"]}" {duck_type(c["type"])}' for c in cols) + ")")
         rows = [tuple(r[c["name"]] for c in cols) for _, r in sorted(data.get(name, {}).items())]
         if rows:
-            con.executemany(f'INSERT INTO "{name}" VALUES (' + ", ".join("?" for _ in cols) + ")", rows)
+            con.executemany(f"INSERT INTO {where} VALUES (" + ", ".join("?" for _ in cols) + ")", rows)
+    located = sorted(
+        {(loc["catalog"] or "memory", loc["schema"] or "main") for t in m.tables.values() if (loc := t.get("location"))}
+    )
+    if located:
+        located.append(("memory", "main"))
     status = {q["id"]: q["l0"] for q in plan["queries"]["items"]}
     results = []
-    for qid, _, stmt in statements:
+    for qid, source, stmt in statements:
         sql = stmt.sql(dialect)
         try:
+            if located:
+                _use(con, (sessions or {}).get(source, (None, None)), located)
             duck_sql = sqlglot.transpile(sql, read=dialect, write="duckdb")[0]
             n = len(con.execute(duck_sql).fetchall())
             results.append({"id": qid, "l0": status.get(qid), "rows": n})

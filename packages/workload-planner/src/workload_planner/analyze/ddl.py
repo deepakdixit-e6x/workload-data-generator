@@ -8,7 +8,7 @@ from sqlglot.errors import ParseError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from ..normalize.datatypes import UnsupportedType, canonical_type
-from .model import Column, Diagnostics, ForeignKeyDecl, Schema, Table
+from .model import Column, Diagnostics, ForeignKeyDecl, Location, Schema, Table
 
 
 def _ident_names(node: exp.Expression | None) -> list[str]:
@@ -52,11 +52,22 @@ def _table_name(t: exp.Table) -> tuple[str, str]:
     return t.name, ".".join(parts)
 
 
-def _reference(ref: exp.Reference) -> tuple[str, list[str] | None]:
+def _parts(t: exp.Table) -> tuple[str, str | None, str | None]:
+    """(name, schema, catalog) as written."""
+    return t.name, t.db or None, t.catalog or None
+
+
+def _reference(ref: exp.Reference) -> tuple[exp.Table, list[str] | None]:
     target = ref.this
     if isinstance(target, exp.Schema):
-        return target.this.name, _ident_names(target) or None
-    return target.name, None
+        return target.this, _ident_names(target) or None
+    return target, None
+
+
+def _fk(columns: list[str], ref: exp.Reference) -> ForeignKeyDecl:
+    target, parent_cols = _reference(ref)
+    name, sch, cat = _parts(target)
+    return ForeignKeyDecl(columns, name, parent_cols, ref_schema=sch, ref_catalog=cat)
 
 
 def _apply_table_constraint(table: Table, node: exp.Expression, source: str, diags: Diagnostics) -> None:
@@ -75,8 +86,7 @@ def _apply_table_constraint(table: Table, node: exp.Expression, source: str, dia
         if ref is None:
             diags.warn("ddl.fk_without_reference", f"{table.name}: foreign key without REFERENCES")
             return
-        parent, parent_cols = _reference(ref)
-        table.foreign_keys.append(ForeignKeyDecl(_ident_names(node), parent, parent_cols))
+        table.foreign_keys.append(_fk(_ident_names(node), ref))
         return
     if isinstance(node, exp.UniqueColumnConstraint):
         cols = _ident_names(node.this) if node.this is not None else _ident_names(node)
@@ -113,12 +123,13 @@ def _column(cd: exp.ColumnDef, table: Table, diags: Diagnostics, dialect: str) -
         elif isinstance(k, exp.DefaultColumnConstraint):
             col.default = k.this.sql(dialect)
         elif isinstance(k, exp.Reference):
-            parent, parent_cols = _reference(k)
-            table.foreign_keys.append(ForeignKeyDecl([cd.name], parent, parent_cols))
+            table.foreign_keys.append(_fk([cd.name], k))
     return col
 
 
-def _create(stmt: exp.Create, schema: Schema, source: str, dialect: str, diags: Diagnostics) -> None:
+def _create(
+    stmt: exp.Create, tables: list[Table], source: str, dialect: str, diags: Diagnostics, where: Location | None
+) -> None:
     kind = (stmt.args.get("kind") or "").upper()
     target = stmt.this
     if kind != "TABLE":
@@ -132,10 +143,15 @@ def _create(stmt: exp.Create, schema: Schema, source: str, dialect: str, diags: 
         )
         return
     name, qualified = _table_name(target.this)
-    if name in schema.tables:
-        diags.error("ddl.duplicate_table", f"table {name} defined more than once", qualified=qualified)
+    _, sch, cat = _parts(target.this)
+    if where is not None:  # the source says where the table lives (an extractor bundle)
+        cat, sch = where
+    if any(t.name == name and t.location == (cat, sch) for t in tables):
+        diags.error(
+            "ddl.duplicate_table", f"table {_display(name, cat, sch)} defined more than once", qualified=qualified
+        )
         return
-    table = Table(name, qualified, [])
+    table = Table(name, qualified, [], catalog=cat, schema=sch)
     for e in target.expressions:
         if isinstance(e, exp.ColumnDef):
             col = _column(e, table, diags, dialect)
@@ -162,14 +178,58 @@ def _create(stmt: exp.Create, schema: Schema, source: str, dialect: str, diags: 
             col = table.column(c)
             if col is not None:
                 col.nullable = False
-    schema.tables[name] = table
+    tables.append(table)
 
 
-def _alter(stmt: exp.Alter, schema: Schema, source: str, dialect: str, diags: Diagnostics) -> None:
-    name, _ = _table_name(stmt.this)
-    table = schema.get(name)
+def _display(name: str, catalog: str | None, schema: str | None) -> str:
+    return ".".join(p for p in (catalog, schema, name) if p)
+
+
+def _assign_keys(tables: list[Table]) -> Schema:
+    """Key each table by its bare name, or by the shortest catalog.schema.name suffix that tells it
+    apart from the other tables of that bare name."""
+    paths = [[p for p in (t.catalog, t.schema, t.name) if p] for t in tables]
+    keys = []
+    for i, (t, parts) in enumerate(zip(tables, paths, strict=True)):
+        others = [o for j, o in enumerate(paths) if j != i and tables[j].name == t.name]
+        k = 1
+        while k < len(parts) and any(o[-k:] == parts[-k:] for o in others):
+            k += 1
+        keys.append(".".join(parts[-k:]))
+    out = Schema()
+    for t, key in zip(tables, keys, strict=True):
+        t.bare, t.name = t.name, key
+        out.tables[key] = t
+    return out
+
+
+def _resolve_fks(schema: Schema, diags: Diagnostics) -> None:
+    """Point each foreign key at its parent's key, looked up from the child's location."""
+    for t in schema.tables.values():
+        for fk in t.foreign_keys:
+            parent, several = schema.resolve(fk.ref_table, fk.ref_schema, fk.ref_catalog, t.location)
+            if parent is not None:
+                fk.ref_table = parent.name
+            elif several:
+                diags.error(
+                    "ddl.fk_ambiguous_table",
+                    f"{t.name}: foreign key to {fk.ref_table} could mean {', '.join(p.name for p in several)}",
+                )
+
+
+def _alter(
+    stmt: exp.Alter, schema: Schema, source: str, dialect: str, diags: Diagnostics, where: Location | None
+) -> None:
+    name, sch, cat = _parts(stmt.this)
+    table, several = schema.resolve(name, sch, cat, where or (None, None))
     if table is None:
-        diags.warn("ddl.alter_unknown_table", f"{source}: ALTER TABLE on unknown table {name}")
+        if several:
+            diags.warn(
+                "ddl.alter_ambiguous_table",
+                f"{source}: ALTER TABLE {name} could mean {', '.join(t.name for t in several)}",
+            )
+        else:
+            diags.warn("ddl.alter_unknown_table", f"{source}: ALTER TABLE on unknown table {name}")
         return
     for action in stmt.args.get("actions") or []:
         if isinstance(action, exp.AddConstraint):
@@ -184,9 +244,17 @@ def _alter(stmt: exp.Alter, schema: Schema, source: str, dialect: str, diags: Di
                 col.nullable = False
 
 
-def load_schema(files: list[tuple[str, str]], dialect: str, diags: Diagnostics) -> tuple[Schema, list[str]]:
-    """files: (source name, text). Returns the schema and normalized statement SQL for fingerprinting."""
-    schema = Schema()
+def load_schema(
+    files: list[tuple[str, str]],
+    dialect: str,
+    diags: Diagnostics,
+    locations: dict[str, Location] | None = None,
+) -> tuple[Schema, list[str]]:
+    """files: (source name, text). `locations`: (catalog, schema) a source's tables live in, when
+    known apart from the text (an extractor bundle). Returns the schema and normalized statement
+    SQL for fingerprinting."""
+    locations = locations or {}
+    tables: list[Table] = []
     normalized: list[str] = []
     deferred: list[tuple[exp.Alter, str]] = []
     for source, text in files:
@@ -194,7 +262,7 @@ def load_schema(files: list[tuple[str, str]], dialect: str, diags: Diagnostics) 
             stmt = normalize_identifiers(stmt, dialect=dialect)
             if isinstance(stmt, exp.Create):
                 normalized.append(stmt.sql(dialect))
-                _create(stmt, schema, source, dialect, diags)
+                _create(stmt, tables, source, dialect, diags, locations.get(source))
             elif isinstance(stmt, exp.Alter):
                 normalized.append(stmt.sql(dialect))
                 deferred.append((stmt, source))
@@ -204,8 +272,10 @@ def load_schema(files: list[tuple[str, str]], dialect: str, diags: Diagnostics) 
                     f"{source}: {type(stmt).__name__} statement ignored",
                     sql=stmt.sql(dialect)[:120],
                 )
+    schema = _assign_keys(tables)
     for stmt, source in deferred:  # constraints may be declared before all tables exist
-        _alter(stmt, schema, source, dialect, diags)
+        _alter(stmt, schema, source, dialect, diags, locations.get(source))
+    _resolve_fks(schema, diags)
     _validate(schema, diags)
     return schema, normalized
 

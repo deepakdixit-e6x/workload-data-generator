@@ -48,6 +48,15 @@ class Workload:
     queries: tuple[Query, ...] = ()
     # what reading the sources left out, for the plan's diagnostics: (code, message)
     notes: tuple[tuple[str, str], ...] = field(default=())
+    # (source name, catalog, schema): where a DDL source's tables live, when known apart from its
+    # text. A bundle knows it for every statement; in plain SQL only the text can say.
+    ddl_locations: tuple[tuple[str, str | None, str | None], ...] = field(default=())
+
+    def sessions(self) -> dict[str, tuple[str | None, str | None]]:
+        """(session catalog, session schema) per query id, for queries that recorded one."""
+        return {
+            q.id: (q.session_catalog, q.session_schema) for q in self.queries if q.session_catalog or q.session_schema
+        }
 
     @classmethod
     def from_sql(cls, dialect: str, ddl: Sequence[str | Path], queries: Sequence[str | Path] = ()) -> Workload:
@@ -62,9 +71,10 @@ class Workload:
         Failed and cancelled queries are left out. Repeats of the same text in the same session
         catalog and schema become one query with a run count.
         """
-        ddl = tuple(
-            (f"ddl.jsonl/{'.'.join(p for p in (d.catalog, d.schema_name, d.name) if p)}", d.sql) for d in bundle.ddl()
-        )
+        records = bundle.ddl()
+        names = [f"ddl.jsonl/{'.'.join(p for p in (d.catalog, d.schema_name, d.name) if p)}" for d in records]
+        ddl = tuple((n, d.sql) for n, d in zip(names, records, strict=True))
+        where = tuple((n, d.catalog, d.schema_name) for n, d in zip(names, records, strict=True))
         notes: list[tuple[str, str]] = []
         history = bundle.step("query_history")
         if history is None or history.status != "ok":
@@ -73,7 +83,7 @@ class Workload:
         queries, dropped = _history_queries(bundle.queries())
         for status, n in sorted(dropped.items()):
             notes.append(("workload.history_status", f"{n} {status} queries in the history left out"))
-        return cls(bundle.dialect, ddl, tuple(queries) + tuple(_sql_queries(extra_queries)), tuple(notes))
+        return cls(bundle.dialect, ddl, tuple(queries) + tuple(_sql_queries(extra_queries)), tuple(notes), where)
 
 
 def _paths(paths: Iterable[str | Path]) -> list[str]:

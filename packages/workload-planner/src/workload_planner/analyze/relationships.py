@@ -153,13 +153,14 @@ def build_relationships(
                 base = namerules.key_base(col.name)
                 if not base:
                     continue
-                for p in schema.tables.values():
+                # a parent in the child's own schema comes first
+                for p in sorted(schema.tables.values(), key=lambda p: p.location != t.location):
                     if p.name == t.name or not p.primary_key or len(p.primary_key) != 1:
                         continue
                     pk_col = p.column(p.primary_key[0])
                     if pk_col.type["kind"] != col.type["kind"]:
                         continue
-                    if namerules.table_matches_entity(p.name, base):
+                    if namerules.table_matches_entity(p.bare or p.name, base):
                         add(Relationship(t.name, [col.name], p.name, [pk_col.name], "name_rule"))
                         break
 
