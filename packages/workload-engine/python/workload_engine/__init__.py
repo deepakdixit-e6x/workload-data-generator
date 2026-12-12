@@ -99,10 +99,73 @@ def shard_chunks(plan: Any, shard: tuple[int, int] | None = None) -> list[tuple[
     return every if sh is None else [w for i, w in enumerate(every) if i % sh[1] == sh[0]]
 
 
-def _done_files(out: Path, plan_sha: str, shard: tuple[int, int] | None) -> dict[tuple[str, int], ChunkFile]:
-    """Chunks an earlier run of the same plan finished: from its manifest and its journal, each
-    kept only if its file is there with the recorded size."""
-    found: dict[tuple[str, int], ChunkFile] = {}
+Layouts = dict[str, tuple[list[str], list[str]]]  # table -> (partition columns, sort columns)
+
+
+def _layouts(p: Plan, layout: Mapping[str, Mapping[str, Any]] | None) -> Layouts:
+    """Each table's (partition_by, sort_by): from `layout`, else its DDL partition columns."""
+    given = dict(layout or {})
+    unknown = sorted(set(given) - {t.name for t in p.tables})
+    if unknown:
+        raise ValueError(f"layout names unknown tables: {', '.join(unknown)}")
+    out: Layouts = {}
+    for t in p.tables:
+        cols = [c.name for c in t.columns]
+        spec = given.get(t.name)
+        if spec is None:
+            part, sort = list(t.partitioned_by), []
+            if not set(part) <= set(cols):
+                raise ValueError(
+                    f"{t.name} is partitioned by {', '.join(part)} in its DDL, which are not all columns; "
+                    f"give layout={{{t.name!r}: {{'partition_by': [column, ...]}}}} (an empty list for none)"
+                )
+        else:
+            if not isinstance(spec, Mapping) or not set(spec) <= {"partition_by", "sort_by"}:
+                raise ValueError(f"layout of {t.name}: a mapping with partition_by and/or sort_by")
+            part, sort = list(spec.get("partition_by", [])), list(spec.get("sort_by", []))
+        for what, names in (("partition_by", part), ("sort_by", sort)):
+            if any(not isinstance(n, str) for n in names) or len(set(names)) != len(names):
+                raise ValueError(f"{what} of {t.name}: distinct column names")
+            missing = [n for n in names if n not in cols]
+            if missing:
+                raise ValueError(f"{what} of {t.name}: no column {', '.join(missing)}")
+        if part and len(part) == len(cols):
+            raise ValueError(f"{t.name}: at least one column must stay out of partition_by")
+        if part or sort:
+            out[t.name] = (part, sort)
+    return out
+
+
+def _chunk_file(d: Mapping[str, Any], f: Mapping[str, Any]) -> ChunkFile:
+    part = f.get("partition")
+    return ChunkFile(
+        chunk=d["chunk"],
+        start_row=d["start"],
+        end_row=d["end"],
+        path=f["path"],
+        bytes=f["bytes"],
+        sha256=f["sha256"],
+        **({"partition": {n: v for n, v in part}} if part else {}),
+    )
+
+
+def _journal_entry(table: str, files: list[ChunkFile]) -> str:
+    f0 = files[0]
+    fs = []
+    for f in files:
+        e: dict[str, Any] = {"path": f.path, "bytes": f.bytes, "sha256": f.sha256}
+        if f.partition is not None:
+            e["partition"] = [[n, v] for n, v in f.partition.items()]
+        fs.append(e)
+    return json.dumps({"table": table, "chunk": f0.chunk, "start": f0.start_row, "end": f0.end_row, "files": fs})
+
+
+def _done_files(
+    out: Path, plan_sha: str, layouts: Layouts, shard: tuple[int, int] | None
+) -> dict[tuple[str, int], list[ChunkFile]]:
+    """Chunks an earlier run of the same plan and layout finished, from its manifest and its
+    journal; a chunk counts only if all its files are there with the recorded sizes."""
+    found: dict[tuple[str, int], list[ChunkFile]] = {}
     mpath = out / manifest_name(shard)
     if mpath.is_file():
         try:
@@ -111,44 +174,69 @@ def _done_files(out: Path, plan_sha: str, shard: tuple[int, int] | None) -> dict
             m = None  # unreadable: those chunks are written again
         if m is not None and m.plan_sha256 == plan_sha:
             for t in m.tables:
+                if (t.partition_by or [], t.sort_by or []) != tuple(layouts.get(t.name, ([], []))):
+                    continue
                 for f in t.files:
-                    found[(t.name, f.chunk)] = f
+                    found.setdefault((t.name, f.chunk), []).append(f)
     jpath = out / _journal_name(shard)
     if jpath.is_file():
         lines = jpath.read_text().splitlines()
-        header = json.loads(lines[0]) if lines else {}
-        if header.get("plan_sha256") == plan_sha:
+        try:
+            header = json.loads(lines[0]) if lines else {}
+        except json.JSONDecodeError:
+            header = {}
+        if header == _journal_header(plan_sha, layouts):
             for line in lines[1:]:
                 try:
                     d = json.loads(line)
                 except json.JSONDecodeError:
                     continue  # a line cut short by a crash: that chunk is written again
-                found[(d["table"], d["chunk"])] = ChunkFile(
-                    chunk=d["chunk"],
-                    start_row=d["start"],
-                    end_row=d["end"],
-                    path=d["path"],
-                    bytes=d["bytes"],
-                    sha256=d["sha256"],
-                )
-    return {w: f for w, f in found.items() if (out / f.path).is_file() and (out / f.path).stat().st_size == f.bytes}
+                found[(d["table"], d["chunk"])] = [_chunk_file(d, f) for f in d["files"]]
+    return {
+        w: fs
+        for w, fs in found.items()
+        if all((out / f.path).is_file() and (out / f.path).stat().st_size == f.bytes for f in fs)
+    }
 
 
-def _manifest(p: Plan, text: str, files: dict[tuple[str, int], ChunkFile], shard) -> GenerationManifest:
+def _check_folder_case(files: dict[tuple[str, int], list[ChunkFile]]) -> None:
+    """Partition folders that differ only in letter case are one folder on case-insensitive file
+    systems (macOS, Windows): refuse such layouts everywhere, so the output is portable."""
+    seen: dict[str, str] = {}
+    for fs in files.values():
+        for f in fs:
+            folder = f.path.rsplit("/", 1)[0]
+            other = seen.setdefault(folder.lower(), folder)
+            if other != folder:
+                raise ValueError(f"partition folders {other} and {folder} differ only in letter case")
+
+
+def _journal_header(plan_sha: str, layouts: Layouts) -> dict[str, Any]:
+    return {"plan_sha256": plan_sha, "layout": {t: [p, s] for t, (p, s) in sorted(layouts.items())}}
+
+
+def _manifest(
+    p: Plan, text: str, files: dict[tuple[str, int], list[ChunkFile]], layouts: Layouts, shard
+) -> GenerationManifest:
     by_table: dict[str, list[ChunkFile]] = {}
-    for (table, _), f in sorted(files.items(), key=lambda kv: kv[0][1]):
-        by_table.setdefault(table, []).append(f)
-    outputs = [
-        TableOutput(
-            name=t.name,
-            rows=t.rows,
-            planned_bytes=t.planned_bytes,
-            bytes=sum(f.bytes for f in by_table[t.name]),
-            files=by_table[t.name],
+    for (table, _), fs in sorted(files.items(), key=lambda kv: kv[0][1]):
+        by_table.setdefault(table, []).extend(fs)
+    outputs = []
+    for t in p.tables:
+        if t.name not in by_table:
+            continue
+        part, sort = layouts.get(t.name, ([], []))
+        outputs.append(
+            TableOutput(
+                name=t.name,
+                rows=t.rows,
+                planned_bytes=t.planned_bytes,
+                bytes=sum(f.bytes for f in by_table[t.name]),
+                files=by_table[t.name],
+                **({"partition_by": part} if part else {}),
+                **({"sort_by": sort} if sort else {}),
+            )
         )
-        for t in p.tables
-        if t.name in by_table
-    ]
     return GenerationManifest(
         manifest_format=MANIFEST_FORMAT,
         engine_version=ENGINE_VERSION,
@@ -170,6 +258,7 @@ def generate(
     tables: Iterable[str] | None = None,
     shard: tuple[int, int] | None = None,
     resume: bool = False,
+    layout: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> GenerationManifest:
     """Write every chunk of the plan's tables (or of `tables`) as canonical CSV under out_dir:
     <table>/part-<chunk:05>.csv, plus manifest.json. Returns the manifest (rows, bytes and SHA-256
@@ -180,10 +269,18 @@ def generate(
     into manifest.json. Files do not depend on sharding.
 
     Each file is written to <file>.tmp and renamed when complete. `resume=True` skips the chunks an
-    earlier run of the same plan (and shard) finished, as its journal or manifest records them and
-    their files show (same size); the result equals an uninterrupted run."""
+    earlier run of the same plan, layout (and shard) finished, as its journal or manifest records
+    them and their files show (same size); the result equals an uninterrupted run.
+
+    `layout={table: {"partition_by": [columns], "sort_by": [columns]}}`: Hive-style folders
+    <table>/<column>=<value>/.../part-<chunk:05>.csv, one file per chunk and partition value, without
+    the partition columns (their values are in the folder names; null and the empty string go to
+    __HIVE_DEFAULT_PARTITION__); rows inside each file ordered by sort_by (nulls first), then by row.
+    Tables not in `layout` use their DDL partition columns (PARTITIONED BY), if any. Layout never
+    changes values."""
     p, text = load_plan_text(plan)
     sh = _shard(shard)
+    layouts = _layouts(p, layout)
     names = list(tables) if tables is not None else None
     if names is not None:
         unknown = sorted(set(names) - {t.name for t in p.tables})
@@ -194,32 +291,33 @@ def generate(
     out.mkdir(parents=True, exist_ok=True)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
     wanted = set(work)
-    done = {w: f for w, f in (_done_files(out, plan_sha, sh) if resume else {}).items() if w in wanted}
+    done = {w: fs for w, fs in (_done_files(out, plan_sha, layouts, sh) if resume else {}).items() if w in wanted}
     todo = [w for w in work if w not in done]
     journal = out / _journal_name(sh)
-    journal.write_text(json.dumps({"plan_sha256": plan_sha}) + "\n")
-    with journal.open("a") as j:  # what this run keeps from the earlier one, for a later resume
-        for (table, _), f in sorted(done.items()):
-            j.write(
-                json.dumps(
-                    {
-                        "table": table,
-                        "chunk": f.chunk,
-                        "start": f.start_row,
-                        "end": f.end_row,
-                        "path": f.path,
-                        "bytes": f.bytes,
-                        "sha256": f.sha256,
-                    }
-                )
-                + "\n"
-            )
+    with journal.open("w") as j:  # what this run keeps from the earlier one, for a later resume
+        j.write(json.dumps(_journal_header(plan_sha, layouts)) + "\n")
+        for (table, _), fs in sorted(done.items()):
+            j.write(_journal_entry(table, fs) + "\n")
     engine = _engine.Engine(text)
-    written = engine.generate_chunks(str(out), todo, _threads(threads), str(journal))
+    written = engine.generate_chunks(str(out), todo, _threads(threads), layouts, str(journal))
     files = dict(done)
-    for table, chunk, start, end, path, size, sha in written:
-        files[(table, chunk)] = ChunkFile(chunk=chunk, start_row=start, end_row=end, path=path, bytes=size, sha256=sha)
-    manifest = _manifest(p, text, files, sh)
+    for w in todo:
+        files[w] = []
+    for table, chunk, start, end, path, size, sha, part in written:
+        files[(table, chunk)].append(
+            ChunkFile(
+                chunk=chunk,
+                start_row=start,
+                end_row=end,
+                path=path,
+                bytes=size,
+                sha256=sha,
+                **({"partition": {n: v for n, v in part}} if part else {}),
+            )
+        )
+    files = {w: fs for w, fs in files.items() if fs}  # a partitioned chunk always has rows; kept safe
+    _check_folder_case(files)
+    manifest = _manifest(p, text, files, layouts, sh)
     (out / manifest_name(sh)).write_text(dump_manifest(manifest))
     journal.unlink()
     return manifest
@@ -227,14 +325,16 @@ def generate(
 
 def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> GenerationManifest:
     """Join the manifests of shards 0..count-1 of a plan in out_dir into manifest.json. Every chunk
-    of each table the shards wrote must be there. Returns the joined manifest, equal to the
-    manifest of one unsharded run of those tables."""
+    of each table the shards wrote must be there, with the same layout in every shard. Returns the
+    joined manifest, equal to the manifest of one unsharded run of those tables."""
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise ValueError("count must be a positive integer")
     p, text = load_plan_text(plan)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
     out = Path(out_dir)
-    files: dict[tuple[str, int], ChunkFile] = {}
+    files: dict[tuple[str, int], list[ChunkFile]] = {}
+    layouts: Layouts = {}
+    seen: dict[str, tuple[list[str], list[str]]] = {}
     for k in range(count):
         path = out / manifest_name((k, count))
         if not path.is_file():
@@ -243,14 +343,18 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
         if m.plan_sha256 != plan_sha or m.shard != Shard(index=k, count=count):
             raise ValueError(f"{path.name} is not shard {k} of {count} of this plan")
         for t in m.tables:
+            lay = (t.partition_by or [], t.sort_by or [])
+            if seen.setdefault(t.name, lay) != lay:
+                raise ValueError(f"shards wrote {t.name} with different layouts")
+            if lay != ([], []):
+                layouts[t.name] = lay
             for f in t.files:
-                files[(t.name, f.chunk)] = f
-    written = {t for t, _ in files}
-    missing = [(t, k) for t, k in shard_chunks(p) if t in written and (t, k) not in files]
+                files.setdefault((t.name, f.chunk), []).append(f)
+    missing = [(t, k) for t, k in shard_chunks(p) if t in seen and (t, k) not in files]
     if missing:
         t, k = missing[0]
         raise ValueError(f"{len(missing)} chunks are missing, e.g. chunk {k} of {t}")
-    manifest = _manifest(p, text, files, None)
+    manifest = _manifest(p, text, files, layouts, None)
     (out / MANIFEST_FILE).write_text(dump_manifest(manifest))
     return manifest
 

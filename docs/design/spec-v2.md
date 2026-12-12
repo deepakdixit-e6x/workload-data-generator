@@ -555,7 +555,13 @@ Azure Blob/ADLS Gen2. Standard credential chains; no credentials in the plan.
 Parallel multipart uploads with retries.
 
 **Layout.** Hive-style partitioning on configured columns; file per (chunk,
-partition value). Sort order within each file on configured keys. Time-ordered
+partition value). Sort order within each file on configured keys. Implemented
+for CSV on local disk as `generate(..., layout=...)`: partition columns stay
+out of the files (values in folder names and the manifest; null and empty
+string in the default partition); rows sort by the keys (nulls first), then by
+row number; DDL `PARTITIONED BY` columns are the default; values differing
+only in letter case are refused, since the folders would merge on
+case-insensitive file systems. Time-ordered
 fact columns (monotone in row index) give natural clustering and keep
 partition-per-chunk counts low. History pruning ratios can inform default
 partition granularity. Layout settings never change values.

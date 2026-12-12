@@ -29,6 +29,16 @@ csv_rows(p, "lineitem", 1_000_000, 1_000_010)  # any row range, without the rows
   finished (from that list or the manifest, if the file is there with the recorded size) and
   writes the rest; the result equals an uninterrupted run. After a power loss, rerun without
   `resume` (a file may have its size but not its bytes).
+- `generate(..., layout={table: {"partition_by": [columns], "sort_by": [columns]}})` lays files
+  out Hive-style: `<table>/<column>=<value>/.../part-<chunk:05>.csv`, one file per chunk and
+  partition value. Partition columns are left out of the files (their values are in the folder
+  names and in the manifest's `partition`); null and the empty string go to
+  `__HIVE_DEFAULT_PARTITION__`; `"#%'*/:=?\{[]^`, control characters and DEL are written as
+  `%XX`. Rows inside each file are ordered by `sort_by` (nulls first; numbers, dates and times by
+  value, texts bytewise), then by row number. Tables not in `layout` use their DDL partition
+  columns (`PARTITIONED BY`), if any; give `{"partition_by": []}` to turn that off. Partition
+  values that differ only in letter case are refused (one folder on macOS and Windows). Layout
+  never changes values; `verify_data` loads laid-out folders.
 - `plan` is a `PlanResult`, a `workload_models.plan.Plan`, plan.json as a dict, or a plan.json path.
   Plans of another major format are refused.
 - Values are defined by `docs/design/generator-semantics.md` and are byte-identical to the Python

@@ -81,3 +81,72 @@ def test_reports_duplicate_keys_and_empty_strings_apart_from_nulls(tmp_path):
     # q.sql#6 asks for i_note = '': it needs the empty string kept apart from null
     q6 = next(x for x in r.results if x["id"] == "q.sql#6")
     assert q6["rows"] and q6["l0"] == "guaranteed"
+
+
+LAYOUT = {
+    "lineitem": {"sort_by": ["l_shipdate", "l_orderkey"]},
+    "customer": {"partition_by": ["c_nationkey"], "sort_by": ["c_acctbal"]},
+    "nation": {"partition_by": ["n_regionkey", "n_name"]},
+}
+
+
+def _rows(root: Path, m, table: str, columns: list[str]) -> list[tuple[list[str], dict]]:
+    """(fields in plan column order, file) of every row a table's files hold."""
+    t = next(t for t in m.tables if t.name == table)
+    out = []
+    for f in t.files:
+        for line in (root / f.path).read_text().splitlines():
+            fields = iter(line.split("|"))
+            out.append(([(f.partition or {}).get(c) if c in (f.partition or {}) else next(fields) for c in columns], f))
+    return out
+
+
+def test_layout_partitions_and_sorts_without_changing_values(tmp_path):
+    from workload_engine import merge_shards
+
+    w, p = _tpch()
+    plain = generate(p, tmp_path / "plain")
+    m = generate(p, tmp_path / "laid", layout=LAYOUT, threads=3)
+    cols = {t["name"]: [c["name"] for c in t["columns"]] for t in p.plan["tables"]}
+    for t in plain.tables:
+        a = sorted(r for r, _ in _rows(tmp_path / "plain", plain, t.name, cols[t.name]))
+        b = sorted(r for r, _ in _rows(tmp_path / "laid", m, t.name, cols[t.name]))
+        assert a == b, t.name
+    li = next(t for t in m.tables if t.name == "lineitem")
+    assert li.partition_by is None and li.sort_by == ["l_shipdate", "l_orderkey"]
+    ship, okey = cols["lineitem"].index("l_shipdate"), cols["lineitem"].index("l_orderkey")
+    for f in li.files:
+        keys = [(r[ship], int(r[okey])) for r, g in _rows(tmp_path / "laid", m, "lineitem", cols["lineitem"]) if g is f]
+        assert keys and keys == sorted(keys)
+    cu = next(t for t in m.tables if t.name == "customer")
+    plain_cu = next(t for t in plain.tables if t.name == "customer")
+    assert len(cu.files) > len(plain_cu.files)
+    assert all(f.path.startswith(f"customer/c_nationkey={f.partition['c_nationkey']}/part-") for f in cu.files)
+    bal = cols["customer"].index("c_acctbal")
+    for f in cu.files:
+        rows = [r for r, g in _rows(tmp_path / "laid", m, "customer", cols["customer"]) if g is f]
+        assert [Fraction(r[bal]) for r in rows] == sorted(Fraction(r[bal]) for r in rows)
+    nation = next(t for t in m.tables if t.name == "nation")
+    assert all(f.path.count("/") == 3 and set(f.partition) == {"n_regionkey", "n_name"} for f in nation.files)
+    r = verify_data(p, w, tmp_path / "laid")
+    assert r.ok and all(t["rows_loaded"] == t["rows_planned"] for t in r.tables)
+    # threads, shards and resume do not change a laid-out run
+    for k in range(2):
+        generate(p, tmp_path / "sharded", layout=LAYOUT, shard=(k, 2), threads=1)
+    assert merge_shards(p, tmp_path / "sharded", 2) == m
+    assert generate(p, tmp_path / "laid", layout=LAYOUT, resume=True) == m
+    assert generate(p, tmp_path / "laid", layout=None, resume=True) == plain  # another layout: rewritten
+
+
+def test_layout_is_checked(tmp_path):
+    _, p = _tpch("5MB")
+    for bad, msg in [
+        ({"nope": {}}, "unknown tables"),
+        ({"nation": {"partition_by": ["n_x"]}}, "no column n_x"),
+        ({"nation": {"sort_by": ["n_name", "n_name"]}}, "distinct"),
+        ({"nation": {"order_by": ["n_name"]}}, "partition_by and/or sort_by"),
+        ({"region": {"partition_by": ["r_regionkey", "r_name", "r_comment"]}}, "stay out"),
+        ({"lineitem": {"partition_by": ["l_returnflag"]}}, "differ only in letter case"),
+    ]:
+        with pytest.raises(ValueError, match=msg):
+            generate(p, tmp_path, layout=bad)

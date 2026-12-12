@@ -4,10 +4,12 @@
 
 pub mod gen;
 pub mod keys;
+pub mod layout;
 pub mod plan;
 pub mod prng;
 pub mod render;
 pub mod write;
 
+pub use layout::Layout;
 pub use plan::Plan;
 pub use write::{csv_rows, generate, generate_chunks, FileResult};
