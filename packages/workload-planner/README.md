@@ -28,6 +28,26 @@ r.ok, r.summary, r.guaranteed_failures
 and runs the real queries; every query marked `guaranteed` must return a row. Their values are the
 ones the generators make (`docs/design/generator-semantics.md`).
 
+### Verification on the full data
+
+`verify_data` runs the workload on data a generator wrote (`workload_engine.generate`):
+
+```python
+from workload_engine import generate
+from workload_planner import verify_data
+
+generate(p, "out/data")
+r = verify_data(p, w, "out/data")  # needs the verify extra (duckdb)
+r.ok, r.sizing, r.primary_keys, r.foreign_keys, r.summary
+```
+
+- Loads every chunk file listed in `manifest.json` into DuckDB (empty strings stay apart from nulls)
+  after checking each file's size and SHA-256 against the manifest (`check_files=False` skips the
+  hashing). A folder generated from another plan raises `DataError`.
+- Reports planned against written bytes (in total and per table), rows loaded per table, primary
+  key duplicates and nulls, foreign keys without a parent row, and the rows every query returns.
+- `ok`: every guaranteed query returns rows, every row loaded, keys unique, foreign keys resolved.
+
 ### Reference generator
 
 `workload_planner.generate.ReferenceGenerator` is the generation semantics in plain Python: any

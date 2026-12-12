@@ -31,6 +31,7 @@ Start with `docs/design/architecture.md`. Details are in `docs/design/spec-v2.md
 uv sync                       # install all packages + dev tools (one workspace, one lock file; builds the Rust engine)
 scripts/check.sh              # lint + format check + tests (Python and Rust): run before every commit
 uv run python scripts/run_benchmarks.py   # plan + verify the three benchmarks into out/benchmarks/
+uv run python scripts/run_benchmarks.py --data-sf 1   # also generate + verify full CSV at SF1 (max SF10; deleted after)
 ```
 
 ## Rules that must not break

@@ -11,6 +11,7 @@ Values follow docs/design/generator-semantics.md, byte for byte the same as the 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Iterable, Mapping
@@ -100,6 +101,7 @@ def generate(
         seed=p.seed,
         data_format="csv",
         tables=outputs,
+        plan_sha256=hashlib.sha256(text.encode()).hexdigest(),
     )
     (out / MANIFEST_FILE).write_text(dump_manifest(manifest))
     return manifest

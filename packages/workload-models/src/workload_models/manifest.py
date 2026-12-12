@@ -16,7 +16,7 @@ from .plan import Int, Model
 
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
-MANIFEST_FORMAT_MINOR = 0
+MANIFEST_FORMAT_MINOR = 1  # 1.1: plan_sha256
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -49,6 +49,8 @@ class GenerationManifest(Model):
     seed: str
     data_format: Literal["csv"]
     tables: list[TableOutput]
+    # SHA-256 of the canonical plan.json text the data was generated from
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("manifest_format")
     @classmethod

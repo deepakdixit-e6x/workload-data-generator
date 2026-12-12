@@ -1,0 +1,180 @@
+"""Verification on the full generated data: load a generator's CSV output into DuckDB, check sizes,
+files, primary keys and foreign keys, and run the workload on it.
+
+The output folder is what workload_engine.generate writes: <table>/part-<chunk:05>.csv per chunk
+and manifest.json (workload_models.manifest).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+import sqlglot
+
+from workload_models.manifest import load_manifest
+from workload_models.plan import Plan, dump_plan
+
+from ..errors import DataError
+from .run import _create_views, _places, _q, _use, duck_type
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(1 << 22):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _sql_text(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+def _count(con: Any, sql: str) -> int:
+    """Rows a query returns, without holding them: count over the query, or count batches."""
+    try:
+        return con.execute(f"SELECT count(*) FROM ({sql}) AS q").fetchone()[0]
+    except Exception:  # some statements cannot be a subquery; run them as they are
+        cur = con.execute(sql)
+        n = 0
+        while batch := cur.fetchmany(100_000):
+            n += len(batch)
+        return n
+
+
+def verify_data(
+    plan: dict[str, Any],
+    statements: list[tuple[str, str, Any]],
+    dialect: str,
+    data_dir: Path,
+    sessions: dict[str, tuple[str | None, str | None]] | None = None,
+    views: list[tuple[str | None, str | None, str, list[str] | None, str]] | None = None,
+    check_files: bool = True,
+) -> dict[str, Any]:
+    import duckdb
+
+    manifest = load_manifest((data_dir / "manifest.json").read_text())
+    plan_sha = hashlib.sha256(dump_plan(Plan.model_validate(plan)).encode()).hexdigest()
+    if manifest.plan_sha256 is not None and manifest.plan_sha256 != plan_sha:
+        raise DataError(f"{data_dir} was generated from another plan (plan SHA-256 differs)")
+    if manifest.config_fingerprint != plan["config_fingerprint"] or manifest.seed != str(plan["seed"]):
+        raise DataError(f"{data_dir} was generated from another plan (config fingerprint or seed differ)")
+    tables = {t["name"]: t for t in plan["tables"]}
+    outputs = {t.name: t for t in manifest.tables}
+    missing = sorted(set(tables) - set(outputs))
+    if missing:
+        raise DataError(f"{data_dir} has no data for {', '.join(missing)}")
+    file_problems = []
+    for t in manifest.tables:
+        for f in t.files:
+            path = data_dir / f.path
+            if not path.is_file():
+                file_problems.append({"path": f.path, "problem": "missing"})
+            elif path.stat().st_size != f.bytes:
+                file_problems.append({"path": f.path, "problem": "size differs from the manifest"})
+            elif check_files and _sha256(path) != f.sha256:
+                file_problems.append({"path": f.path, "problem": "SHA-256 differs from the manifest"})
+    if file_problems:
+        raise DataError(f"{len(file_problems)} files are missing or changed, e.g. {file_problems[0]}")
+
+    con = duckdb.connect()
+    con.execute("SET TimeZone = 'UTC'")
+    con.execute("SET preserve_insertion_order = false")
+
+    places = _places(tables, con)
+    table_rows = []
+    for name, t in tables.items():
+        cols = t["columns"]
+        where = places[name]
+        con.execute(
+            f"CREATE TABLE {where} (" + ", ".join(f"{_q(c['name'])} {duck_type(c['type'])}" for c in cols) + ")"
+        )
+        files = "[" + ", ".join(_sql_text(str(data_dir / f.path)) for f in outputs[name].files) + "]"
+        # binary columns are hex text in the CSV; everything else is read as its own type
+        read_types = {c["name"]: ("VARCHAR" if c["type"].startswith("binary") else duck_type(c["type"])) for c in cols}
+        col_spec = "{" + ", ".join(f"{_sql_text(k)}: {_sql_text(v)}" for k, v in read_types.items()) + "}"
+        select = ", ".join(f"unhex({_q(c['name'])})" if c["type"].startswith("binary") else _q(c["name"]) for c in cols)
+        con.execute(
+            f"INSERT INTO {where} SELECT {select} FROM read_csv({files}, delim = '|', header = false, "
+            f"quote = '\"', escape = '\"', allow_quoted_nulls = false, auto_detect = false, columns = {col_spec})"
+        )
+        loaded = con.execute(f"SELECT count(*) FROM {where}").fetchone()[0]
+        out = outputs[name]
+        table_rows.append(
+            {
+                "table": name,
+                "rows_planned": t["rows"],
+                "rows_loaded": loaded,
+                "planned_bytes": t["planned_bytes"],
+                "bytes": out.bytes,
+                "difference_bytes": out.bytes - t["planned_bytes"],
+            }
+        )
+
+    # primary keys: unique and never null
+    pk_rows = []
+    for name, t in tables.items():
+        pk = (t.get("primary_key") or {}).get("columns")
+        if not pk:
+            continue
+        cols = ", ".join(_q(c) for c in pk)
+        dup, nulls = con.execute(
+            f"SELECT count(*) - (SELECT count(*) FROM (SELECT DISTINCT {cols} FROM {places[name]})), "
+            f"count(*) FILTER (WHERE " + " OR ".join(f"{_q(c)} IS NULL" for c in pk) + f") FROM {places[name]}"
+        ).fetchone()
+        pk_rows.append({"table": name, "columns": pk, "duplicates": dup, "nulls": nulls})
+
+    # foreign keys the generator makes: every non-null child key exists in the parent
+    fk_rows = []
+    for r in plan["relationships"]:
+        if not r["generator"]:
+            continue
+        child, parent = places[r["child"]], places[r["parent"]]
+        on = " AND ".join(
+            f"p.{_q(pc)} = c.{_q(cc)}" for cc, pc in zip(r["child_columns"], r["parent_columns"], strict=True)
+        )
+        not_null = " AND ".join(f"c.{_q(cc)} IS NOT NULL" for cc in r["child_columns"])
+        orphans = con.execute(
+            f"SELECT count(*) FROM {child} AS c WHERE {not_null} "
+            f"AND NOT EXISTS (SELECT 1 FROM {parent} AS p WHERE {on})"
+        ).fetchone()[0]
+        fk_rows.append({"relationship": r["id"], "orphans": orphans})
+
+    located = sorted(
+        {(loc["catalog"] or "memory", loc["schema"] or "main") for t in tables.values() if (loc := t.get("location"))}
+    )
+    if located:
+        located.append(("memory", "main"))
+    view_errors = _create_views(con, views or [], dialect, located)
+    status = {q["id"]: q["l0"] for q in plan["queries"]["items"]}
+    results = []
+    for qid, source, stmt in statements:
+        try:
+            if located:
+                _use(con, (sessions or {}).get(source, (None, None)), located)
+            duck_sql = sqlglot.transpile(stmt.sql(dialect), read=dialect, write="duckdb")[0]
+            results.append({"id": qid, "l0": status.get(qid), "rows": _count(con, duck_sql)})
+        except Exception as e:  # report any engine error per query
+            results.append({"id": qid, "l0": status.get(qid), "rows": None, "error": str(e).splitlines()[0][:200]})
+    failed = [r for r in results if r["l0"] == "guaranteed" and not r["rows"]]
+    summary: dict[str, dict[str, int]] = defaultdict(lambda: {"queries": 0, "non_empty": 0, "errors": 0})
+    for r in results:
+        s = summary[r["l0"] or "unknown"]
+        s["queries"] += 1
+        s["non_empty"] += 1 if r["rows"] else 0
+        s["errors"] += 1 if "error" in r else 0
+    planned = int(plan["sizing"]["planned_bytes"])  # the plan's total (tables' sizes are each rounded down)
+    actual = sum(o.bytes for o in manifest.tables if o.name in tables)
+    return {
+        "sizing": {"planned_bytes": planned, "bytes": actual, "difference_bytes": actual - planned},
+        "tables": table_rows,
+        "primary_keys": pk_rows,
+        "foreign_keys": fk_rows,
+        "summary": dict(summary),
+        "guaranteed_failures": failed,
+        "results": results,
+        **({"view_errors": view_errors} if view_errors else {}),
+    }
