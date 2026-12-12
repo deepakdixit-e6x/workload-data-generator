@@ -117,7 +117,7 @@ Non-goals for this version:
 
 | Input | Required | Notes |
 | --- | --- | --- |
-| DDL | Yes | `CREATE TABLE` statements; also `ALTER TABLE ... ADD CONSTRAINT`. Views and CTAS are recorded but not generated. |
+| DDL | Yes | `CREATE TABLE` statements; also `ALTER TABLE ... ADD CONSTRAINT`. Views and materialized views are expanded in queries (see Views) but not generated; CTAS is skipped. |
 | Dialect | Yes | Any sqlglot dialect; Databricks/Spark, Snowflake, Trino prioritized |
 | Seed | Yes | Unsigned 64-bit; no implicit default |
 | Size | Yes, one of | `--size 10GB` or `--scale-factor 10`; equivalent (SF1 = 1 GB) |
@@ -400,6 +400,17 @@ join keys (optional relationships) are part of what the workload measures.
 Witness rows are never nulled, except cells a witness pins to null, so every
 query still finds the non-null values it needs.
 
+**Views.** `CREATE VIEW` and `CREATE MATERIALIZED VIEW` are not generated.
+Each reference to a view in a query is replaced by the view's query as a
+derived table, like a CTE, so every reference gets its own table instances and
+witness rows. Names in a view's query resolve where the view lives (its
+catalog and schema), not in the query's session. A name that fits a table is
+the table; a view is used only when no table fits. Nested views expand the same
+way; a view that refers to itself is reported and its query is not planned. A
+view whose text does not parse is reported, and queries on it see an unknown
+table. Plan queries list the views they used (`queries[].views`). Verification
+creates the views in DuckDB over the witness rows.
+
 **Strings matching LIKE.** Patterns compile into constructions: prefix,
 suffix, contains, or fixed-length (`_`). A row that must match receives the
 pattern's literal parts with generated filler.
@@ -630,8 +641,7 @@ widths, explicit float operations, and no dependence on NumPy version changes.
   (1,000 rows): confirm or tune after first customer schemas.
 - Whether complex types (struct, array, map) are required in M1 or can follow
   in M5.
-- Handling of views, materialized views, and CTAS in DDL: currently ignored for
-  generation.
+- Handling of CTAS in DDL: currently ignored for generation.
 - L1/L2 error threshold for acceptance criterion 10.
 - Default orphan rate when the workload uses outer joins.
 

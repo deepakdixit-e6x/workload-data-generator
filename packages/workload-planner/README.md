@@ -94,6 +94,14 @@ When the bundle holds column statistics:
 Each column's `stats_sources` in `plan.json` says which of these came from statistics.
 Statistics for columns not in the DDL are reported (`stats.column_skipped`) and not used.
 
+### Views
+
+Views (and materialized views) in the DDL, or in a bundle's `ddl.jsonl`, are not generated. A
+query on a view is planned on the view's query, put in place of each reference; names inside a
+view resolve in the view's own catalog and schema. A name that fits a table means the table.
+`queries[].views` lists the views a query used. A view that does not parse, or refers to itself,
+is reported and does not stop planning.
+
 ### Table names
 
 - A table is keyed by its bare name (`orders`), or, when tables of that name exist in several
@@ -126,4 +134,4 @@ Statistics for columns not in the DDL are reported (`stats.column_skipped`) and 
 ## Not yet
 
 Enforcing observed result sizes (L1/L2 solver), one analysis per template instead of per variant,
-views, separate profile, Pydantic models for the plan, phase-2 statistics.
+separate profile, Pydantic models for the plan, CTAS.

@@ -96,8 +96,28 @@ class Table:
 
 
 @dataclass
+class View:
+    """A view: not generated, its query is put in place of each reference to it. Its body's names
+    resolve where the view lives."""
+
+    name: str  # as written: catalog.schema.name
+    bare: str
+    catalog: str | None
+    schema: str | None
+    body: Any  # sqlglot Query
+    columns: list[str] | None = None  # CREATE VIEW v (a, b) AS ...
+
+
+@dataclass
 class Schema:
     tables: dict[str, Table] = field(default_factory=dict)  # by key, DDL order
+    views: list[View] = field(default_factory=list)
+
+    def resolve_view(
+        self, name: str, schema: str | None = None, catalog: str | None = None, defaults: Location = (None, None)
+    ) -> tuple[View | None, list[View]]:
+        """Like `resolve`, for views."""
+        return _resolve(self.views, name, schema, catalog, defaults)
 
     def get(self, name: str) -> Table | None:
         return self.tables.get(name)
@@ -113,17 +133,21 @@ class Schema:
         schema (the query's session, or the DDL statement's location) pick one. Names compare
         exactly, then without case.
         """
-        for fold in (False, True):
-            f = (lambda x: x.lower()) if fold else (lambda x: x)
-            same = [t for t in self.tables.values() if f(t.bare or t.name) == f(name)]
-            fit = [t for t in same if _fits(t, catalog, schema, f)]
-            if len(fit) > 1:
-                fit = [t for t in fit if _fits(t, catalog or defaults[0], schema or defaults[1], f, strict=True)] or fit
-            if len(fit) == 1:
-                return fit[0], []
-            if fit:
-                return None, fit
-        return None, []
+        return _resolve(list(self.tables.values()), name, schema, catalog, defaults)
+
+
+def _resolve(objs: list, name: str, schema: str | None, catalog: str | None, defaults: Location) -> tuple[Any, list]:
+    for fold in (False, True):
+        f = (lambda x: x.lower()) if fold else (lambda x: x)
+        same = [t for t in objs if f(t.bare or t.name) == f(name)]
+        fit = [t for t in same if _fits(t, catalog, schema, f)]
+        if len(fit) > 1:
+            fit = [t for t in fit if _fits(t, catalog or defaults[0], schema or defaults[1], f, strict=True)] or fit
+        if len(fit) == 1:
+            return fit[0], []
+        if fit:
+            return None, fit
+    return None, []
 
 
 Location = tuple[str | None, str | None]  # (catalog, schema)

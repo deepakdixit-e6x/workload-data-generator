@@ -8,7 +8,7 @@ from sqlglot.errors import ParseError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from ..normalize.datatypes import UnsupportedType, canonical_type
-from .model import Column, Diagnostics, ForeignKeyDecl, Location, Schema, Table
+from .model import Column, Diagnostics, ForeignKeyDecl, Location, Schema, Table, View
 
 
 def _ident_names(node: exp.Expression | None) -> list[str]:
@@ -128,10 +128,24 @@ def _column(cd: exp.ColumnDef, table: Table, diags: Diagnostics, dialect: str) -
 
 
 def _create(
-    stmt: exp.Create, tables: list[Table], source: str, dialect: str, diags: Diagnostics, where: Location | None
+    stmt: exp.Create,
+    tables: list[Table],
+    views: list[View],
+    source: str,
+    dialect: str,
+    diags: Diagnostics,
+    where: Location | None,
 ) -> None:
     kind = (stmt.args.get("kind") or "").upper()
     target = stmt.this
+    if kind == "VIEW" and isinstance(stmt.expression, exp.Query):
+        t = target.this if isinstance(target, exp.Schema) else target
+        _, sch, cat = _parts(t)
+        if where is not None:
+            cat, sch = where
+        cols = _ident_names(target) if isinstance(target, exp.Schema) else None
+        views.append(View(_display(t.name, cat, sch), t.name, cat, sch, stmt.expression, cols or None))
+        return
     if kind != "TABLE":
         diags.info("ddl.skipped", f"{source}: CREATE {kind} is not generated", object=target.sql(dialect))
         return
@@ -255,6 +269,7 @@ def load_schema(
     SQL for fingerprinting."""
     locations = locations or {}
     tables: list[Table] = []
+    views: list[View] = []
     normalized: list[str] = []
     deferred: list[tuple[exp.Alter, str]] = []
     for source, text in files:
@@ -262,7 +277,7 @@ def load_schema(
             stmt = normalize_identifiers(stmt, dialect=dialect)
             if isinstance(stmt, exp.Create):
                 normalized.append(stmt.sql(dialect))
-                _create(stmt, tables, source, dialect, diags, locations.get(source))
+                _create(stmt, tables, views, source, dialect, diags, locations.get(source))
             elif isinstance(stmt, exp.Alter):
                 normalized.append(stmt.sql(dialect))
                 deferred.append((stmt, source))
@@ -273,6 +288,7 @@ def load_schema(
                     sql=stmt.sql(dialect)[:120],
                 )
     schema = _assign_keys(tables)
+    schema.views = views
     for stmt, source in deferred:  # constraints may be declared before all tables exist
         _alter(stmt, schema, source, dialect, diags, locations.get(source))
     _resolve_fks(schema, diags)

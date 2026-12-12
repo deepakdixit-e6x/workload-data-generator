@@ -20,6 +20,7 @@ from fractions import Fraction
 from typing import Any
 
 from .adapters.plain_sql import split_workload
+from .analyze.ddl import load_schema
 from .analyze.model import Diagnostics
 from .plan.build import (
     DEFAULT_CHUNK_BYTES,
@@ -208,5 +209,12 @@ def verify(result: PlanResult | Mapping[str, Any], workload: Workload) -> Verify
     diags = Diagnostics()
     statements = split_workload([(q.id, q.sql) for q in workload.queries], workload.dialect, diags)
     statements = [s for s in history_queries_only(statements, history, diags) if s[1] not in history or s[0] in planned]
-    res = run_verify(p, statements, workload.dialect, workload.sessions())
+    schema, _ = load_schema(
+        list(workload.ddl),
+        workload.dialect,
+        Diagnostics(),
+        {src: (cat, sch) for src, cat, sch in workload.ddl_locations},
+    )
+    views = [(v.catalog, v.schema, v.bare, v.columns, v.body.sql(workload.dialect)) for v in schema.views]
+    res = run_verify(p, statements, workload.dialect, workload.sessions(), views)
     return VerifyResult(res["materialized_rows"], res["summary"], res["guaranteed_failures"], res["results"])
