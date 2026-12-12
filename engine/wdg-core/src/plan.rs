@@ -94,6 +94,38 @@ pub enum Base {
     Complex(&'static str),
 }
 
+/// A node of a nested value (generator-semantics.md, 4.7): the column itself, a list element, a
+/// map key or value, a struct field. Its streams are key(seed, table, column, path.., purpose).
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub ty: ColType,
+    pub null: Option<(u128, u128)>,
+    pub kind: NodeKind,
+    pub k_null: u64,
+    pub k_len: u64,
+    pub k_val: u64,
+    pub k_dlen: u64,
+    pub k_dval: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum NodeKind {
+    Leaf(Base),
+    List {
+        lo: u64,
+        hi: u64,
+        elem: Box<Node>,
+    },
+    Map {
+        lo: u64,
+        hi: u64,
+        key: Box<Node>,
+        val: Box<Node>,
+    },
+    /// fields: their names as JSON strings (with quotes) and nodes
+    Struct(Vec<(Vec<u8>, Node)>),
+}
+
 #[derive(Debug, Clone)]
 pub enum PatTok {
     Lit(Vec<u8>),
@@ -140,6 +172,7 @@ pub enum Gen {
         bg: Base,
     },
     Base(Base),
+    Nested(Node),
 }
 
 #[derive(Debug, Clone)]
@@ -379,6 +412,112 @@ fn base(g: &J, ty: ColType) -> R<Base> {
         }
         "default_complex" => Base::Complex(if s(g, "type")? == "list" { "[]" } else { "{}" }),
         other => return Err(format!("generator {other} cannot be a background ({ty:?})")),
+    })
+}
+
+/// A JSON string (generator-semantics.md, 6.1): '"' and '\\' escaped with a backslash, U+0000 ..
+/// U+001F as \\u00xx, every other byte as it is.
+pub fn push_json_string(out: &mut Vec<u8>, text: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push(b'"');
+    for &c in text {
+        match c {
+            b'"' | b'\\' => out.extend_from_slice(&[b'\\', c]),
+            0..=0x1f => out.extend_from_slice(&[
+                b'\\',
+                b'u',
+                b'0',
+                b'0',
+                HEX[(c >> 4) as usize],
+                HEX[(c & 15) as usize],
+            ]),
+            _ => out.push(c),
+        }
+    }
+    out.push(b'"');
+}
+
+fn length(g: &J) -> R<(u64, u64)> {
+    let l = get(g, "length")?;
+    let (lo, hi) = (uint(l, "min")?, uint(l, "max")?);
+    if lo > hi {
+        return Err("length min exceeds max".into());
+    }
+    Ok((lo, hi))
+}
+
+/// A nested node: `j` is the node ({type, null_fraction, generator}); `path` its stream path.
+fn node(j: &J, seed: &str, table: &str, column: &str, path: &mut Vec<String>) -> R<Node> {
+    let ty = ColType::parse(s(j, "type")?);
+    let null = match j.get("null_fraction") {
+        None => None,
+        Some(v) => Some(prob(v)?).filter(|(p, _)| *p > 0),
+    };
+    let g = get(j, "generator")?;
+    let mut child = |seg: &[&str], cj: &J| -> R<Node> {
+        let n = path.len();
+        path.extend(seg.iter().map(|x| x.to_string()));
+        let out = node(cj, seed, table, column, path);
+        path.truncate(n);
+        out
+    };
+    let kind = match s(g, "kind")? {
+        "list" => {
+            let (lo, hi) = length(g)?;
+            NodeKind::List {
+                lo,
+                hi,
+                elem: Box::new(child(&["element"], get(g, "element")?)?),
+            }
+        }
+        "map" => {
+            let (lo, hi) = length(g)?;
+            let key = child(&["map_key"], get(g, "key")?)?;
+            if key.null.is_some() || !matches!(key.kind, NodeKind::Leaf(_)) {
+                return Err("map keys must be non-null and not nested".into());
+            }
+            NodeKind::Map {
+                lo,
+                hi,
+                key: Box::new(key),
+                val: Box::new(child(&["map_value"], get(g, "value")?)?),
+            }
+        }
+        "struct" => {
+            let mut fields = Vec::new();
+            for f in get(g, "fields")?
+                .as_array()
+                .ok_or("fields must be a list")?
+            {
+                let name = s(f, "name")?;
+                let mut quoted = Vec::new();
+                push_json_string(&mut quoted, name.as_bytes());
+                fields.push((quoted, child(&["field", name], f)?));
+            }
+            if fields.is_empty() {
+                return Err("a struct needs at least one field".into());
+            }
+            NodeKind::Struct(fields)
+        }
+        "default_complex" => return Err("default_complex cannot be inside a nested value".into()),
+        _ => NodeKind::Leaf(base(g, ty)?),
+    };
+    let mut parts: Vec<&str> = vec![seed, table, column];
+    parts.extend(path.iter().map(|p| p.as_str()));
+    let k = |purpose: &str| {
+        let mut ps = parts.clone();
+        ps.push(purpose);
+        stream_key(&ps)
+    };
+    Ok(Node {
+        ty,
+        null,
+        kind,
+        k_null: k("null"),
+        k_len: k("length"),
+        k_val: k("value"),
+        k_dlen: k("distinct_length"),
+        k_dval: k("distinct_value"),
     })
 }
 
@@ -646,6 +785,11 @@ impl Plan {
                             entries,
                             bg: base(get(g, "background")?, ty).map_err(at)?,
                         }
+                    }
+                    "list" | "map" | "struct" => {
+                        // the column is the root node: no null decision of its own (section 3)
+                        let root = serde_json::json!({"type": s(c, "type")?, "generator": g});
+                        Gen::Nested(node(&root, &seed, &name, &cname, &mut Vec::new()).map_err(at)?)
                     }
                     _ => Gen::Base(base(g, ty).map_err(at)?),
                 };

@@ -1,7 +1,9 @@
 //! The value of a cell (generator-semantics.md, sections 3 and 4).
 
 use crate::keys::{composite_components, lead_row};
-use crate::plan::{Base, Cell, Column, Entry, Gen, Part, PatTok, Plan, Witness};
+use crate::plan::{
+    push_json_string, Base, Cell, Column, Entry, Gen, Node, NodeKind, Part, PatTok, Plan, Witness,
+};
 use crate::prng::{bounded, bounded_u64, chance, draw, sm, string_at, ALNUM};
 use crate::render::{civil_from_days, push_text, ColType, Value};
 
@@ -103,6 +105,11 @@ impl Plan {
                 base(row, col, bg)
             }
             Gen::Base(b) => base(row, col, b),
+            Gen::Nested(n) => {
+                let mut out = Vec::with_capacity(64);
+                nested_json(&mut out, n, row);
+                Value::Str(String::from_utf8(out).expect("JSON text is UTF-8"))
+            }
         }
     }
 
@@ -153,8 +160,129 @@ fn spread(i: u128, n: u128, span: u128) -> u128 {
     }
 }
 
-fn base(row: u64, col: &Column, b: &Base) -> Value {
-    let kv = col.k_val;
+/// Position of the j-th element (or map entry) of a list or map at position p (4.7).
+#[inline]
+fn child_position(p: u64, j: u64) -> u64 {
+    sm(p).wrapping_add(j)
+}
+
+/// A node's JSON text at position p, with its own null decision.
+fn node_json(out: &mut Vec<u8>, n: &Node, p: u64) {
+    if let Some((np, nq)) = n.null {
+        if chance(np, nq, n.k_null, p, 0) {
+            out.extend_from_slice(b"null");
+            return;
+        }
+    }
+    nested_json(out, n, p);
+}
+
+/// A non-null node value's JSON text (section 6.1).
+fn nested_json(out: &mut Vec<u8>, n: &Node, p: u64) {
+    match &n.kind {
+        NodeKind::Leaf(b) => {
+            let v = base(p, n, b);
+            if matches!(
+                n.ty,
+                ColType::Int | ColType::Decimal(_) | ColType::F64 | ColType::F32 | ColType::Bool
+            ) {
+                push_text(out, &v, n.ty);
+            } else {
+                let mut text = Vec::new();
+                push_text(&mut text, &v, n.ty);
+                push_json_string(out, &text);
+            }
+        }
+        NodeKind::List { lo, hi, elem } => {
+            let size = lo + bounded_u64(hi - lo + 1, n.k_len, p, 0);
+            out.push(b'[');
+            for j in 0..size {
+                if j > 0 {
+                    out.push(b',');
+                }
+                node_json(out, elem, child_position(p, j));
+            }
+            out.push(b']');
+        }
+        NodeKind::Map { lo, hi, key, val } => {
+            let size = lo + bounded_u64(hi - lo + 1, n.k_len, p, 0);
+            let NodeKind::Leaf(kb) = &key.kind else {
+                unreachable!("map keys are leaves (checked when reading the plan)")
+            };
+            let mut seen: Vec<Vec<u8>> = Vec::with_capacity(size as usize);
+            out.push(b'{');
+            for j in 0..size {
+                let q = child_position(p, j);
+                let mut text = Vec::new();
+                push_text(&mut text, &base(q, key.as_ref(), kb), key.ty);
+                if seen.contains(&text) {
+                    continue; // an entry whose key repeats an earlier one is left out
+                }
+                if !seen.is_empty() {
+                    out.push(b',');
+                }
+                push_json_string(out, &text);
+                out.push(b':');
+                node_json(out, val, q);
+                seen.push(text);
+            }
+            out.push(b'}');
+        }
+        NodeKind::Struct(fields) => {
+            out.push(b'{');
+            for (i, (name, f)) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                out.extend_from_slice(name);
+                out.push(b':');
+                node_json(out, f, p);
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+/// What a value generator needs of its column or nested node: its type and streams.
+trait Streams {
+    fn ty(&self) -> ColType;
+    fn k_len(&self) -> u64;
+    fn k_val(&self) -> u64;
+    fn k_dlen(&self) -> u64;
+    fn k_dval(&self) -> u64;
+}
+
+macro_rules! streams {
+    ($t:ty) => {
+        impl Streams for $t {
+            #[inline]
+            fn ty(&self) -> ColType {
+                self.ty
+            }
+            #[inline]
+            fn k_len(&self) -> u64 {
+                self.k_len
+            }
+            #[inline]
+            fn k_val(&self) -> u64 {
+                self.k_val
+            }
+            #[inline]
+            fn k_dlen(&self) -> u64 {
+                self.k_dlen
+            }
+            #[inline]
+            fn k_dval(&self) -> u64 {
+                self.k_dval
+            }
+        }
+    };
+}
+streams!(Column);
+streams!(Node);
+
+fn base<S: Streams>(row: u64, col: &S, b: &Base) -> Value {
+    let kv = col.k_val();
     match *b {
         Base::Int { lo, hi, distinct } => match distinct {
             Some(n) => {
@@ -177,7 +305,7 @@ fn base(row: u64, col: &Column, b: &Base) -> Value {
         Base::Float { lo, hi } => {
             let t = (draw(kv, row, 0) >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0);
             let v = (hi - lo) * t + lo;
-            if col.ty == ColType::F32 {
+            if col.ty() == ColType::F32 {
                 Value::F32(v as f32)
             } else {
                 Value::F64(v)
@@ -203,14 +331,14 @@ fn base(row: u64, col: &Column, b: &Base) -> Value {
             match distinct {
                 Some(n) => {
                     let i = bounded(n, kv, row, 0) as u64;
-                    string_at(col.k_dlen, col.k_dval, i, lo, hi, &mut out);
+                    string_at(col.k_dlen(), col.k_dval(), i, lo, hi, &mut out);
                 }
-                None => string_at(col.k_len, kv, row, lo, hi, &mut out),
+                None => string_at(col.k_len(), kv, row, lo, hi, &mut out),
             }
             Value::Str(String::from_utf8(out).expect("alnum"))
         }
         Base::Binary { lo, hi } => {
-            let n = (lo + bounded_u64(hi - lo + 1, col.k_len, row, 0)) as usize;
+            let n = (lo + bounded_u64(hi - lo + 1, col.k_len(), row, 0)) as usize;
             let mut out = Vec::with_capacity(n + 8);
             let mut j = 0;
             while out.len() < n {

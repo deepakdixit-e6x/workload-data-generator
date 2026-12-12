@@ -14,5 +14,5 @@ Output: `<out>/<table>/part-<chunk:05>.csv`, byte-identical to the Python refere
 any thread count. Tests: `cargo test --release` (unit tests and the frozen vectors in
 `packages/workload-planner/tests/vectors`); `scripts/check.sh` also runs `cargo fmt` and `clippy`.
 
-Planned: sharding and resume, Hive partition folders and sort order, nested types, then Parquet,
-Avro/Arrow, object stores and Iceberg/Delta.
+Nested columns (lists, maps, structs) are written as canonical JSON text (generator-semantics.md
+4.7 and 6.1). Planned: Parquet, Avro/Arrow, object stores and Iceberg/Delta.

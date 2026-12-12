@@ -33,6 +33,21 @@ _CAL_PART_WIDTH = {
 }
 
 
+_Json = tuple[Fraction, Fraction, Fraction]
+
+
+def _json_number(label: str) -> bool:
+    """Values of this type are JSON numbers or booleans in a nested value; others are strings."""
+    return label == "bool" or label.startswith(("int", "uint", "decimal(", "float"))
+
+
+def _json_string(s: str) -> str:
+    out = []
+    for ch in s:
+        out.append("\\" + ch if ch in '"\\' else f"\\u{ord(ch):04x}" if ord(ch) < 0x20 else ch)
+    return '"' + "".join(out) + '"'
+
+
 class Sizer:
     def __init__(self, schema: Schema, plans: dict[str, list[ColumnPlan]]):
         self.schema = schema
@@ -121,8 +136,56 @@ class Sizer:
                     fixed = len(pat.replace("%", "").encode())
                     acc += e["weight"] * (fixed + (bg if "%" in pat else 0))
             return acc + (1 - total_w) * bg
+        if k in ("list", "map", "struct"):
+            length, quotes, quoted = self._json_width(p, g, rows, memo)
+            return length + quotes + 2 * quoted  # CSV quoting doubles every '"' and adds two
         self.estimated.add((p.table, p.name))
-        return Fraction(32)  # complex and unknown kinds: estimate
+        return Fraction(32)  # unknown kinds: estimate
+
+    def _json_width(self, p: ColumnPlan, g: dict[str, Any], rows: dict[str, int], memo: dict) -> _Json:
+        """Expected (length, number of '"', chance of any '"') of a nested value's JSON text."""
+        k = g["kind"]
+        if k == "struct":
+            length, quotes = Fraction(len(g["fields"]) + 1), Fraction(0)  # braces and commas
+            for f in g["fields"]:
+                name = _json_string(f["name"])
+                fl, fq, _ = self._node_width(p, f, rows, memo)
+                length += len(name.encode()) + 1 + fl
+                quotes += name.count('"') + fq
+            return length, quotes, Fraction(1)
+        lo, hi = g["length"]["min"], g["length"]["max"]
+        sizes = range(lo, hi + 1)
+        mean = Fraction(lo + hi, 2)
+        commas = Fraction(sum(max(n - 1, 0) for n in sizes), len(sizes))
+        if k == "list":
+            el, eq, ep = self._node_width(p, g["element"], rows, memo)
+            none_quoted = Fraction(sum((1 - ep) ** n for n in sizes), len(sizes))
+            return 2 + commas + mean * el, mean * eq, 1 - none_quoted
+        # map: keys are written as JSON strings; entries with a repeated key are left out, which
+        # this expectation ignores
+        self.estimated.add((p.table, p.name))
+        key_text = self._leaf_text_width(p, g["key"]["generator"], rows, memo)
+        vl, vq, _ = self._node_width(p, g["value"], rows, memo)
+        empty = Fraction(1 if lo == 0 else 0, len(sizes))
+        return 2 + commas + mean * (key_text + 3 + vl), mean * (2 + vq), 1 - empty
+
+    def _node_width(self, p: ColumnPlan, node: dict[str, Any], rows: dict[str, int], memo: dict) -> _Json:
+        g, nf = node["generator"], Fraction(node["null_fraction"])
+        if g["kind"] in ("list", "map", "struct"):
+            length, quotes, quoted = self._json_width(p, g, rows, memo)
+        else:
+            length = self._leaf_text_width(p, g, rows, memo)
+            quotes = quoted = Fraction(0 if _json_number(node["type"]) else 1)
+            length += 2 * quoted
+            quotes *= 2
+        return nf * 4 + (1 - nf) * length, (1 - nf) * quotes, (1 - nf) * quoted  # null is written null
+
+    def _leaf_text_width(self, p: ColumnPlan, g: dict[str, Any], rows: dict[str, int], memo: dict) -> Fraction:
+        """Expected canonical text length of a non-nested value inside a nested one (no CSV quoting)."""
+        if g["kind"] in ("string", "binary"):
+            lo, hi = g["length"]["min"], g["length"]["max"]
+            return Fraction(lo + hi, 2) * (2 if g["kind"] == "binary" else 1)
+        return self._gen_width(p, g, rows, memo)
 
     def row_width(self, table: str, rows: dict[str, int], memo: dict | None = None) -> Fraction:
         memo = {} if memo is None else memo

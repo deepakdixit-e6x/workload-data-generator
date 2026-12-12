@@ -3,6 +3,9 @@
 from workload_planner import Workload, plan, verify, verify_data
 """
 
+# Import the verify subpackage now: imported later (on the first verify() call), it would replace
+# the verify function below as this package's attribute `verify`.
+from . import verify as _verify_package  # noqa: F401
 from .api import (
     DataVerifyResult,
     PlanningError,

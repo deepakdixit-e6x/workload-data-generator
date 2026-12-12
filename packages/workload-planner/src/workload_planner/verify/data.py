@@ -18,7 +18,7 @@ from workload_models.manifest import load_manifest
 from workload_models.plan import Plan, dump_plan
 
 from ..errors import DataError
-from .run import _create_views, _places, _q, _use, duck_type
+from .run import _create_views, _places, _q, _use, column_type, duck_type, is_nested
 
 
 def _sha256(path: Path) -> str:
@@ -55,6 +55,8 @@ def _load_expr(c: dict[str, Any], part_cols: set[str], values: dict[str, str | N
         if c["type"].startswith("binary"):
             return f"unhex({_sql_text(v)})"
         return f"CAST({_sql_text(v)} AS {duck_type(c['type'])})"
+    if is_nested(c):  # nested values are their canonical JSON text
+        return f"CAST(CAST({_q(c['name'])} AS JSON) AS {column_type(c)})"
     return f"unhex({_q(c['name'])})" if c["type"].startswith("binary") else _q(c["name"])
 
 
@@ -102,9 +104,7 @@ def verify_data(
     for name, t in tables.items():
         cols = t["columns"]
         where = places[name]
-        con.execute(
-            f"CREATE TABLE {where} (" + ", ".join(f"{_q(c['name'])} {duck_type(c['type'])}" for c in cols) + ")"
-        )
+        con.execute(f"CREATE TABLE {where} (" + ", ".join(f"{_q(c['name'])} {column_type(c)}" for c in cols) + ")")
         # partitioned tables: the files leave out the partition columns, whose values are in the
         # manifest (and folder names); files are loaded per partition value
         part_cols = set(outputs[name].partition_by or [])
@@ -113,9 +113,10 @@ def verify_data(
             key = tuple(sorted((f.partition or {}).items()))
             groups[key].append(_sql_text(str(data_dir / f.path)))
         in_file = [c for c in cols if c["name"] not in part_cols]
-        # binary columns are hex text in the CSV; everything else is read as its own type
+        # binary columns are hex text in the CSV, nested ones JSON text; others are read as their type
         read_types = {
-            c["name"]: ("VARCHAR" if c["type"].startswith("binary") else duck_type(c["type"])) for c in in_file
+            c["name"]: ("VARCHAR" if c["type"].startswith("binary") or is_nested(c) else duck_type(c["type"]))
+            for c in in_file
         }
         col_spec = "{" + ", ".join(f"{_sql_text(k)}: {_sql_text(v)}" for k, v in read_types.items()) + "}"
         for key, paths in sorted(groups.items()):

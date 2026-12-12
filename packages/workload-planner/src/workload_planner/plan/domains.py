@@ -14,6 +14,7 @@ from ..analyze import namerules
 from ..analyze.classify import Classification
 from ..analyze.model import Schema, Table
 from ..analyze.relationships import Relationship
+from ..normalize.datatypes import is_nested, type_label
 from .canonical import text as value_text
 
 # Frozen defaults of this planner version (all recorded in the plan).
@@ -158,10 +159,54 @@ def _string_length(t: dict[str, Any], col: str, name_rules: bool, rules: list[st
 def _base_generator(
     table: Table, col, reg: LiteralRegistry, gdom: tuple[dt.date, dt.date], name_rules: bool, rules: list[str]
 ) -> dict[str, Any]:
-    t = col.type
-    k = t["kind"]
     key = (table.name, col.name)
-    bounds = reg.bounds.get(key, [])
+    if is_nested(col.type):
+        return _nested_generator(col.type, gdom)
+    return _type_generator(
+        col.type, col.name, reg.bounds.get(key, []), reg.years.get(key, set()), gdom, name_rules, rules
+    )
+
+
+def _node(t: dict[str, Any], null_fraction: Fraction, gdom: tuple[dt.date, dt.date]) -> dict[str, Any]:
+    """A value inside a nested value: its type label, null fraction and generator."""
+    gen = _nested_generator(t, gdom) if is_nested(t) else _type_generator(t, "", [], set(), gdom, False, [])
+    return {"type": type_label(t), "null_fraction": null_fraction, "generator": gen}
+
+
+def _nested_generator(t: dict[str, Any], gdom: tuple[dt.date, dt.date]) -> dict[str, Any]:
+    """Lists and maps of DEFAULTS["list_length"] entries (a fixed-size array: its size); elements,
+    map values and nullable struct fields null at the nullable rate; map keys never null."""
+    k = t["kind"]
+    lo, hi = DEFAULTS["list_length"]
+    if k == "list":
+        if "size" in t:
+            lo = hi = t["size"]
+        return {"kind": "list", "length": {"min": lo, "max": hi}, "element": _node(t["element"], NULL_FRACTION, gdom)}
+    if k == "map":
+        return {
+            "kind": "map",
+            "length": {"min": lo, "max": hi},
+            "key": _node(t["key"], Fraction(0), gdom),
+            "value": _node(t["value"], NULL_FRACTION, gdom),
+        }
+    fields = []
+    for f in t["fields"]:
+        nf = NULL_FRACTION if f.get("nullable", True) else Fraction(0)
+        fields.append({"name": f["name"], **_node(f["type"], nf, gdom)})
+    return {"kind": "struct", "fields": fields}
+
+
+def _type_generator(
+    t: dict[str, Any],
+    name: str,
+    bounds: list[Any],
+    years: set[int],
+    gdom: tuple[dt.date, dt.date],
+    name_rules: bool,
+    rules: list[str],
+) -> dict[str, Any]:
+    """Generator of a value of a non-nested type, from the workload's literal bounds and years."""
+    k = t["kind"]
     if k == "int":
         lo, hi = DEFAULTS["int_domain"][t["bits"]]
         nums = [int(v) for v in bounds if isinstance(v, int)]
@@ -187,7 +232,7 @@ def _base_generator(
         lo, hi = DEFAULTS["float_domain"]
         return {"kind": "uniform_float", "min": lo, "max": hi}
     if k in ("date", "timestamp"):
-        own = _year_bounds(bounds, reg.years.get(key, set()))
+        own = _year_bounds(bounds, years)
         lo, hi = gdom
         if own:
             lo, hi = min(lo, own[0]), max(hi, own[1])
@@ -204,7 +249,7 @@ def _base_generator(
     if k == "bool":
         return {"kind": "bool", "p_true": Fraction(1, 2)}
     if k == "string":
-        lo, hi, semantic = _string_length(t, col.name, name_rules, rules)
+        lo, hi, semantic = _string_length(t, name, name_rules, rules)
         g = {"kind": "string", "length": {"min": lo, "max": hi}, "alphabet": "alnum"}
         if semantic:
             g["semantic"] = semantic
@@ -214,7 +259,7 @@ def _base_generator(
         return {"kind": "binary", "length": {"min": 0, "max": min(n, 64) if n else 64}}
     if k == "uuid":
         return {"kind": "uuid"}
-    return {"kind": "default_complex", "type": k, "list_length": DEFAULTS["list_length"]}
+    raise ValueError(f"no generator for type {k}")
 
 
 def _stat_value(text: str, t: dict[str, Any]) -> Any:
@@ -387,9 +432,11 @@ def build_column_plans(
                 nf = Fraction(0)  # a null part would add a NULL to "SELECT DISTINCT d_month_seq ... WHERE ..."
             else:
                 gen = _base_generator(table, col, reg, (gdom_lo, gdom_hi), name_rules, rules)
-                lits = [(v, n) for v, n in reg.literal_list(key)]
+                # nested columns: no literal values or value statistics (a struct field's literal
+                # is not a value of the column)
+                lits = [] if is_nested(col.type) else [(v, n) for v, n in reg.literal_list(key)]
                 pats = reg.patterns.get(key, {}) if col.type["kind"] == "string" else {}
-                if st and key not in group_of:
+                if st and key not in group_of and not is_nested(col.type):
                     gen = _apply_column_stats(col, gen, st, stats_values, not lits and not pats, rules, src)
                     if gen["kind"] == "mixture":  # frequent values: no workload literals to add
                         lits = []

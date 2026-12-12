@@ -192,3 +192,15 @@ def test_unknown_table_in_row_counts_is_a_planning_error():
     with pytest.raises(PlanningError) as e:
         plan(Workload.from_sql("duckdb", [TPCH_DDL]), seed=1, row_counts={"nope": 5})
     assert any(d["code"] == "input.unknown_table" for d in e.value.diags.items)
+
+
+def test_verify_stays_the_function_after_a_call():
+    """The first verify() imports the verify subpackage; that must not replace the function."""
+    import workload_planner
+
+    w = Workload("duckdb", ddl=(("t.sql", "CREATE TABLE t (id INT PRIMARY KEY)"),), queries=())
+    workload_planner.verify(plan(w, seed=1, size="10KB"), w)
+    assert callable(workload_planner.verify)
+    from workload_planner.verify import run  # noqa: F401
+
+    assert callable(workload_planner.verify)

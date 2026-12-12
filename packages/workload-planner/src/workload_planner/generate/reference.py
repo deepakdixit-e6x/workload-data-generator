@@ -220,6 +220,23 @@ def csv_field(s: str | None) -> str:
     return s
 
 
+def json_string(s: str) -> str:
+    """A JSON string: '"' and '\\' escaped with a backslash, U+0000..U+001F as \\u00xx, nothing else."""
+    out = ['"']
+    for ch in s:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ord(ch) < 0x20:
+            out.append(f"\\u{ord(ch):04x}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+_JSON_NUMBER = ("int", "decimal", "float", "bool")
+
+
 def parse_text(v: Any, t: ColType) -> Any:
     """A value as plan.json writes it (witness cells, mixture entries) as a typed value."""
     k = t.kind
@@ -269,6 +286,44 @@ def calendar_part(d: dt.date, part: str) -> int:
     raise GenerationError(f"unknown calendar part {part}")
 
 
+# ---- nested values (section 4.7) -----------------------------------------------------------------
+NESTED = ("list", "map", "struct")
+
+
+class _Node:
+    """A node of a nested value: the column itself (empty path), a list element, a map key or
+    value, a struct field. Its streams are key(seed, table, column, *path, purpose)."""
+
+    def __init__(self, seed: str, table: str, column: str, path: tuple[str, ...], node: dict[str, Any]):
+        self.name = column
+        self.type = col_type(node["type"])
+        self.null_fraction = Fraction(node.get("null_fraction", 0))
+        self.gen = g = node["generator"]
+
+        def k(purpose: str) -> int:
+            return stream_key(seed, table, column, *path, purpose)
+
+        self.k_null, self.k_len, self.k_val = k("null"), k("length"), k("value")
+        self.k_dlen, self.k_dval = k("distinct_length"), k("distinct_value")
+        self.children: list[_Node] = []
+        self.field_names: list[str] = []
+        if g["kind"] == "list":
+            self.children = [_Node(seed, table, column, (*path, "element"), g["element"])]
+        elif g["kind"] == "map":
+            self.children = [
+                _Node(seed, table, column, (*path, "map_key"), g["key"]),
+                _Node(seed, table, column, (*path, "map_value"), g["value"]),
+            ]
+        elif g["kind"] == "struct":
+            self.field_names = [f["name"] for f in g["fields"]]
+            self.children = [_Node(seed, table, column, (*path, "field", f["name"]), f) for f in g["fields"]]
+
+
+def child_position(p: int, j: int) -> int:
+    """Position of the j-th element (or map entry) of a list or map at position p."""
+    return (sm(p) + j) & M64
+
+
 # ---- the generator ------------------------------------------------------------------------------
 class _Col:
     def __init__(self, seed: str, table: str, c: dict[str, Any]):
@@ -294,6 +349,8 @@ class _Col:
             self.entry_values = [
                 parse_text(e["value"], self.type) if "value" in e else None for e in self.gen["entries"]
             ]
+        if self.gen["kind"] in NESTED:
+            self.node = _Node(seed, table, self.name, (), {"type": c["type"], "generator": self.gen})
         if self.gen["kind"] == "key_unsupported":
             raise GenerationError(f"{table}.{self.name}: no key construction for type {self.gen['type']}")
 
@@ -403,6 +460,8 @@ class ReferenceGenerator:
         if k == "calendar_part":
             d = self._calendar_source(t, row, g["source"])
             return None if d is None else calendar_part(d, g["part"])
+        if k in NESTED:
+            return self._json(c.node, self._nested(c.node, row))
         if k == "mixture":
             u = bounded(c.mix_d, c.k_choice, row, 0)
             for j, cut in enumerate(c.mix_cum):
@@ -459,7 +518,7 @@ class ReferenceGenerator:
             return self._final(g["parent"], v, g["parent_column"])
         return v
 
-    def _base(self, row: int, c: _Col, g: dict[str, Any]) -> Any:
+    def _base(self, row: int, c: _Col | _Node, g: dict[str, Any]) -> Any:
         k = g["kind"]
         kv = c.k_val
         if "distinct" in g:
@@ -503,7 +562,54 @@ class ReferenceGenerator:
             return "[]" if g["type"] == "list" else "{}"
         raise GenerationError(f"{c.name}: generator {k} has no value construction")
 
-    def _distinct(self, row: int, c: _Col, g: dict[str, Any]) -> Any:
+    def _node_value(self, n: _Node, p: int) -> Any:
+        """A node's value at position p: None for null (its own null decision), else as _nested."""
+        if n.null_fraction > 0 and chance(n.null_fraction, n.k_null, p, 0):
+            return None
+        return self._nested(n, p) if n.gen["kind"] in NESTED else self._base(p, n, n.gen)
+
+    def _nested(self, n: _Node, p: int) -> Any:
+        """A list as a list of values, a map as (key, value) pairs, a struct as its fields' values."""
+        g = n.gen
+        k = g["kind"]
+        if k == "struct":
+            return [self._node_value(f, p) for f in n.children]
+        lo, hi = int(g["length"]["min"]), int(g["length"]["max"])
+        size = lo + bounded(hi - lo + 1, n.k_len, p, 0)
+        if k == "list":
+            return [self._node_value(n.children[0], child_position(p, j)) for j in range(size)]
+        kn, vn = n.children
+        entries, seen = [], set()
+        for j in range(size):
+            q = child_position(p, j)
+            key = self._node_value(kn, q)
+            text = text_of(key, kn.type)  # map keys are never nested and never null
+            if text in seen:
+                continue
+            seen.add(text)
+            entries.append((key, self._node_value(vn, q)))
+        return entries
+
+    def _json(self, n: _Node, v: Any) -> str:
+        """Canonical JSON text of a node's value (section 6)."""
+        if v is None:
+            return "null"
+        k = n.gen["kind"]
+        if k == "list":
+            return "[" + ",".join(self._json(n.children[0], e) for e in v) + "]"
+        if k == "map":
+            kn, vn = n.children
+            return "{" + ",".join(json_string(text_of(a, kn.type)) + ":" + self._json(vn, b) for a, b in v) + "}"
+        if k == "struct":
+            parts = (
+                json_string(name) + ":" + self._json(f, x)
+                for name, f, x in zip(n.field_names, n.children, v, strict=True)
+            )
+            return "{" + ",".join(parts) + "}"
+        text = text_of(v, n.type)
+        return text if n.type.kind in _JSON_NUMBER else json_string(text)
+
+    def _distinct(self, row: int, c: _Col | _Node, g: dict[str, Any]) -> Any:
         n = int(g["distinct"])
         i = bounded(n, c.k_val, row, 0)
         k = g["kind"]

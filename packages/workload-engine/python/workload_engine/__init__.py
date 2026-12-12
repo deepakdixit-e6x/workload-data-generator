@@ -129,6 +129,10 @@ def _layouts(p: Plan, layout: Mapping[str, Mapping[str, Any]] | None) -> Layouts
             missing = [n for n in names if n not in cols]
             if missing:
                 raise ValueError(f"{what} of {t.name}: no column {', '.join(missing)}")
+        nested = [c.name for c in t.columns if c.generator.kind in ("list", "map", "struct", "default_complex")]
+        bad = [n for n in (*part, *sort) if n in nested]
+        if bad:
+            raise ValueError(f"{t.name}: nested columns cannot be partition or sort columns: {', '.join(bad)}")
         if part and len(part) == len(cols):
             raise ValueError(f"{t.name}: at least one column must stay out of partition_by")
         if part or sort:
