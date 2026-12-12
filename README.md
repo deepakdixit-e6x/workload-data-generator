@@ -6,7 +6,7 @@ reproducible data at a requested size or scale factor, on which the workload ret
 
 | Module | Status |
 |---|---|
-| [`packages/workload-extractor`](packages/workload-extractor) | Extracts DDL, query history and stats. DuckDB, Snowflake, Databricks, Starburst Galaxy and ClickHouse implemented (Snowflake, Databricks and Galaxy not yet checked on a live account); Trino and Spark planned |
+| [`packages/workload-extractor`](packages/workload-extractor) | Extracts DDL, query history and stats. DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark and ClickHouse implemented (Snowflake, Databricks and Galaxy not yet checked on a live account) |
 | [`packages/workload-planner`](packages/workload-planner) | DDL + workload → `plan.json`, plus witness verification in DuckDB. Prototype |
 | [`packages/workload-models`](packages/workload-models) | Shared Pydantic contracts. Bundle records only so far |
 | [`engine`](engine) | Rust generator reading `plan.json`. Not started |
