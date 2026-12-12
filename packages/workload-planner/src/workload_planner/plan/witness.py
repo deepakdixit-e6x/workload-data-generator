@@ -25,7 +25,7 @@ from ..generate.reference import calendar_part
 from ..normalize.constfold import NotConst, coerce
 from .canonical import text as value_text
 from .domains import ColumnPlan
-from .keys import IntKey, composite_components, first_child
+from .keys import IntKey, composite_components, first_child, lead_row, max_group
 
 _MAX_GROUP_SEARCH = 4096
 _ROW_DETERMINED = {
@@ -671,6 +671,7 @@ class WitnessPlanner:
                     else:  # ref
                         val = {"ref": {"table": tables[spec[1]], "row": assigned[(qa.id, spec[1])], "column": spec[2]}}
                     self._merge(entry, "cells", col, val, st, t)
+        self._repair_composite_keys({st.id: st for st in statuses})
         for st in statuses:
             if st.status == "unsupported":
                 continue
@@ -882,6 +883,127 @@ class WitnessPlanner:
                 return row
         st.risks.append(f"no {parent} row references all joined rows; composite reference approximated")
         return min(lo, n - 1)
+
+    def _repair_composite_keys(self, status_of: dict[str, QueryStatus]) -> None:
+        """Keep composite primary keys unique when witness cells pin some of their components.
+
+        A pinned component moves the row's key away from its construction, so it can repeat the
+        key of another row. Each composite table has an escape component: its last component that
+        is not a foreign key (an integer). Its generated values stay within [1, bound] (bound = the
+        largest key group, or the row count for the leading component), so a row whose escape
+        component takes bound + 1 + j (j counting up per table) has a key no other row has:
+        - a witness row that pins other components but not the escape one gets an escape value;
+        - a witness row that pins the escape component itself keeps its value; the generated row
+          that has the same key (same group and position) gets an escape value instead.
+        Anything this cannot settle is a risk for the queries that use the row."""
+        for t in sorted(self.witness):
+            self._repair_table_keys(t, status_of)
+
+    def _repair_table_keys(self, t: str, status_of: dict[str, QueryStatus]) -> None:
+        pk = self.schema.tables[t].primary_key or []
+        rows = self.witness[t]
+        pinned = [r for r in sorted(rows) if any(c in rows[r]["cells"] for c in pk)]
+        if len(pk) < 2 or not pinned:
+            return
+        n, nl = self.rows[t], self._lead_rows(t)
+        esc_col = next(
+            (
+                c
+                for c in reversed(pk)
+                if "parent" not in self.cols[(t, c)].generator and self.schema.tables[t].column(c).type["kind"] == "int"
+            ),
+            None,
+        )
+        next_escape = 1 + (n if esc_col == pk[0] else max_group(n, nl))
+
+        def escape(row: int) -> None:
+            nonlocal next_escape
+            entry = rows.setdefault(row, {"row": row, "queries": [], "cells": {}, "fk_rows": {}})
+            entry["cells"][esc_col] = {"value": next_escape}
+            next_escape += 1
+
+        def risk(row: int, why: str) -> None:
+            msg = f"composite key of {t} at witness row {row} {why}; key uniqueness at risk"
+            for q in rows[row]["queries"]:
+                if q in status_of and msg not in status_of[q].risks:
+                    status_of[q].risks.append(msg)
+
+        keep = []
+        for r in pinned:
+            if esc_col is not None and esc_col not in rows[r]["cells"]:
+                escape(r)
+            else:
+                keep.append(r)
+        for r in keep:
+            key = self._key_coords(t, r)
+            if key is None:
+                risk(r, "has a pinned component whose value is not known")
+                continue
+            other = self._row_with_key(t, key, r)
+            if other is None:
+                continue
+            if esc_col is not None and esc_col not in rows.get(other, {}).get("cells", {}):
+                escape(other)
+            else:
+                risk(r, f"repeats the key of row {other}")
+        seen: dict[tuple, int] = {}
+        for r in sorted(rows):
+            key = self._key_coords(t, r)
+            if key is None:
+                continue
+            if key in seen:
+                risk(r, f"repeats the key of witness row {seen[key]}")
+            else:
+                seen[key] = r
+
+    def _key_coords(self, t: str, row: int) -> tuple | None:
+        pk = self.schema.tables[t].primary_key or []
+        out = tuple(self._component_value(t, row, c) for c in pk)
+        return None if any(x is None for x in out) else out
+
+    def _component_value(self, t: str, row: int, col: str, depth: int = 0) -> tuple | None:
+        """Final value of a key component as far as the planner knows it: ("v", value) for a
+        component that is not a foreign key, ("p", parent table, parent row) for one that is,
+        None if unknown (pinned values of foreign keys, other generators, nulls)."""
+        cell = self.witness.get(t, {}).get(row, {}).get("cells", {}).get(col)
+        if cell is not None:
+            if "ref" in cell and depth < 64:
+                ref = cell["ref"]
+                return self._component_value(ref["table"], ref["row"], ref["column"], depth + 1)
+            g = self.cols[(t, col)].generator
+            v = cell.get("value")
+            return ("v", v) if isinstance(v, int) and "parent" not in g else None
+        g = self.cols[(t, col)].generator
+        if g.get("kind") != "composite_key_component":
+            return None
+        n, nl = self.rows[t], self._lead_rows(t)
+        pos = g["position"]
+        if pos == 0:
+            return ("p", g["parent"], lead_row(row, n, nl)) if "parent" in g else ("v", row + 1)
+        v = composite_components(row, n, nl, self._later_sizes(t))[pos - 1]
+        if "parent" in g:
+            return ("p", g["parent"], v)
+        pk = self.schema.tables[t].primary_key or []
+        lead = self.cols[(t, pk[0])].generator
+        return ("p", lead["parent"], v) if self._later_sizes(t)[pos - 1] == 0 else ("v", v)
+
+    def _row_with_key(self, t: str, key: tuple, not_row: int) -> int | None:
+        """Another row whose key is `key`, searched where the construction would put it."""
+        n, nl = self.rows[t], self._lead_rows(t)
+        if key[0][0] == "p":
+            p = key[0][2]
+            if not 0 <= p < nl:
+                return None
+            lo, hi = first_child(p, n, nl), min(n, first_child(p + 1, n, nl))
+        else:
+            lo = key[0][1] - 1
+            hi = lo + 1
+            if not 0 <= lo < n:
+                return None
+        for c in range(lo, min(hi, lo + _MAX_GROUP_SEARCH)):
+            if c != not_row and self._key_coords(t, c) == key:
+                return c
+        return None
 
     def _closes_cycle(self, t: str, row: int, col: str, ref: dict) -> bool:
         """True if following refs from `ref` comes back to (t, row, col). Dropping such a ref keeps

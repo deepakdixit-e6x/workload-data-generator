@@ -204,3 +204,39 @@ def test_nullable_columns_keep_nulls_when_joined_or_filtered(tmp_path):
     assert p["sizing"]["defaults"]["null_fraction_witness_rows"].startswith("0: witness rows are never nulled")
     pytest.importorskip("duckdb")
     assert verify(plan(w, seed=1, size="1MB"), w).ok
+
+
+def test_witness_pins_keep_composite_keys_unique(tmp_path):
+    """Witness cells that pin part of a composite primary key (a sale's item taken from another
+    sale, an order number taken from another row) must not repeat the key of any other row."""
+    from collections import Counter
+
+    from workload_planner.generate.reference import ReferenceGenerator
+
+    ddl = tmp_path / "ddl.sql"
+    ddl.write_text(
+        "CREATE TABLE item (i_id INTEGER PRIMARY KEY, i_name VARCHAR NOT NULL);"
+        "CREATE TABLE sale (s_item INTEGER NOT NULL REFERENCES item (i_id), s_order INTEGER NOT NULL, "
+        "s_qty INTEGER, PRIMARY KEY (s_item, s_order));"
+        "CREATE TABLE web (w_item INTEGER NOT NULL REFERENCES item (i_id), w_order INTEGER NOT NULL, "
+        "w_qty INTEGER, PRIMARY KEY (w_item, w_order));"
+    )
+    q = tmp_path / "q.sql"
+    q.write_text(
+        "SELECT count(*) FROM sale, web WHERE s_item = w_item AND s_qty = 3 AND w_qty = 4;\n"
+        "SELECT count(*) FROM web a, web b WHERE a.w_order = b.w_order AND a.w_qty = 5 AND b.w_qty = 6;\n"
+    )
+    w = Workload.from_sql("duckdb", [ddl], [q])
+    p = plan(w, seed=7, row_counts={"item": 50, "sale": 400, "web": 300}).plan
+    pinned = [
+        (t, r["row"])
+        for t, rs in p["witnesses"].items()
+        if t != "item"
+        for r in rs
+        if set(r["cells"]) & {"s_item", "s_order", "w_item", "w_order"}
+    ]
+    assert pinned, "the queries should pin key components"
+    g = ReferenceGenerator(p)
+    for t, cols in (("sale", ("s_item", "s_order")), ("web", ("w_item", "w_order"))):
+        keys = Counter(tuple(g.value(t, r, c) for c in cols) for r in range(g.n_rows[t]))
+        assert [k for k, c in keys.items() if c > 1] == [], t
