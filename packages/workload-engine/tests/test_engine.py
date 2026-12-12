@@ -90,3 +90,62 @@ def test_refuses_bad_plans(tmp_path):
         generate(v, tmp_path)
     with pytest.raises(ValueError, match="threads"):
         generate(_vectors("small_plan.json")["plan"], tmp_path, threads=0)
+
+
+def _tree(d: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+def test_shards_merge_into_the_unsharded_run(tmp_path):
+    from workload_engine import merge_shards, shard_chunks
+
+    v = _vectors("tpch_2mb.json")
+    whole = generate(v["plan"], tmp_path / "whole", threads=2)
+    parts = [shard_chunks(v["plan"], (k, 3)) for k in range(3)]
+    assert sorted(w for p in parts for w in p) == sorted(shard_chunks(v["plan"]))
+    assert all(parts)
+    for k in range(3):
+        m = generate(v["plan"], tmp_path / "sharded", threads=1, shard=(k, 3))
+        assert m.shard is not None and (m.shard.index, m.shard.count) == (k, 3)
+        assert sorted((t.name, f.chunk) for t in m.tables for f in t.files) == sorted(parts[k])
+    with pytest.raises(ValueError, match="no manifest"):
+        merge_shards(v["plan"], tmp_path / "sharded", 4)
+    merged = merge_shards(v["plan"], tmp_path / "sharded", 3)
+    assert merged == whole
+    shard_files = {f"manifest.shard-{k:05d}-of-00003.json" for k in range(3)}
+    got = {k: b for k, b in _tree(tmp_path / "sharded").items() if k not in shard_files}
+    assert got == _tree(tmp_path / "whole")
+
+
+def test_shard_arguments_are_checked(tmp_path):
+    v = _vectors("small_plan.json")
+    for bad in [(3, 3), (-1, 2), (0, 0), (1,), "0/2", (True, 2)]:
+        with pytest.raises(ValueError, match="shard"):
+            generate(v["plan"], tmp_path, shard=bad)
+
+
+def test_resume_after_a_failed_run_equals_an_uninterrupted_one(tmp_path):
+    v = _vectors("tpch_2mb.json")
+    generate(v["plan"], tmp_path / "whole", threads=2)
+    run = tmp_path / "run"
+    chunks = [(t["name"], k) for t in v["plan"]["tables"] for k in range(t["chunks"]["count"])]
+    blocked = run / chunk_path(*chunks[len(chunks) // 2])
+    blocked.mkdir(parents=True)  # a folder where a chunk file goes: renaming onto it fails
+    with pytest.raises(OSError):
+        generate(v["plan"], run, threads=2)
+    assert not (run / "manifest.json").exists()
+    assert not list(run.rglob("*.tmp"))
+    finished = {p: p.stat().st_mtime_ns for p in run.rglob("part-*.csv") if p.is_file()}
+    assert finished
+    victim = sorted(finished)[0]
+    victim.write_bytes(victim.read_bytes()[:-1])  # a damaged file is written again
+    blocked.rmdir()
+    m = generate(v["plan"], run, threads=2, resume=True)
+    assert _tree(run) == _tree(tmp_path / "whole")
+    assert m == load_manifest((tmp_path / "whole" / "manifest.json").read_text())
+    kept = [p for p in finished if p != victim and p.stat().st_mtime_ns == finished[p]]
+    assert len(kept) == len(finished) - 1  # the rest was not written again
+    # a finished run resumes to the same result without writing anything
+    before = {p: p.stat().st_mtime_ns for p in run.rglob("part-*.csv")}
+    assert generate(v["plan"], run, resume=True) == m
+    assert {p: p.stat().st_mtime_ns for p in run.rglob("part-*.csv")} == before

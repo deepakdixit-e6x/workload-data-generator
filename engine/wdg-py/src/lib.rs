@@ -42,6 +42,35 @@ impl Engine {
             .collect())
     }
 
+    /// Writes the given chunks ((table, chunk) pairs) under out_dir, each through a temporary
+    /// file renamed into place; with `journal`, appends a JSON line per completed file to it.
+    /// Returns one tuple per file, in the order of `work`.
+    #[pyo3(signature = (out_dir, work, threads=None, journal=None))]
+    fn generate_chunks(
+        &self,
+        py: Python<'_>,
+        out_dir: &str,
+        work: Vec<(String, u64)>,
+        threads: Option<usize>,
+        journal: Option<String>,
+    ) -> PyResult<Vec<FileTuple>> {
+        let out = Path::new(out_dir).to_path_buf();
+        let res = py.allow_threads(|| {
+            wdg_core::generate_chunks(
+                &self.plan,
+                &out,
+                threads,
+                &work,
+                journal.as_deref().map(Path::new),
+            )
+        });
+        let files = res.map_err(PyOSError::new_err)?;
+        Ok(files
+            .into_iter()
+            .map(|f| (f.table, f.chunk, f.start, f.end, f.path, f.bytes, f.sha256))
+            .collect())
+    }
+
     /// Canonical CSV of rows [start, end) of a table.
     fn csv_rows<'py>(
         &self,

@@ -18,6 +18,17 @@ csv_rows(p, "lineitem", 1_000_000, 1_000_010)  # any row range, without the rows
 - `generate(plan, out_dir, *, threads=None, tables=None)` writes `<table>/part-<chunk:05>.csv` for
   every chunk of the plan (or of `tables`) and `manifest.json` (`workload_models.manifest`): rows,
   bytes and SHA-256 per file. Table names outside `[A-Za-z0-9._-]` are %-encoded in folder names.
+- `generate(..., shard=(k, n))` writes only shard k of n, for n processes or machines sharing one
+  output folder: chunk i of the plan (every chunk of every table, in plan order) belongs to shard
+  i mod n (`shard_chunks(plan, (k, n))` lists them). Each shard writes
+  `manifest.shard-<k>-of-<n>.json`; `merge_shards(plan, out_dir, n)` joins them into
+  `manifest.json`, equal to the manifest of one unsharded run. Files do not depend on sharding.
+- Every chunk file is written as `<file>.tmp` and renamed when complete, so a file under its final
+  name is always whole. While a run is going, `.progress[.shard-<k>-of-<n>].jsonl` lists the
+  finished files. `generate(..., resume=True)` skips the chunks a run of the same plan and shard
+  finished (from that list or the manifest, if the file is there with the recorded size) and
+  writes the rest; the result equals an uninterrupted run. After a power loss, rerun without
+  `resume` (a file may have its size but not its bytes).
 - `plan` is a `PlanResult`, a `workload_models.plan.Plan`, plan.json as a dict, or a plan.json path.
   Plans of another major format are refused.
 - Values are defined by `docs/design/generator-semantics.md` and are byte-identical to the Python

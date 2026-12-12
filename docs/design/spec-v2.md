@@ -519,12 +519,17 @@ and flagged.
   encode (format writer) → write/upload, connected by bounded queues for
   backpressure. Memory is bounded by workers × batch size × queue depth.
 - **Parallelism:** work-stealing thread pool across chunks and tables. Static
-  sharding across processes or machines with `--shard k/N` (chunk i goes to
-  shard i mod N), as in `dsdgen -PARALLEL/-CHILD`. No cluster scheduler.
+  sharding across processes or machines with `generate(..., shard=(k, N))`
+  (chunk i of the plan, counting every chunk of every table in plan order,
+  goes to shard i mod N), as in `dsdgen -PARALLEL/-CHILD`. Each shard writes
+  its own manifest; `merge_shards` joins them into the manifest of an
+  unsharded run. No cluster scheduler.
 - **Goal:** throughput scales linearly with cores until disk or network is
   saturated. Generation must cost well below encoding; encoding and
   compression are expected to dominate CPU.
-- **Resume:** a run manifest records completed chunks; a restart skips them.
+- **Resume:** each chunk file is written under a temporary name and renamed
+  when complete; a progress journal records completed chunks, and
+  `generate(..., resume=True)` skips them (and those of a finished manifest).
   Object-store writes use deterministic object names, so retries overwrite
   rather than duplicate. Table-format commits happen once, after all chunks.
 - **Checked arithmetic** for counts, offsets, and sizes; 64-bit row addressing.
@@ -649,7 +654,7 @@ widths, explicit float operations, and no dependence on NumPy version changes.
 | --- | --- |
 | M0 Freeze | Canonical type model, `plan.json` schema, canonical CSV rendering, PRNG choice by benchmark, known-answer vectors |
 | M1 Phase-1 L0 | sqlglot DDL and workload ingest, relationship inference, classifier, sizing, literal registry, witness rows; Rust engine with primitives; Parquet and CSV to local FS; DuckDB verification |
-| M2 Scale and sinks | S3, GCS, Azure; Avro and Arrow; partitioning and sort; resume; `--shard k/N` |
+| M2 Scale and sinks | S3, GCS, Azure; Avro and Arrow; partitioning and sort; resume; sharding (`shard=(k, N)`) |
 | M3 History (L1, L2) | Databricks adapter, then Snowflake, then Trino; solver; per-query report |
 | M4 Phase 2 | Statistics format and privacy mode; marginal matching |
 | M5 Table formats | Iceberg and Delta with type compatibility matrices; complex type parity across formats |

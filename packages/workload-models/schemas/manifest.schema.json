@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.1",
+ "$comment": "workload-data-generator.manifest/1.2",
  "$defs": {
   "ChunkFile": {
    "additionalProperties": false,
@@ -75,6 +75,44 @@
     "sha256"
    ],
    "title": "ChunkFile",
+   "type": "object"
+  },
+  "Shard": {
+   "additionalProperties": false,
+   "description": "The part of the chunks one process wrote: chunk i of the plan (counting every chunk of every\ntable in plan order) belongs to shard i mod count.",
+   "properties": {
+    "count": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Count"
+    },
+    "index": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Index"
+    }
+   },
+   "required": [
+    "index",
+    "count"
+   ],
+   "title": "Shard",
    "type": "object"
   },
   "TableOutput": {
@@ -182,6 +220,17 @@
   "seed": {
    "title": "Seed",
    "type": "string"
+  },
+  "shard": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/Shard"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
   },
   "tables": {
    "items": {
