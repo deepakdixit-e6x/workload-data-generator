@@ -381,8 +381,11 @@ solver- or frequency-derived weights, plus a background domain that excludes
 the literals unless they are also natural members.
 
 **Nulls.** From statistics, else nullable columns default to 1/20, else 0.
-Columns with `IS NOT NULL` filters or used as join keys in the workload
-default to 0 unless statistics say otherwise.
+This holds for columns the workload joins on or filters with `IS NOT NULL`
+too: such filters usually exist because the column has nulls, and nulls in
+join keys (optional relationships) are part of what the workload measures.
+Witness rows are never nulled, except cells a witness pins to null, so every
+query still finds the non-null values it needs.
 
 **Strings matching LIKE.** Patterns compile into constructions: prefix,
 suffix, contains, or fixed-length (`_`). A row that must match receives the

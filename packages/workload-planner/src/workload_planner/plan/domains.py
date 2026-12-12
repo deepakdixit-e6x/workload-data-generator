@@ -27,7 +27,7 @@ DEFAULTS = {
     "varchar_length": "uniform [1, min(n, 64)] for VARCHAR(n)",
     "list_length": [0, 8],
     "null_fraction_nullable": "1/20",
-    "null_fraction_joined_or_not_null_filtered": "0",
+    "null_fraction_witness_rows": "0: witness rows are never nulled, except cells a witness pins to null",
     "literal_weight_total": "1/2",
     "dimension_reference_rows": 10000,
     "fixed_reference_rows": 100,
@@ -249,9 +249,9 @@ def build_column_plans(
             rules: list[str] = []
             u = sorted(use.get(key, set()))
             nullable = col.nullable
+            # nullable columns keep nulls, joined or IS NOT NULL filtered ones too: witness rows,
+            # which are never nulled, give each query the non-null values it needs
             nf = NULL_FRACTION if nullable else Fraction(0)
-            if nullable and ("joined" in u or "not_null" in u):
-                nf = Fraction(0)  # join keys and IS NOT NULL columns stay populated
             if len(pk) == 1 and col.name == pk[0]:
                 gen = _key_generator(col, reg.literal_list(key), fk_of.get(key))
                 nf = Fraction(0)

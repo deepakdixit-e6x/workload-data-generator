@@ -177,3 +177,30 @@ def test_witnesses_make_guaranteed_queries_non_empty(workload, target):
     res = verify(plan(workload, seed=42, **target), workload)
     assert res.ok and res.guaranteed_failures == []
     assert all("error" not in r for r in res.results)
+
+
+def test_nullable_columns_keep_nulls_when_joined_or_filtered(tmp_path):
+    """Joining on a nullable column or filtering it IS NOT NULL keeps its null fraction; witness rows
+    still make the queries guaranteed. NOT NULL and primary key columns get no nulls."""
+    ddl = tmp_path / "ddl.sql"
+    ddl.write_text(
+        "CREATE TABLE rep (r_id INTEGER PRIMARY KEY, r_name VARCHAR NOT NULL);"
+        "CREATE TABLE orders (o_id INTEGER PRIMARY KEY, o_rep INTEGER REFERENCES rep (r_id), "
+        "o_note VARCHAR, o_flag VARCHAR, o_total INTEGER NOT NULL);"
+    )
+    q = tmp_path / "q.sql"
+    q.write_text(
+        "SELECT r_name FROM orders JOIN rep ON o_rep = r_id WHERE o_note IS NOT NULL;\n"
+        "SELECT count(*) FROM orders WHERE o_flag = 'x';\n"
+    )
+    w = Workload.from_sql("duckdb", [ddl], [q])
+    p = plan(w, seed=1, size="1MB").plan
+    nf = {(t["name"], c["name"]): c["null_fraction"] for t in p["tables"] for c in t["columns"]}
+    assert nf[("orders", "o_rep")] == "1/20"  # joined
+    assert nf[("orders", "o_note")] == "1/20"  # IS NOT NULL filtered
+    assert nf[("orders", "o_flag")] == "1/20"
+    assert nf[("orders", "o_id")] == nf[("orders", "o_total")] == nf[("rep", "r_name")] == "0"
+    assert all(i["l0"] == "guaranteed" for i in p["queries"]["items"])
+    assert p["sizing"]["defaults"]["null_fraction_witness_rows"].startswith("0: witness rows are never nulled")
+    pytest.importorskip("duckdb")
+    assert verify(plan(w, seed=1, size="1MB"), w).ok
