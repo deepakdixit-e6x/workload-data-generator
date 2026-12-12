@@ -1,0 +1,26 @@
+{#- query_history: read queries (QUERY_TYPE SELECT) whose session database is in scope, in the window
+[start, end). Cancelled queries are failed queries with error 604 ("SQL execution canceled").
+Queries tagged by the extractor's own connection are left out. -#}
+SELECT
+    QUERY_ID AS "query_id",
+    QUERY_TEXT AS "sql",
+    DATABASE_NAME AS "session_catalog",
+    SCHEMA_NAME AS "session_schema",
+    CASE
+        WHEN UPPER(EXECUTION_STATUS) = 'SUCCESS' THEN 'succeeded'
+        WHEN ERROR_CODE = 604 THEN 'cancelled'
+        WHEN UPPER(EXECUTION_STATUS) IN ('FAIL', 'INCIDENT') THEN 'failed'
+        ELSE 'unknown'
+    END AS "status",
+    TO_VARCHAR(CONVERT_TIMEZONE('UTC', START_TIME), 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"') AS "started_at",
+    CAST(TOTAL_ELAPSED_TIME AS VARCHAR) AS "duration_ms",
+    CAST(ROWS_PRODUCED AS VARCHAR) AS "result_rows",
+    CAST(NULL AS VARCHAR) AS "rows_scanned",
+    CAST(BYTES_SCANNED AS VARCHAR) AS "bytes_scanned"
+FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
+WHERE QUERY_TYPE = 'SELECT'
+    AND START_TIME >= {{ start }}
+    AND START_TIME < {{ end }}
+    AND {{ db_filter }}
+    AND COALESCE(QUERY_TAG, '') <> {{ query_tag }}
+ORDER BY START_TIME, QUERY_ID

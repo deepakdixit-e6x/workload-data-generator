@@ -1,0 +1,13 @@
+{#-
+list_tables: tables and views in scope. ClickHouse has databases only: database -> "schema",
+"catalog" is NULL. Temporary tables and the hidden .inner tables of materialized views are left out.
+-#}
+/* workload-extractor */
+SELECT
+    CAST(NULL AS Nullable(String)) AS "catalog",
+    "database" AS "schema",
+    "name" AS "name",
+    multiIf("engine" = 'View', 'view', "engine" = 'MaterializedView', 'materialized_view', 'table') AS "kind"
+FROM system.tables
+WHERE NOT "is_temporary" AND NOT startsWith("name", '.inner') AND {{ table_filter }}
+ORDER BY {{ order }}

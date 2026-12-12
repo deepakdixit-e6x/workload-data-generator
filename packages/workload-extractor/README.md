@@ -7,8 +7,10 @@ with statistics off (the default) no table is read at all; with statistics on, o
 
 Engines: DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark, ClickHouse.
 
-Status: **DuckDB implemented** (all three options; query history is not available in DuckDB).
-The other engines are not implemented yet.
+Status: **DuckDB, Snowflake, Databricks, Starburst Galaxy and ClickHouse implemented** (all three
+options). Trino and Spark are planned. Checked against a live engine so far: DuckDB, ClickHouse
+(26.11 and 24.8 in Docker) and open-source Trino 484 for the Starburst Galaxy SQL. Snowflake,
+Databricks and Galaxy itself are not yet checked against a live account; their pages are drafts.
 
 ## Three ways to extract
 
@@ -79,24 +81,44 @@ where one exists.
 
 ### Steps that are not one query
 
-- DDL is often one statement per table (`SHOW CREATE TABLE x`): the step expands per table.
+- DDL is often one statement per table (`SHOW CREATE TABLE x`): the engine returns a `PerTable`
+  step, one statement per table. `run` executes each, and a table that fails (no privilege,
+  dropped meanwhile) is counted in the step's note instead of failing the step. The script form
+  lists each statement with a numbered file to save its result text as (`ddl/0001.sql`, …), and
+  `finalize` builds `ddl.jsonl` from those files.
+- `SHOW` statements do not parse as queries in sqlglot, so they get a narrower check: exactly
+  `SHOW CREATE TABLE|VIEW|MATERIALIZED VIEW <quoted name>`, with the name re-rendering identically.
 - Spark history comes from the Spark History Server REST API, not SQL.
 - DuckDB keeps no query history: the step is marked unavailable, and plain SQL files or a query log
   are used instead.
-
-Option 1 and 2 output these as instructions instead of SQL.
 
 ### Table list and history filtering
 
 - Table names must be fully qualified (`catalog.schema.table` or the engine's equivalent);
   otherwise the same name in two schemas is ambiguous.
-- The table list is given by the customer, or found by running `list_tables` on a scope first (in
-  option 2 that is two rounds: discovery, then the rest).
+- The table list is given by the customer, or found by running `list_tables` on a scope first.
+  Steps that need the table list (DDL per table, statistics) always use what `list_tables`
+  returned, even when the customer named the tables: it gives each table's kind (table or view)
+  and the name as the engine stores it. In option 2 that is two rounds: discovery, then the rest.
+- Names the customer types follow the engine's case rule, applied once when the request is read
+  (`Engine.name_case`):
+
+  | Rule | Engines | Unquoted name | Quoted name | include/exclude patterns |
+  |---|---|---|---|---|
+  | `upper` | Snowflake | upper-cased | kept as typed | ignore case |
+  | `lower` | Databricks, Starburst Galaxy, Trino | lower-cased | lower-cased | ignore case |
+  | `exact` | ClickHouse | kept as typed | kept as typed | match case |
+  | `ignore` | DuckDB | compared ignoring case | compared ignoring case | ignore case |
+
+  Names returned by `list_tables` are the stored names and are used as they are, always quoted.
 - In option 3 the customer can give only a schema (or several, or a whole catalog) and ask for all
   tables: `run` executes `list_tables` on that scope, then extracts DDL, history and stats for every
   table and view found. Optional include/exclude patterns narrow it (`include=["fct_*", "dim_*"]`,
   `exclude=["tmp_*", "*_bak"]`). The resolved table list is written to `tables.csv`, so the output
   always records exactly what was extracted.
+- The history window is `(start, end)` in ISO 8601, start inclusive, end exclusive. A time without
+  an offset is UTC; the manifest stores it in UTC. Without a window the last 30 days are
+  extracted. One window covers at most 366 days.
 - History is filtered to the given tables where the engine records which tables a query read
   (Snowflake `ACCESS_HISTORY`, for example). Elsewhere it is filtered by time window and schema,
   and the planner drops queries that touch none of the tables.
@@ -160,15 +182,34 @@ one each value came from.
 
 ### Execution (option 3)
 
-- Connections are given as SQLAlchemy URLs, for example
-  `snowflake://user@account/SALES?warehouse=WH&role=READER`.
-- Queries run through SQLAlchemy, with a fallback to the driver's DB-API cursor where SQLAlchemy
-  handles a statement badly (`SHOW …`, multi-statement scripts).
+- Pass a DB-API connection made with the engine's own driver (`connection=`), which keeps every
+  login method the driver supports (SSO, key pair, OAuth, tokens), or a URL the engine documents
+  (`url=`). URLs never carry secrets: passwords and tokens come from environment variables named
+  on each engine page. `target` in the manifest is the URL without user info or query string.
+- Steps run through the DB-API cursor (`execute`, `description`, `fetchall`); an engine whose
+  driver differs wraps it.
 - One dependency extra per engine: `workload-extractor[snowflake]`, `[databricks]`, `[trino]`,
   `[starburst-galaxy]`, `[clickhouse]`, `[duckdb]`, `[spark]`.
 - Read-only access is enough. Each engine guide lists the exact privileges.
 
-## API (planned)
+### Adding an engine
+
+1. `src/workload_extractor/engines/<engine>.py` (dashes become underscores) with an
+   `engines.base.Engine` subclass and `ENGINE = <that class>`. `get_engine` finds it by module
+   name; no registry to edit.
+2. Templates in `sql/<engine>/*.sql.j2`, one per SQL step, returning exactly the step's contract
+   columns as text (cast in SQL).
+3. `name_case`, `template_dirs` (to share templates with another engine: own folder first),
+   `needs` (what each step needs first), `unavailable` (steps the engine cannot provide, with the
+   reason shown to customers), `doc_example`, and `script` if the engine has a better script form
+   than the generic one.
+4. Tests in `tests/test_<engine>.py`: rendering, the read-only checks, hostile names, the script
+   form. Tests against a live engine are marked `@pytest.mark.engine` and skip unless the
+   engine's connection variable is set.
+5. The customer page `docs/ext/query-engines/<engine>.md` with a `<!-- generated:script -->`
+   block, filled by `scripts/build_engine_docs.py`.
+
+## API
 
 ```python
 from workload_extractor import extract
@@ -230,10 +271,32 @@ src/workload_extractor/
   engines/
     base.py           engine interface, generic script form
     duckdb.py         DuckDB: scope filters, statistics columns, COPY script, read-only connection
-  sql/<engine>/       the templates (*.sql.j2)
+    snowflake.py      Snowflake: per-database INFORMATION_SCHEMA, GET_DDL, ACCOUNT_USAGE history
+    databricks.py     Databricks: system.information_schema, SHOW CREATE TABLE, system.query.history
+    trino_common.py   Trino SQL shared by Trino-based engines; shell script for the Trino CLI
+    starburst_galaxy.py  Starburst Galaxy: Trino plus galaxy_telemetry history
+    clickhouse.py     ClickHouse: system tables, query_log history, clickhouse-client script,
+                      a small DB-API wrapper over clickhouse-connect
+  sql/<engine>/       the templates (*.sql.j2); sql/trino/ is shared by Starburst Galaxy
 ```
 
-## DuckDB notes
+## Engine notes
+
+| | DuckDB | Snowflake | Databricks | Starburst Galaxy | ClickHouse |
+|---|---|---|---|---|---|
+| Names (`name_case`) | ignore case | `upper` | `lower` | `lower` | `exact` |
+| DDL | one query (catalog functions) | `GET_DDL` per table (one query in the script) | `SHOW CREATE TABLE` per table | `SHOW CREATE TABLE/VIEW/MATERIALIZED VIEW` per table | one query (`system.tables`) |
+| Query history | not available | `ACCOUNT_USAGE.QUERY_HISTORY`, read queries, databases in scope | `system.query.history`, `SELECT` statements | `galaxy_telemetry.public.query_history` (30 days), time window only | `system.query_log`, `Select` queries that read a table in scope |
+| Table statistics | exact count | metadata row count and bytes | `count(*)` | `count(*)` | metadata rows, bytes, partitions |
+| Sampling | `TABLESAMPLE … REPEATABLE (42)` | `SAMPLE BERNOULLI … SEED (42)` | `TABLESAMPLE … REPEATABLE (42)` | `TABLESAMPLE BERNOULLI`, no seed: changes per run | hash of the row: same rows every run |
+| Script form | DuckDB SQL with `COPY` | SQL to run and save by hand | SQL to run and save by hand | `sh` script for the Trino CLI | `sh` script for `clickhouse-client` |
+| Secrets for `url=` | none (file) | `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_TOKEN`, `SNOWFLAKE_PRIVATE_KEY_FILE` | `DATABRICKS_TOKEN` | `STARBURST_PASSWORD` | `CLICKHOUSE_PASSWORD` |
+
+Each engine's page in `docs/ext/query-engines/` lists the privileges, the manual steps and the
+known limits. Scripts that run in a shell keep every statement in a here-document with a quoted
+delimiter, so names in the SQL are never expanded by the shell.
+
+### DuckDB
 
 - Names keep the case they were created with (`CREATE TABLE LINEITEM` is extracted as
   `LINEITEM`).

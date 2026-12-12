@@ -1,0 +1,21 @@
+{#-
+table_stats: from ClickHouse's own metadata, no table is read. row_count and size_bytes (on disk,
+compressed) from system.tables, where the table engine keeps them; partition_count from the active
+parts in system.parts (MergeTree tables).
+-#}
+/* workload-extractor */
+SELECT * FROM (
+    SELECT CAST(NULL AS Nullable(String)) AS "catalog", "database" AS "schema", "name" AS "table", 'row_count' AS "metric", toString(assumeNotNull("total_rows")) AS "value", 'metadata' AS "source"
+    FROM system.tables
+    WHERE "total_rows" IS NOT NULL AND {{ table_filter }}
+    UNION ALL
+    SELECT CAST(NULL AS Nullable(String)), "database", "name", 'size_bytes', toString(assumeNotNull("total_bytes")), 'metadata'
+    FROM system.tables
+    WHERE "total_bytes" IS NOT NULL AND {{ table_filter }}
+    UNION ALL
+    SELECT CAST(NULL AS Nullable(String)), "database", "table", 'partition_count', toString(uniqExact("partition_id")), 'metadata'
+    FROM system.parts
+    WHERE "active" AND {{ parts_filter }}
+    GROUP BY "database", "table"
+)
+ORDER BY {{ order }}

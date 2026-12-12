@@ -56,11 +56,11 @@ COPY (
 SELECT * FROM (
     SELECT database_name AS "catalog", schema_name AS "schema", table_name AS "name", 'table' AS "kind"
     FROM duckdb_tables()
-    WHERE NOT internal AND NOT temporary AND (("database_name" = current_database() AND "schema_name" = 'my_schema'))
+    WHERE NOT internal AND NOT temporary AND ((lower("database_name") = lower(current_database()) AND lower("schema_name") = 'my_schema'))
     UNION ALL
     SELECT database_name, schema_name, view_name, 'view'
     FROM duckdb_views()
-    WHERE NOT internal AND NOT temporary AND (("database_name" = current_database() AND "schema_name" = 'my_schema'))
+    WHERE NOT internal AND NOT temporary AND ((lower("database_name") = lower(current_database()) AND lower("schema_name") = 'my_schema'))
 )
 ORDER BY "catalog", "schema", "name"
 ) TO 'bundle/tables.csv' (HEADER, FORCE_QUOTE *);
@@ -76,7 +76,7 @@ SELECT
     data_type AS "data_type",
     CASE WHEN is_nullable THEN 'true' ELSE 'false' END AS "nullable"
 FROM duckdb_columns()
-WHERE NOT internal AND (("database_name" = current_database() AND "schema_name" = 'my_schema'))
+WHERE NOT internal AND ((lower("database_name") = lower(current_database()) AND lower("schema_name") = 'my_schema'))
 ORDER BY "catalog", "schema", "table", column_index
 ) TO 'bundle/columns.csv' (HEADER, FORCE_QUOTE *);
 
@@ -85,11 +85,11 @@ COPY (
 SELECT * FROM (
     SELECT database_name AS "catalog", schema_name AS "schema", table_name AS "name", 'table' AS "kind", sql AS "sql"
     FROM duckdb_tables()
-    WHERE NOT internal AND NOT temporary AND (("database_name" = current_database() AND "schema_name" = 'my_schema'))
+    WHERE NOT internal AND NOT temporary AND ((lower("database_name") = lower(current_database()) AND lower("schema_name") = 'my_schema'))
     UNION ALL
     SELECT database_name, schema_name, view_name, 'view', sql
     FROM duckdb_views()
-    WHERE NOT internal AND NOT temporary AND (("database_name" = current_database() AND "schema_name" = 'my_schema'))
+    WHERE NOT internal AND NOT temporary AND ((lower("database_name") = lower(current_database()) AND lower("schema_name") = 'my_schema'))
 )
 ORDER BY "catalog", "schema", "name"
 ) TO 'bundle/ddl.jsonl' (FORMAT JSON);

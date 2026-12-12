@@ -1,0 +1,17 @@
+{#- table_stats: row count and size in bytes per table, from INFORMATION_SCHEMA.TABLES (metadata, no table scan). -#}
+SELECT * FROM (
+{% for s in sources %}
+    {% if not loop.first %}UNION {% endif %}SELECT
+        TABLE_CATALOG AS "catalog",
+        TABLE_SCHEMA AS "schema",
+        TABLE_NAME AS "table",
+        m."metric" AS "metric",
+        CASE m."metric" WHEN 'row_count' THEN CAST(ROW_COUNT AS VARCHAR) ELSE CAST(BYTES AS VARCHAR) END AS "value",
+        'metadata' AS "source"
+    FROM {{ s.info }}.TABLES
+    CROSS JOIN (SELECT 'row_count' AS "metric" UNION ALL SELECT 'size_bytes') AS m
+    WHERE TABLE_TYPE = 'BASE TABLE' AND {{ s.filter }}
+{% endfor %}
+)
+WHERE "value" IS NOT NULL
+ORDER BY "catalog", "schema", "table", "metric"

@@ -132,7 +132,8 @@ def test_scope_patterns_and_explicit_tables(shop, tmp_path):
     names = {t.name for t in read_rows(tmp_path / "b" / "tables.csv", TableEntry)}
     assert names == {"customer", "orders"}
     steps = {s.name: s.status for s in extract.render("duckdb", tables=["main.orders"], stats=True)}
-    assert steps["table_stats"] == "ready" and steps["column_stats"] == "needs_discovery"
+    # explicit names do not replace discovery: kinds and stored names come from the table list
+    assert steps["table_stats"] == "needs_discovery" and steps["column_stats"] == "needs_discovery"
     with pytest.raises(ScopeError):
         extract.render("duckdb", tables=["a"], schemas=["main"])
     with pytest.raises(ScopeError):
@@ -190,3 +191,19 @@ def test_tpch_ddl_round_trip(tmp_path):
     assert sorted(d["name"] for d in ddl) == sorted(  # DuckDB keeps the DDL's upper case
         ["CUSTOMER", "LINEITEM", "NATION", "ORDERS", "PART", "PARTSUPP", "REGION", "SUPPLIER"]
     )
+
+
+def test_names_and_patterns_ignore_case(shop, tmp_path):
+    _run(shop, tmp_path / "a", tables=["MAIN.Orders", '"CUSTOMER"'])
+    assert {t.name for t in read_rows(tmp_path / "a" / "tables.csv", TableEntry)} == {"customer", "orders"}
+    _run(
+        shop,
+        tmp_path / "b",
+        schemas=["Main"],
+        include=["ORD*", "Cust*"],
+        stats=True,
+        stats_columns={"exclude": ["C_NAME"]},
+    )
+    assert {t.name for t in read_rows(tmp_path / "b" / "tables.csv", TableEntry)} == {"customer", "orders"}
+    cols = {s.column for s in read_rows(tmp_path / "b" / "column_stats.csv", ColumnStat)}
+    assert "c_name" not in cols and "c_seg" in cols

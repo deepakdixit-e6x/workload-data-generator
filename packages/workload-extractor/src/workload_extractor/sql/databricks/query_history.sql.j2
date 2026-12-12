@@ -1,0 +1,23 @@
+{#-
+query_history: SELECT statements from system.query.history in the time window (start inclusive,
+end exclusive; default the last 30 days). The table records no session catalog or schema.
+-#}
+SELECT
+    CAST(`statement_id` AS STRING) AS `query_id`,
+    CAST(`statement_text` AS STRING) AS `sql`,
+    CAST(NULL AS STRING) AS `session_catalog`,
+    CAST(NULL AS STRING) AS `session_schema`,
+    CASE `execution_status`
+        WHEN 'FINISHED' THEN 'succeeded'
+        WHEN 'FAILED' THEN 'failed'
+        WHEN 'CANCELED' THEN 'cancelled'
+        ELSE 'unknown'
+    END AS `status`,
+    date_format(to_utc_timestamp(`start_time`, current_timezone()), {{ utc_iso }}) AS `started_at`,
+    CAST(`total_duration_ms` AS STRING) AS `duration_ms`,
+    CAST(`produced_rows` AS STRING) AS `result_rows`,
+    CAST(`read_rows` AS STRING) AS `rows_scanned`,
+    CAST(`read_bytes` AS STRING) AS `bytes_scanned`
+FROM `system`.`query`.`history`
+WHERE `statement_type` = 'SELECT' AND `statement_text` IS NOT NULL AND {{ window }}
+ORDER BY `start_time`, `statement_id`

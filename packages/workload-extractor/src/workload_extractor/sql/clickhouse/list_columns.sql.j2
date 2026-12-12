@@ -1,0 +1,17 @@
+{#-
+list_columns: columns of the tables and views in scope, in table order. ClickHouse marks a nullable
+column by its type (Nullable(...), LowCardinality(Nullable(...))). EPHEMERAL columns are not stored
+and cannot be read, so they are left out (they stay in the DDL).
+-#}
+/* workload-extractor */
+SELECT
+    CAST(NULL AS Nullable(String)) AS "catalog",
+    "database" AS "schema",
+    "table" AS "table",
+    "name" AS "column",
+    toString("position") AS "ordinal",
+    "type" AS "data_type",
+    if(startsWith("type", 'Nullable(') OR startsWith("type", 'LowCardinality(Nullable('), 'true', 'false') AS "nullable"
+FROM system.columns
+WHERE "default_kind" != 'EPHEMERAL' AND NOT startsWith("table", '.inner') AND {{ column_filter }}
+ORDER BY {{ order }}

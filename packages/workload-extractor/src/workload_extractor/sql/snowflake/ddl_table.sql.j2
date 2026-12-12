@@ -1,0 +1,2 @@
+{#- ddl, one table (connection runs): its CREATE statement from GET_DDL. VIEW also covers materialized views. -#}
+SELECT GET_DDL({{ t.object_type }}, {{ t.object_name }}) AS "sql"

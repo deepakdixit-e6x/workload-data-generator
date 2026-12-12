@@ -1,0 +1,9 @@
+{#- context: the server's clock (UTC), version and session. One row. -#}
+/* workload-extractor */
+SELECT
+    concat(replaceOne(toString(now64(3, 'UTC')), ' ', 'T'), 'Z') AS "server_time",
+    version() AS "engine_version",
+    currentUser() AS "current_user",
+    nullIf(arrayStringConcat(arraySort(currentRoles()), ','), '') AS "current_role",
+    CAST(NULL AS Nullable(String)) AS "current_catalog",
+    currentDatabase() AS "current_schema"
