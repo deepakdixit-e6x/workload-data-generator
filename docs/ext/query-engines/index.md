@@ -6,7 +6,7 @@
 | [Snowflake](snowflake.md) | yes | yes (`ACCOUNT_USAGE.QUERY_HISTORY`, read queries) | yes | implemented (draft: not yet checked against a live Snowflake) |
 | [Databricks](databricks.md) | yes (Unity Catalog) | yes (`system.query.history`) | yes | implemented (draft, not checked on a live workspace) |
 | [Starburst Galaxy](starburst-galaxy.md) | yes | yes, last 30 days (`galaxy_telemetry` catalog) | yes | implemented (draft: checked on open-source Trino) |
-| [Trino](trino.md) | planned | planned | planned | not implemented |
+| [Trino](trino.md) | yes | recent queries only (`system.runtime.queries`, held in coordinator memory) | yes | implemented (checked on Trino 484 in Docker) |
 | [Spark](spark.md) | planned | planned | planned | not implemented |
 | [ClickHouse](clickhouse.md) | yes | yes (`system.query_log`) | yes | implemented (draft: not yet checked against ClickHouse Cloud) |
 
