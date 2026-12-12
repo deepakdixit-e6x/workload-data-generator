@@ -16,7 +16,7 @@ from .plan import Int, Model
 
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
-MANIFEST_FORMAT_MINOR = 1  # 1.1: plan_sha256
+MANIFEST_FORMAT_MINOR = 2  # 1.1: plan_sha256; 1.2: shard
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -41,6 +41,14 @@ class TableOutput(Model):
     files: list[ChunkFile]
 
 
+class Shard(Model):
+    """The part of the chunks one process wrote: chunk i of the plan (counting every chunk of every
+    table in plan order) belongs to shard i mod count."""
+
+    index: Int  # 0 <= index < count
+    count: Int
+
+
 class GenerationManifest(Model):
     manifest_format: str
     engine_version: str
@@ -51,6 +59,8 @@ class GenerationManifest(Model):
     tables: list[TableOutput]
     # SHA-256 of the canonical plan.json text the data was generated from
     plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # set in a shard's manifest (manifest.shard-<index>-of-<count>.json); merged manifests have none
+    shard: Shard | None = None
 
     @field_validator("manifest_format")
     @classmethod

@@ -1,8 +1,13 @@
 //! Canonical CSV chunk files on local disk: <out>/<table>/part-<chunk:05>.csv.
+//!
+//! Each file is written as <file>.tmp and renamed into place once complete, so a chunk file that
+//! exists under its final name is always whole. A journal (optional) gets one JSON line per
+//! completed file, after its rename: a resumed run skips the chunks it lists.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
@@ -96,23 +101,45 @@ pub fn csv_rows(plan: &Plan, t: usize, start: u64, end: u64) -> Vec<u8> {
     out
 }
 
+/// Temporary name of a chunk file while it is written.
+pub fn temp_file(rel: &str) -> String {
+    format!("{rel}.tmp")
+}
+
 fn write_chunk(plan: &Plan, out: &Path, t: usize, k: u64) -> Result<FileResult, String> {
     let tab = &plan.tables[t];
     let (start, end) = tab.chunk_range(k);
     let rel = chunk_file(&tab.name, k);
     let path: PathBuf = out.join(&rel);
-    let mut f = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut h = Sha256::new();
-    let mut bytes = 0u64;
-    let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
-    write_rows(plan, t, start, end, &mut buf, |b| {
-        h.update(b);
-        bytes += b.len() as u64;
-        f.write_all(b)
-    })
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    f.flush().map_err(|e| format!("{}: {e}", path.display()))?;
-    let sha256 = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let tmp: PathBuf = out.join(temp_file(&rel));
+    let written = (|| -> Result<(u64, String), String> {
+        let mut f = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let mut h = Sha256::new();
+        let mut bytes = 0u64;
+        let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
+        write_rows(plan, t, start, end, &mut buf, |b| {
+            h.update(b);
+            bytes += b.len() as u64;
+            f.write_all(b)
+        })
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.flush().map_err(|e| format!("{}: {e}", tmp.display()))?;
+        Ok((
+            bytes,
+            h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+        ))
+    })();
+    let (bytes, sha256) = match written {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp); // the error being returned is the one that matters
+            return Err(e);
+        }
+    };
+    if let Err(e) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp); // as above
+        return Err(format!("{}: {e}", path.display()));
+    }
     Ok(FileResult {
         table: tab.name.clone(),
         chunk: k,
@@ -122,6 +149,81 @@ fn write_chunk(plan: &Plan, out: &Path, t: usize, k: u64) -> Result<FileResult, 
         bytes,
         sha256,
     })
+}
+
+fn journal_line(f: &FileResult) -> String {
+    let v = serde_json::json!({
+        "table": f.table,
+        "chunk": f.chunk,
+        "start": f.start,
+        "end": f.end,
+        "path": f.path,
+        "bytes": f.bytes,
+        "sha256": f.sha256,
+    });
+    format!("{v}\n")
+}
+
+/// Writes the given chunks (table name, chunk number) under `out`, in parallel on `threads`
+/// threads (all cores if None). With `journal`, appends one JSON line per completed file to it.
+/// Results are in the order of `work`.
+pub fn generate_chunks(
+    plan: &Plan,
+    out: &Path,
+    threads: Option<usize>,
+    work: &[(String, u64)],
+    journal: Option<&Path>,
+) -> Result<Vec<FileResult>, String> {
+    let mut idx = Vec::with_capacity(work.len());
+    for (name, k) in work {
+        let t = plan
+            .table(name)
+            .ok_or_else(|| format!("unknown table {name}"))?;
+        if *k >= plan.tables[t].chunk_count {
+            return Err(format!(
+                "{name} has {} chunks, not chunk {k}",
+                plan.tables[t].chunk_count
+            ));
+        }
+        idx.push((t, *k));
+    }
+    let mut dirs: Vec<usize> = idx.iter().map(|&(t, _)| t).collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    for t in dirs {
+        let dir = out.join(table_dir(&plan.tables[t].name));
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let journal = match journal {
+        None => None,
+        Some(p) => Some(Mutex::new(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+                .map_err(|e| format!("{}: {e}", p.display()))?,
+        )),
+    };
+    let mut pool = rayon::ThreadPoolBuilder::new();
+    if let Some(n) = threads {
+        pool = pool.num_threads(n.max(1));
+    }
+    let pool = pool.build().map_err(|e| e.to_string())?;
+    let results: Vec<Result<FileResult, String>> = pool.install(|| {
+        idx.par_iter()
+            .map(|&(t, k)| {
+                let f = write_chunk(plan, out, t, k)?;
+                if let Some(j) = &journal {
+                    let mut j = j.lock().map_err(|_| "journal lock poisoned".to_string())?;
+                    j.write_all(journal_line(&f).as_bytes())
+                        .and_then(|_| j.flush())
+                        .map_err(|e| format!("journal: {e}"))?;
+                }
+                Ok(f)
+            })
+            .collect()
+    });
+    results.into_iter().collect()
 }
 
 /// Writes every chunk of the given tables (all if None) under `out`, in parallel on `threads`
@@ -144,23 +246,11 @@ pub fn generate(
             v
         }
     };
-    for &t in &selected {
-        let dir = out.join(table_dir(&plan.tables[t].name));
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let work: Vec<(usize, u64)> = selected
+    let work: Vec<(String, u64)> = selected
         .iter()
-        .flat_map(|&t| (0..plan.tables[t].chunk_count).map(move |k| (t, k)))
+        .flat_map(|&t| {
+            (0..plan.tables[t].chunk_count).map(move |k| (plan.tables[t].name.clone(), k))
+        })
         .collect();
-    let mut pool = rayon::ThreadPoolBuilder::new();
-    if let Some(n) = threads {
-        pool = pool.num_threads(n.max(1));
-    }
-    let pool = pool.build().map_err(|e| e.to_string())?;
-    let results: Vec<Result<FileResult, String>> = pool.install(|| {
-        work.par_iter()
-            .map(|&(t, k)| write_chunk(plan, out, t, k))
-            .collect()
-    });
-    results.into_iter().collect()
+    generate_chunks(plan, out, threads, &work, None)
 }

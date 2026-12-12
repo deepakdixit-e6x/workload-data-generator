@@ -10,4 +10,4 @@ pub mod render;
 pub mod write;
 
 pub use plan::Plan;
-pub use write::{csv_rows, generate, FileResult};
+pub use write::{csv_rows, generate, generate_chunks, FileResult};
