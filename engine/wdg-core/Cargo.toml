@@ -1,0 +1,13 @@
+[package]
+name = "wdg-core"
+description = "Generates data from plan.json (docs/design/generator-semantics.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+rayon.workspace = true
+itoa.workspace = true

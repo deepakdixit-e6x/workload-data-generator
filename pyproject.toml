@@ -6,6 +6,7 @@ members = ["packages/*"]
 workload-models = { workspace = true }
 workload-extractor = { workspace = true }
 workload-planner = { workspace = true }
+workload-engine = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -14,6 +15,7 @@ dev = [
     "workload-models",
     "workload-extractor[duckdb]",
     "workload-planner[verify]",
+    "workload-engine",
 ]
 
 [tool.pytest.ini_options]
@@ -28,4 +30,4 @@ target-version = "py312"
 select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["workload_models", "workload_extractor", "workload_planner"]
+known-first-party = ["workload_models", "workload_extractor", "workload_planner", "workload_engine"]

@@ -1,0 +1,13 @@
+//! Data generator core: reads plan.json and writes canonical CSV chunk files.
+//! Semantics: docs/design/generator-semantics.md (the Python reference is
+//! workload_planner.generate.ReferenceGenerator).
+
+pub mod gen;
+pub mod keys;
+pub mod plan;
+pub mod prng;
+pub mod render;
+pub mod write;
+
+pub use plan::Plan;
+pub use write::{csv_rows, generate, FileResult};

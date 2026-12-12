@@ -13,3 +13,6 @@ cases/
 .env
 .env.*
 *.pem
+# built extension modules (maturin editable installs)
+*.so
+*.pyd

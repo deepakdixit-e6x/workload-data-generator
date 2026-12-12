@@ -1,0 +1,192 @@
+{
+ "$comment": "workload-data-generator.manifest/1.0",
+ "$defs": {
+  "ChunkFile": {
+   "additionalProperties": false,
+   "properties": {
+    "bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Bytes"
+    },
+    "chunk": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Chunk"
+    },
+    "end_row": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "End Row"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    },
+    "sha256": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Sha256",
+     "type": "string"
+    },
+    "start_row": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Start Row"
+    }
+   },
+   "required": [
+    "chunk",
+    "start_row",
+    "end_row",
+    "path",
+    "bytes",
+    "sha256"
+   ],
+   "title": "ChunkFile",
+   "type": "object"
+  },
+  "TableOutput": {
+   "additionalProperties": false,
+   "properties": {
+    "bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Bytes"
+    },
+    "files": {
+     "items": {
+      "$ref": "#/$defs/ChunkFile"
+     },
+     "title": "Files",
+     "type": "array"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "planned_bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Planned Bytes"
+    },
+    "rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Rows"
+    }
+   },
+   "required": [
+    "name",
+    "rows",
+    "planned_bytes",
+    "bytes",
+    "files"
+   ],
+   "title": "TableOutput",
+   "type": "object"
+  }
+ },
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "additionalProperties": false,
+ "properties": {
+  "config_fingerprint": {
+   "title": "Config Fingerprint",
+   "type": "string"
+  },
+  "data_format": {
+   "const": "csv",
+   "title": "Data Format",
+   "type": "string"
+  },
+  "engine_version": {
+   "title": "Engine Version",
+   "type": "string"
+  },
+  "manifest_format": {
+   "title": "Manifest Format",
+   "type": "string"
+  },
+  "plan_format": {
+   "title": "Plan Format",
+   "type": "string"
+  },
+  "seed": {
+   "title": "Seed",
+   "type": "string"
+  },
+  "tables": {
+   "items": {
+    "$ref": "#/$defs/TableOutput"
+   },
+   "title": "Tables",
+   "type": "array"
+  }
+ },
+ "required": [
+  "manifest_format",
+  "engine_version",
+  "plan_format",
+  "config_fingerprint",
+  "seed",
+  "data_format",
+  "tables"
+ ],
+ "title": "GenerationManifest",
+ "type": "object"
+}

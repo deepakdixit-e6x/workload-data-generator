@@ -1,0 +1,31 @@
+[project]
+name = "workload-engine"
+version = "0.1.0"
+description = "Generates the data of a plan.json (Rust engine with a Python API)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "workload-models",  # the plan contract it reads, the manifest contract it writes
+]
+
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "../../engine/wdg-py/Cargo.toml"
+module-name = "workload_engine._engine"
+python-source = "python"
+features = ["pyo3/extension-module"]
+
+[tool.uv]
+# rebuild the extension when the Rust sources change
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "../../engine/Cargo.toml" },
+    { file = "../../engine/Cargo.lock" },
+    { file = "../../engine/wdg-core/Cargo.toml" },
+    { file = "../../engine/wdg-core/src/**/*.rs" },
+    { file = "../../engine/wdg-py/Cargo.toml" },
+    { file = "../../engine/wdg-py/src/**/*.rs" },
+]

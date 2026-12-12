@@ -11,6 +11,7 @@ import json
 import sys
 from pathlib import Path
 
+from workload_models.manifest import MANIFEST_FORMAT, GenerationManifest
 from workload_models.plan import PLAN_FORMAT, Plan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +19,7 @@ OUT = ROOT / "packages" / "workload-models" / "schemas"
 
 SCHEMAS = {
     "plan.schema.json": (Plan, PLAN_FORMAT),
+    "manifest.schema.json": (GenerationManifest, MANIFEST_FORMAT),
 }
 
 

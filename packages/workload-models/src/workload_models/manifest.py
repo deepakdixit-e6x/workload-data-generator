@@ -1,0 +1,77 @@
+"""The generation manifest: what a generator wrote for a plan (manifest.json in the output folder).
+
+Deterministic: the same plan and selection of tables give the same manifest, whatever the thread
+count or machine. No times, hosts or absolute paths.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Literal
+
+from pydantic import Field, field_validator
+
+from .plan import Int, Model
+
+MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
+MANIFEST_FORMAT_MAJOR = 1
+MANIFEST_FORMAT_MINOR = 0
+MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
+
+
+class ManifestFormatError(ValueError):
+    """manifest.json of a format this reader does not know."""
+
+
+class ChunkFile(Model):
+    chunk: Int
+    start_row: Int  # first row of the chunk
+    end_row: Int  # one past its last row
+    path: str  # relative to the output folder, '/'-separated
+    bytes: Int
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class TableOutput(Model):
+    name: str
+    rows: Int
+    planned_bytes: Int
+    bytes: Int
+    files: list[ChunkFile]
+
+
+class GenerationManifest(Model):
+    manifest_format: str
+    engine_version: str
+    plan_format: str
+    config_fingerprint: str
+    seed: str
+    data_format: Literal["csv"]
+    tables: list[TableOutput]
+
+    @field_validator("manifest_format")
+    @classmethod
+    def _format(cls, v: str) -> str:
+        check_manifest_format(v)
+        return v
+
+
+def check_manifest_format(v: str) -> None:
+    m = re.fullmatch(re.escape(MANIFEST_FORMAT_NAME) + r"/([0-9]+)\.([0-9]+)", v)
+    if not m:
+        raise ManifestFormatError(f"not a manifest format: {v!r}")
+    major, minor = int(m.group(1)), int(m.group(2))
+    if major != MANIFEST_FORMAT_MAJOR or minor > MANIFEST_FORMAT_MINOR:
+        raise ManifestFormatError(f"manifest format {v} is not readable here ({MANIFEST_FORMAT})")
+
+
+def dump_manifest(m: GenerationManifest) -> str:
+    return json.dumps(m.model_dump(mode="json", exclude_unset=True), indent=1, ensure_ascii=False) + "\n"
+
+
+def load_manifest(text: str | bytes) -> GenerationManifest:
+    data = json.loads(text)
+    if isinstance(data, dict) and isinstance(data.get("manifest_format"), str):
+        check_manifest_format(data["manifest_format"])
+    return GenerationManifest.model_validate_json(text)

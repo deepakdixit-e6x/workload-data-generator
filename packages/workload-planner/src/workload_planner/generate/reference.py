@@ -153,8 +153,8 @@ def _f32_from_bits(b: int) -> float:
 
 
 def float32_text(v: float) -> str:
-    """Shortest decimal that reads back as the same binary32 (the closest one if several), in the
-    layout of Python's repr."""
+    """Shortest decimal that reads back as the same binary32 (the closest one if several, the one
+    with an even last digit on a tie), in the layout of Python's repr."""
     v = _f32(v)
     if v == 0:
         return "-0.0" if math.copysign(1, v) < 0 else "0.0"
@@ -179,7 +179,7 @@ def float32_text(v: float) -> str:
         q = math.floor(x / unit)
         cands = [c for c in (q, q + 1) if c > 0 and reads_back(c * unit)]
         if cands:
-            c = min(cands, key=lambda c: (abs(c * unit - x), c))
+            c = min(cands, key=lambda c: (abs(c * unit - x), c % 2))  # closest; on a tie the even one
             cs = str(c)
             return _from_parts(neg, cs, e - p + len(cs))
     return repr(v)

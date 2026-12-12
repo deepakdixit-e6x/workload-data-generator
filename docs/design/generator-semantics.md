@@ -219,6 +219,10 @@ rows `k * rows_per_chunk .. min(rows, (k + 1) * rows_per_chunk) - 1`. Values dep
 (plan, table, column, row): any chunk, or any row range, is generated without the rows before it,
 and the thread count, chunk order and machine do not change any byte.
 
+Files: chunk `k` of a table is `<table>/part-<k:05>.csv` (five digits or more) under the output
+folder, where `<table>` is the table name with every byte outside `[A-Za-z0-9._-]` written as `%XX`
+(upper-case hex), and `.` / `..` written as `%2E` / `%2E%2E`.
+
 ## 6. Canonical CSV
 
 Matches `sizing.canonical_csv` in the plan, which is also the unit of the planned sizes.
@@ -236,8 +240,8 @@ Texts by column type (the plan's `columns[].type`):
 |---|---|
 | `int8` .. `int64`, `uint8` .. `uint64` | base 10, `-` for negatives, no leading zeros |
 | `decimal(p,s)` | the exact value in plain notation with exactly `s` fraction digits (none and no `.` when `s` = 0); `-` only for negatives |
-| `float64` | shortest text that reads back as the same binary64 (as Python `repr`): plain notation when the decimal exponent `e` (value = d.ddd × 10^e) satisfies -4 <= e < 16, with `.0` when there are no fraction digits; else `d[.ddd]e±XX` with at least two exponent digits |
-| `float32` | as `float64`, with the shortest text that reads back as the same binary32 |
+| `float64` | shortest text that reads back as the same binary64, the closest such text, and on a tie between two the one with an even last digit (as Python `repr`); plain notation when the decimal exponent `e` (value = d.ddd × 10^e) satisfies -4 <= e < 16, with `.0` when there are no fraction digits; else `d[.ddd]e±XX` with at least two exponent digits |
+| `float32` | as `float64`, with the shortest text that reads back as the same binary32 (same tie rule) |
 | `bool` | `true` or `false` |
 | `date` | `YYYY-MM-DD` |
 | `timestamp`, `timestamptz` | `YYYY-MM-DD HH:MM:SS`, with `.ffffff` only when there are microseconds |
