@@ -1,0 +1,7 @@
+{#- table_stats: exact row count per table (full count, never sampled). -#}
+SELECT * FROM (
+{% for t in tables %}
+    {% if not loop.first %}UNION ALL {% endif %}SELECT {{ t.cat }} AS "catalog", {{ t.sch }} AS "schema", {{ t.name }} AS "table", 'row_count' AS "metric", CAST(count(*) AS VARCHAR) AS "value", 'computed' AS "source" FROM {{ t.ref }}
+{% endfor %}
+)
+ORDER BY "catalog", "schema", "table", "metric"

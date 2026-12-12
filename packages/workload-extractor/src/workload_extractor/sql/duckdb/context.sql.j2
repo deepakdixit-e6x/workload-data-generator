@@ -1,0 +1,9 @@
+{#- context: the engine's own clock, version and session. One row. -#}
+SELECT
+    CAST(get_current_timestamp() AS VARCHAR) AS "server_time",
+    version() AS "engine_version",
+    CAST(session_user_name AS VARCHAR) AS "current_user",
+    CAST(NULL AS VARCHAR) AS "current_role",
+    current_database() AS "current_catalog",
+    current_schema() AS "current_schema"
+FROM (SELECT current_user AS session_user_name)

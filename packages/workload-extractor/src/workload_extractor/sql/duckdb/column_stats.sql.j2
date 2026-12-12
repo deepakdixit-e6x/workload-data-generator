@@ -1,0 +1,55 @@
+{#-
+column_stats: one scan per table for all value-free metrics, plus (values on) min/max and
+quantiles in the same scan and one grouped scan per column for its top 20 values.
+avg_length is an exact fraction "total bytes/non-null count".
+-#}
+WITH
+{% for t in tables %}
+{{ t.cte }} AS (
+    SELECT
+        count(*) AS "rows"
+{% for c in t.columns %}
+        , count({{ c.ref }}) AS {{ c.n }}
+{% if c.d is not none %}
+        , approx_count_distinct({{ c.ref }}) AS {{ c.d }}
+{% endif %}
+{% if c.length is not none %}
+        , sum({{ c.length }}) AS {{ c.lsum }}
+        , max({{ c.length }}) AS {{ c.lmax }}
+{% endif %}
+{% if values and c.ordered %}
+        , CAST(min({{ c.ref }}) AS VARCHAR) AS {{ c.mn }}
+        , CAST(max({{ c.ref }}) AS VARCHAR) AS {{ c.mx }}
+{% endif %}
+{% if values and c.quantiles %}
+        , CAST(to_json(quantile_disc({{ c.ref }}, [0, 0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99, 1])) AS VARCHAR) AS {{ c.qt }}
+{% endif %}
+{% endfor %}
+    FROM {{ t.ref }}{{ sample }}
+)
+{%- if values %}
+{% for c in t.columns if c.ordered %}
+,
+{{ c.top }} AS (
+    SELECT CAST(to_json(list(struct_pack(value := v, count := k) ORDER BY k DESC, v)) AS VARCHAR) AS "top"
+    FROM (
+        SELECT CAST({{ c.ref }} AS VARCHAR) AS v, count(*) AS k
+        FROM {{ t.ref }}{{ sample }}
+        WHERE {{ c.ref }} IS NOT NULL
+        GROUP BY v
+        ORDER BY k DESC, v
+        LIMIT 20
+    )
+)
+{%- endfor %}
+{% endif %}
+{% if not loop.last %},{% endif %}
+
+{% endfor %}
+SELECT * FROM (
+{% for r in rows %}
+    {% if not loop.first %}UNION ALL {% endif %}SELECT {{ r.t.cat }} AS "catalog", {{ r.t.sch }} AS "schema", {{ r.t.name }} AS "table", {{ r.c.name }} AS "column", {{ q.lit(r.metric) }} AS "metric", {% if r.metric == "rows_examined" %}CAST("rows" AS VARCHAR){% elif r.metric == "null_count" %}CAST("rows" - {{ r.c.n }} AS VARCHAR){% elif r.metric == "distinct_count" %}CAST({{ r.c.d }} AS VARCHAR){% elif r.metric == "avg_length" %}CASE WHEN {{ r.c.n }} > 0 THEN CAST({{ r.c.lsum }} AS VARCHAR) || '/' || CAST({{ r.c.n }} AS VARCHAR) END{% elif r.metric == "max_length" %}CAST({{ r.c.lmax }} AS VARCHAR){% elif r.metric == "min" %}{{ r.c.mn }}{% elif r.metric == "max" %}{{ r.c.mx }}{% elif r.metric == "quantiles" %}{{ r.c.qt }}{% elif r.metric == "top_values" %}(SELECT "top" FROM {{ r.c.top }}){% endif %} AS "value", {{ source }} AS "source" FROM {{ r.t.cte }}
+{% endfor %}
+)
+WHERE "value" IS NOT NULL
+ORDER BY "catalog", "schema", "table", "column", "metric"

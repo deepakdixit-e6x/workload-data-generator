@@ -7,8 +7,8 @@ with statistics off (the default) no table is read at all; with statistics on, o
 
 Engines: DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark, ClickHouse.
 
-Status: design agreed, not implemented. First engine: DuckDB, which can be tested locally end to
-end.
+Status: **DuckDB implemented** (all three options; query history is not available in DuckDB).
+The other engines are not implemented yet.
 
 ## Three ways to extract
 
@@ -27,16 +27,19 @@ where one exists.
 
 ```
  SQL templates (one set per engine)
-   sql/<engine>/context.sql  list_tables.sql  ddl.sql  query_history.sql  table_stats.sql  column_stats.sql
+   sql/<engine>/context  list_tables  list_columns  ddl  query_history  table_stats  column_stats  (.sql.j2)
                  │  rendered with: tables, scope, time window, options (stats on/off, …)
                  ▼
  common API (same for every engine)
-   render(engine, tables, window)                       -> steps   (options 1 and 2)
-   run(engine, url, tables | schemas, window, out_dir)  -> files   (option 3)
+   render(engine, tables | schemas, …)          -> steps    (options 1 and 2)
+   script(engine, steps)                         -> script   (option 2, the engine's own form)
+   run(engine, url, tables | schemas, …)         -> files    (option 3)
+   finalize(engine, out_dir, request)            -> manifest (for a bundle made with a script)
                  │
                  ▼
  output files (same layout in every option)
-   manifest.json  context.json  tables.csv  ddl.jsonl  query_history.jsonl  [table_stats.csv  column_stats.csv]
+   manifest.json  context.json  tables.csv  columns.csv  ddl.jsonl  query_history.jsonl
+   [table_stats.csv  column_stats.csv]
                  │
                  ▼
  workload-planner adapter (one per engine) -> common records -> analysis
@@ -54,15 +57,24 @@ where one exists.
 |---|---|---|
 | `context` | `context.json` | server time, engine name and version, current user and role, current catalog/schema |
 | `list_tables` | `tables.csv` | catalog, schema, name, kind (table / view / materialized view) |
+| `list_columns` | `columns.csv` | catalog, schema, table, column, ordinal, data_type, nullable |
 | `ddl` | `ddl.jsonl` | catalog, schema, name, kind, sql (CREATE statement in the engine's dialect) |
 | `query_history` | `query_history.jsonl` | query_id, sql, session_catalog, session_schema, status, started_at, duration_ms, result_rows, rows_scanned, bytes_scanned |
 | `table_stats` (optional) | `table_stats.csv` | catalog, schema, table, metric, value, source |
 | `column_stats` (optional) | `column_stats.csv` | catalog, schema, table, column, metric, value, source |
 
-  The contract is defined as Pydantic models in `packages/workload-models`.
-- **Rendering is injection-safe.** Identifiers are quoted per dialect (via sqlglot) and values are
-  bound as parameters, never pasted into the SQL text. Jinja2 handles only the structure (loops
-  over tables, optional filters).
+  The contract is defined as Pydantic models in `packages/workload-models`. Every value in a step
+  file is text or null; exact numbers are integers or `"p/q"` fractions, never floats.
+- **Rendering is injection-safe.** The same SQL text must work when pasted by a customer, so
+  values are written into it, never by plain string formatting: identifiers are quoted and string
+  values escaped per dialect by sqlglot. A template can only print values that went through these
+  quoting helpers; printing anything else raises. Jinja2 handles only the structure (loops over
+  tables and columns, optional parts).
+- **Every rendered statement is checked** to parse as exactly one read-only query (no DDL, DML,
+  `COPY` or session commands) before it is returned or run.
+- **The script form writes the same bytes as `run`.** DuckDB's script writes its files with
+  `COPY … (HEADER, FORCE_QUOTE *)` and `(FORMAT JSON)`; `run` writes CSV and JSON Lines
+  byte-identical to that, so a bundle does not depend on how it was made.
 - **The docs are generated from the templates**, so the manual steps and the code cannot drift.
 
 ### Steps that are not one query
@@ -210,10 +222,25 @@ extract.run(
 
 ```
 src/workload_extractor/
-  extract.py          render() and run()
-  steps.py            Step: name, output file, SQL or instructions
+  extract.py          render(), script(), run(), finalize(), request_for()
+  steps.py            step specs and output contracts, Step, Options
+  scope.py            table / schema names, include and exclude patterns
+  sqlrender.py        quoting helpers, safe Jinja environment, read-only check, template version
+  bundle_io.py        CSV / JSON Lines writing and reading, hashes
   engines/
-    base.py           engine interface
-    <engine>.py       per-engine specifics (quoting, per-table expansion, non-SQL steps)
-  sql/<engine>/       the templates
+    base.py           engine interface, generic script form
+    duckdb.py         DuckDB: scope filters, statistics columns, COPY script, read-only connection
+  sql/<engine>/       the templates (*.sql.j2)
 ```
+
+## DuckDB notes
+
+- Names keep the case they were created with (`CREATE TABLE LINEITEM` is extracted as
+  `LINEITEM`).
+- `avg_length` is in bytes (UTF-8), the unit the generator sizes data in.
+- Nested columns (lists, structs, maps) get only `rows_examined` and `null_count`.
+- Sampling uses `TABLESAMPLE bernoulli(p PERCENT) REPEATABLE (42)`: the same sample on every run.
+  Table row counts are always exact.
+- Statistics read only tables, not views.
+- Customer docs: `docs/ext/query-engines/duckdb.md`. Its script is generated from the templates by
+  `scripts/build_engine_docs.py`; `scripts/check.sh` fails if it is out of date.

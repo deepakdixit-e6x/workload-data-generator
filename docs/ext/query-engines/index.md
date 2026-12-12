@@ -2,7 +2,7 @@
 
 | Engine | Schema (DDL) | Query history | Statistics (phase 2) | Extractor |
 |---|---|---|---|---|
-| [DuckDB](duckdb.md) | planned | planned | planned | not implemented |
+| [DuckDB](duckdb.md) | yes | not available in DuckDB (send .sql files) | yes | implemented |
 | [Snowflake](snowflake.md) | planned | planned | planned | not implemented |
 | [Databricks](databricks.md) | planned | planned | planned | not implemented |
 | [Starburst Galaxy](starburst-galaxy.md) | planned | planned | planned | not implemented |
