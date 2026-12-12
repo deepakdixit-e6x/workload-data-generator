@@ -26,7 +26,9 @@ from .sizing import SF_UNIT, Sizer, default_reference_rows, solve_growth
 from .witness import WitnessPlanner
 
 GENERATOR_VERSION = "0.1.0-proto"
-PLAN_FORMAT = "workload-data-generator.plan/0.3"  # 0.2: tables[].location; 0.3: queries runs, observed, templates
+# 0.2: tables[].location; 0.3: queries runs, observed, templates; 0.4: null_fraction applies to
+# joined and IS NOT NULL columns too, never to witness rows
+PLAN_FORMAT = "workload-data-generator.plan/0.4"
 DEFAULT_CHUNK_BYTES = 128 * 2**20
 DEFAULT_WITNESS_VARIANTS = 3
 
