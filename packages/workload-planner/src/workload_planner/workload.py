@@ -25,12 +25,36 @@ HISTORY_PREFIX = "history/"
 _KEPT_STATUS = ("succeeded", "unknown")
 
 
+OBSERVED_METRICS = ("result_rows", "rows_scanned", "bytes_scanned", "duration_ms")
+
+
+@dataclass(frozen=True)
+class Observed:
+    """One execution metric over the runs that reported it, as the engine recorded it."""
+
+    metric: str  # one of OBSERVED_METRICS
+    count: int  # runs that reported the metric
+    min: int
+    max: int
+    total: int
+
+    def merge(self, other: Observed) -> Observed:
+        return Observed(
+            self.metric,
+            self.count + other.count,
+            min(self.min, other.min),
+            max(self.max, other.max),
+            self.total + other.total,
+        )
+
+
 @dataclass(frozen=True)
 class Query:
     """One query text. A text may hold several statements (a .sql file); each becomes its own query.
 
     `runs` is how often the history recorded this exact text in this session catalog and schema
-    (1 for plain SQL). It is carried for later use; planning does not weigh by it yet.
+    (1 for plain SQL); planning weighs the query's literals by it. `observed` summarizes what the
+    engine reported for those runs (result rows, rows and bytes scanned, duration).
     """
 
     id: str
@@ -39,6 +63,7 @@ class Query:
     session_catalog: str | None = None
     session_schema: str | None = None
     from_history: bool = False
+    observed: tuple[Observed, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,21 +121,37 @@ def _sql_queries(paths: Sequence[str | Path]) -> list[Query]:
 
 def _history_queries(records: Iterable) -> tuple[list[Query], dict[str, int]]:
     """Kept history records, one Query per (text, session catalog, session schema), in id order."""
-    groups: dict[tuple[str, str | None, str | None], list[str | None]] = {}
+    groups: dict[tuple[str, str | None, str | None], list] = {}
     dropped: dict[str, int] = {}
     for r in records:
         if r.status not in _KEPT_STATUS:
             dropped[r.status] = dropped.get(r.status, 0) + 1
             continue
-        groups.setdefault((r.sql, r.session_catalog, r.session_schema), []).append(r.query_id)
+        groups.setdefault((r.sql, r.session_catalog, r.session_schema), []).append(r)
     out = []
-    for (sql, cat, sch), ids in groups.items():
-        known = sorted(i for i in ids if i)
+    for (sql, cat, sch), runs in groups.items():
+        known = sorted(r.query_id for r in runs if r.query_id)
         if known:
             qid = known[0]
         else:  # the engine gave no id: name it after what makes the group
             key = "\x00".join((sql, cat or "", sch or ""))
             qid = hashlib.sha256(key.encode()).hexdigest()[:16]
-        out.append(Query(HISTORY_PREFIX + qid, sql, len(ids), cat, sch, from_history=True))
+        out.append(Query(HISTORY_PREFIX + qid, sql, len(runs), cat, sch, True, _observed(runs)))
     out.sort(key=lambda q: q.id)
     return out, dropped
+
+
+def _observed(runs: list) -> tuple[Observed, ...]:
+    """Count, min, max and total per metric, over the runs that reported a whole number for it."""
+    out = []
+    for metric in OBSERVED_METRICS:
+        values = [v for v in (_int(getattr(r, metric)) for r in runs) if v is not None]
+        if values:
+            out.append(Observed(metric, len(values), min(values), max(values), sum(values)))
+    return tuple(out)
+
+
+def _int(text: str | None) -> int | None:
+    if text is None or not text.strip().lstrip("-").isdigit():
+        return None
+    return int(text)
