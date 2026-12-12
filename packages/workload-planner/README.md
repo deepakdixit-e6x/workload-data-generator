@@ -120,6 +120,17 @@ is reported and does not stop planning.
 - `verify` creates each located table in its catalog and schema in DuckDB and runs each query in
   its session's schema.
 
+### Live engine test
+
+`tests/test_trino_e2e.py` runs a small workload on a live open-source Trino (memory and tpch
+catalogs), extracts a bundle with statistics and history, plans from the bundle and verifies. It
+runs only with `TRINO_TEST_URL` set and the `trino` driver installed:
+
+```sh
+docker run -d --name wdg-trino -p 18081:8080 trinodb/trino:latest
+TRINO_TEST_URL=http://localhost:18081 uv run --with trino pytest -m engine packages/workload-planner
+```
+
 ## Layout (`src/workload_planner/`)
 
 | Package | Layer | Modules |
