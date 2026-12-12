@@ -380,7 +380,20 @@ frozen. A column with a literal registry is a mixture: literal values with
 solver- or frequency-derived weights, plus a background domain that excludes
 the literals unless they are also natural members.
 
-**Nulls.** From statistics, else nullable columns default to 1/20, else 0.
+**Column statistics.** Value-free statistics shape every column that has
+them: string lengths come from `avg_length` and `max_length` (a range around
+the average, capped by the maximum and the declared length), and
+`distinct_count` becomes the background's number of distinct values when the
+column is not nearly unique (at most half the rows examined). Value-bearing
+statistics (`min`, `max`, `top_values`) are used only when the bundle's
+`literal_policy` is `values`: min/max set the background range, and top
+values become a mixture at their observed share, for columns without
+workload literals (the workload's literals keep priority). Columns joined by
+value keep a shared domain and ignore their statistics. Each column records
+what came from statistics in `stats_sources`.
+
+**Nulls.** From statistics (`null_count / rows_examined`), else nullable
+columns default to 1/20, else 0. Key columns and NOT NULL columns get 0.
 This holds for columns the workload joins on or filters with `IS NOT NULL`
 too: such filters usually exist because the column has nulls, and nulls in
 join keys (optional relationships) are part of what the workload measures.

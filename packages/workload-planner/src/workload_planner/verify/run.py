@@ -179,6 +179,8 @@ class Materializer:
             g = g["background"]
             k = g["kind"]
         h = _h(t, row, col)
+        if "distinct" in g:  # n values, evenly spaced over the domain
+            return self._distinct(g, col, h % g["distinct"])
         if k == "uniform_int":
             return g["min"] + h % (g["max"] - g["min"] + 1)
         if k == "uniform_decimal":
@@ -205,6 +207,28 @@ class Materializer:
         if k == "uuid":
             return str(uuid.UUID(int=h << 80 | _h(col, row)))
         return None
+
+    def _distinct(self, g: dict, col: str, i: int) -> Any:
+        n = g["distinct"]
+
+        def spread(span: int) -> int:  # position of the i-th of n values in [0, span]
+            return i % (span + 1) if n > span else (i * span) // max(1, n - 1)
+
+        k = g["kind"]
+        if k == "uniform_int":
+            return g["min"] + spread(g["max"] - g["min"])
+        if k == "uniform_decimal":
+            lo, hi, unit = _frac(g["min"]), _frac(g["max"]), Fraction(1, 10 ** g["scale"])
+            v = lo + spread(int((hi - lo) / unit)) * unit
+            return Decimal(v.numerator) / Decimal(v.denominator)
+        if k == "uniform_date":
+            lo, hi = dt.date.fromisoformat(g["min"]), dt.date.fromisoformat(g["max"])
+            return lo + dt.timedelta(days=spread((hi - lo).days))
+        if k == "uniform_timestamp":
+            lo, hi = dt.datetime.fromisoformat(g["min"]), dt.datetime.fromisoformat(g["max"])
+            return lo + dt.timedelta(seconds=spread(int((hi - lo).total_seconds())))
+        width = max(1, min(g["length"]["max"], 12))
+        return ("v" + format(_h(col, i), "x"))[:width]
 
     def materialize(self) -> dict[str, dict[int, dict[str, Any]]]:
         for t, ws in self.wit.items():

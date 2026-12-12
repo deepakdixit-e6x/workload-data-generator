@@ -78,6 +78,22 @@ When some tables have real counts and others fall back to defaults, a warning na
 ones: their ratios to the rest are guesses. The report's table section ends with a count per
 source.
 
+### Column statistics
+
+When the bundle holds column statistics:
+
+- null fraction = `null_count / rows_examined` (instead of 1/20) for nullable non-key columns;
+  witness rows are still never nulled;
+- string lengths from `avg_length` and `max_length`;
+- `distinct_count` sets the number of distinct background values for columns that are not nearly
+  unique (at most half the rows examined);
+- only if the bundle was extracted with value-bearing statistics (`literal_policy` `values`):
+  `min`/`max` set the value range, and `top_values` become frequent values at their observed
+  share for columns the workload has no literals for.
+
+Each column's `stats_sources` in `plan.json` says which of these came from statistics.
+Statistics for columns not in the DDL are reported (`stats.column_skipped`) and not used.
+
 ### Table names
 
 - A table is keyed by its bare name (`orders`), or, when tables of that name exist in several
