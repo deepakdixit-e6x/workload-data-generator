@@ -1,34 +1,18 @@
 """Witness verification (small scale, independent of the planner's own reasoning).
 
-Materializes only the witness rows of plan.json plus every row they reference, computing keys,
-foreign keys, composite keys and calendar values from the plan's constructions; loads them into
-DuckDB and runs the workload. A query the plan marks `guaranteed` must return at least one row.
-Unconstrained cells get simple deterministic background values.
+Materializes only the witness rows of plan.json plus every row they reference, with the values the
+generators produce for them (the reference generator); loads them into DuckDB and runs the
+workload. A query the plan marks `guaranteed` must return at least one row.
 """
 
 from __future__ import annotations
 
-import datetime as dt
-import hashlib
-import uuid
 from collections import defaultdict
-from decimal import Decimal
-from fractions import Fraction
 from typing import Any
 
 import sqlglot
 
-from ..plan.keys import IntKey, composite_components, lead_row
-from ..plan.witness import calendar_part
-
-
-def _h(*parts: Any) -> int:
-    return int(hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:12], 16)
-
-
-def _frac(x: Any) -> Fraction:
-    return Fraction(str(x))
-
+from ..generate.reference import ReferenceGenerator
 
 _DUCK = {
     "int8": "TINYINT",
@@ -64,184 +48,34 @@ def duck_type(label: str) -> str:
     return "VARCHAR"
 
 
-def parse_value(text: Any, label: str) -> Any:
-    if text is None:
-        return None
-    if label.startswith(("int", "uint")):
-        return int(text)
-    if label.startswith("decimal("):
-        return Decimal(str(text))
-    if label.startswith("float"):
-        return float(text)
-    if label == "date":
-        return dt.date.fromisoformat(str(text))
-    if label.startswith("timestamp"):
-        return dt.datetime.fromisoformat(str(text))
-    if label == "bool":
-        return str(text) == "true" if isinstance(text, str) else bool(text)
-    return str(text)
-
-
 class Materializer:
+    """The witness rows of a plan plus every row they reference, with values from the reference
+    generator (docs/design/generator-semantics.md)."""
+
     def __init__(self, plan: dict[str, Any]):
-        self.tables = {t["name"]: t for t in plan["tables"]}
-        self.cols = {n: {c["name"]: c for c in t["columns"]} for n, t in self.tables.items()}
-        self.rows = {n: t["rows"] for n, t in self.tables.items()}
-        self.wit = {t: {w["row"]: w for w in ws} for t, ws in plan["witnesses"].items()}
-        self.keys: dict[str, IntKey] = {}
-        for n, cols in self.cols.items():
-            for c in cols.values():
-                if c["generator"]["kind"] == "key_int":
-                    self.keys[n] = IntKey(self.rows[n], [int(v) for v in c["generator"]["literals"]])
-        self.cache: dict[tuple[str, int, str], Any] = {}
-        self.needed: dict[str, set[int]] = defaultdict(set)
-
-    # ---- composite keys -----------------------------------------------------------------
-    def _pk(self, t: str) -> list[str]:
-        pk = self.tables[t]["primary_key"]
-        return pk["columns"] if pk else []
-
-    def _lead_rows(self, t: str) -> int:
-        g = self.cols[t][self._pk(t)[0]]["generator"]
-        return self.rows[g["parent"]] if "parent" in g else self.rows[t]
-
-    def _later_sizes(self, t: str) -> list[int | None]:
-        pk = self._pk(t)
-        lead_rel = self.cols[t][pk[0]]["generator"].get("relationship")
-        out = []
-        for col in pk[1:]:
-            g = self.cols[t][col]["generator"]
-            if lead_rel and g.get("relationship") == lead_rel:
-                out.append(0)
-            else:
-                out.append(self.rows[g["parent"]] if "parent" in g else None)
-        return out
-
-    # ---- values ---------------------------------------------------------------------------
-    def parent_value(self, parent: str, prow: int, pcol: str) -> Any:
-        self.needed[parent].add(prow)
-        return self.value(parent, prow, pcol)
+        self.gen = ReferenceGenerator(plan)
+        self.tables = self.gen.tables
 
     def value(self, t: str, row: int, col: str) -> Any:
-        key = (t, row, col)
-        if key in self.cache:
-            return self.cache[key]
-        c = self.cols[t][col]
-        w = self.wit.get(t, {}).get(row)
-        cell = w["cells"].get(col) if w else None
-        if cell is not None:
-            if "null" in cell:
-                v = None
-            elif "ref" in cell:
-                r = cell["ref"]
-                v = self.parent_value(r["table"], r["row"], r["column"])
-            else:
-                v = parse_value(cell["value"], c["type"])
-        else:
-            v = self._generated(t, row, col, c, w)
-        self.cache[key] = v
-        return v
-
-    def _generated(self, t: str, row: int, col: str, c: dict, w: dict | None) -> Any:
-        g = c["generator"]
-        k = g["kind"]
-        if k == "key_int":
-            return self.keys[t].key(row)
-        if k == "key_string":
-            return str(row + 1).zfill(g["width"])
-        if k == "key_uuid":
-            return str(uuid.UUID(int=_h(t, row) << 80 | _h(row, t)))
-        if k == "key_from_parent":
-            return self.parent_value(g["parent"], row, g["parent_column"])
-        if k == "composite_key_component":
-            n, nl = self.rows[t], self._lead_rows(t)
-            pos = g["position"]
-            if pos == 0:
-                if "parent" in g:
-                    return self.parent_value(g["parent"], lead_row(row, n, nl), g["parent_column"])
-                return row + 1
-            comp = composite_components(row, n, nl, self._later_sizes(t))[pos - 1]
-            if "parent" in g:
-                return self.parent_value(g["parent"], comp, g["parent_column"])
-            return comp
-        if k == "foreign_key":
-            rel = g["relationship"]
-            prow = (w or {}).get("fk_rows", {}).get(rel)
-            if prow is None:
-                prow = _h(t, row, rel) % self.rows[g["parent"]]
-            return self.parent_value(g["parent"], prow, g["parent_column"])
-        if k == "calendar_sequence":
-            return dt.date.fromisoformat(g["start"]) + dt.timedelta(days=row)
-        if k == "calendar_part":
-            d = self.value(t, row, g["source"])
-            return calendar_part(d, g["part"])
-        if k == "mixture":
-            g = g["background"]
-            k = g["kind"]
-        h = _h(t, row, col)
-        if "distinct" in g:  # n values, evenly spaced over the domain
-            return self._distinct(g, col, h % g["distinct"])
-        if k == "uniform_int":  # bounds beyond 2^53 are strings in plan.json
-            return int(g["min"]) + h % (int(g["max"]) - int(g["min"]) + 1)
-        if k == "uniform_decimal":
-            lo, hi = _frac(g["min"]), _frac(g["max"])
-            units = int((hi - lo) * 10 ** g["scale"])
-            return Decimal(str(float(lo + Fraction(h % (units + 1), 10 ** g["scale"])))).quantize(
-                Decimal(1).scaleb(-g["scale"])
-            )
-        if k == "uniform_float":
-            return float(g["min"] + h % 1000)
-        if k == "uniform_date":
-            lo, hi = dt.date.fromisoformat(g["min"]), dt.date.fromisoformat(g["max"])
-            return lo + dt.timedelta(days=h % ((hi - lo).days + 1))
-        if k == "uniform_timestamp":
-            lo = dt.datetime.fromisoformat(g["min"])
-            return lo + dt.timedelta(seconds=h % 86400)
-        if k == "uniform_time":
-            return dt.time(h % 24, h % 60, h % 59)
-        if k == "bool":
-            return h % 2 == 0
-        if k == "string":
-            n = max(1, min(g["length"]["max"], 12))
-            return ("v" + format(h, "x"))[:n]
-        if k == "uuid":
-            return str(uuid.UUID(int=h << 80 | _h(col, row)))
-        return None
-
-    def _distinct(self, g: dict, col: str, i: int) -> Any:
-        n = g["distinct"]
-
-        def spread(span: int) -> int:  # position of the i-th of n values in [0, span]
-            return i % (span + 1) if n > span else (i * span) // max(1, n - 1)
-
-        k = g["kind"]
-        if k == "uniform_int":
-            return int(g["min"]) + spread(int(g["max"]) - int(g["min"]))
-        if k == "uniform_decimal":
-            lo, hi, unit = _frac(g["min"]), _frac(g["max"]), Fraction(1, 10 ** g["scale"])
-            v = lo + spread(int((hi - lo) / unit)) * unit
-            return Decimal(v.numerator) / Decimal(v.denominator)
-        if k == "uniform_date":
-            lo, hi = dt.date.fromisoformat(g["min"]), dt.date.fromisoformat(g["max"])
-            return lo + dt.timedelta(days=spread((hi - lo).days))
-        if k == "uniform_timestamp":
-            lo, hi = dt.datetime.fromisoformat(g["min"]), dt.datetime.fromisoformat(g["max"])
-            return lo + dt.timedelta(seconds=spread(int((hi - lo).total_seconds())))
-        width = max(1, min(g["length"]["max"], 12))
-        return ("v" + format(_h(col, i), "x"))[:width]
+        return self.gen.value(t, row, col)
 
     def materialize(self) -> dict[str, dict[int, dict[str, Any]]]:
-        for t, ws in self.wit.items():
-            self.needed[t] |= set(ws)
+        needed: dict[str, set[int]] = defaultdict(set)
+        for t, ws in self.gen.witness.items():
+            needed[t] |= set(ws)
         out: dict[str, dict[int, dict[str, Any]]] = defaultdict(dict)
         changed = True
         while changed:
             changed = False
-            for t in list(self.needed):
-                for row in sorted(self.needed[t]):
+            for t in sorted(needed):
+                for row in sorted(needed[t]):
                     if row in out[t]:
                         continue
-                    out[t][row] = {c: self.value(t, row, c) for c in self.cols[t]}
+                    out[t][row] = {c: self.gen.value(t, row, c) for c in self.gen.order[t]}
+                    changed = True
+            for t, rows in self.gen.touched.items():  # rows referenced by keys and witness refs
+                if not rows <= needed[t]:
+                    needed[t] |= rows
                     changed = True
         return out
 

@@ -1,0 +1,3934 @@
+{
+ "plan": {
+  "plan_format": "workload-data-generator.plan/1.0",
+  "generator_version": "0.1.0-proto",
+  "planner": {
+   "sqlglot_version": "30.40.0",
+   "name_rules": "names/0.1"
+  },
+  "config_fingerprint": "20a07979828ccacd23336303d9a5921a3500ef95ab800628d1deca07ee5a4234",
+  "seed": "42",
+  "inputs": {
+   "dialect": "duckdb",
+   "ddl_files": [
+    {
+     "name": "dss.ddl",
+     "sha256": "632f9ff0d01b41b3ebc94a263558811d083bc6b873c4490db1f0a47179b2781d"
+    },
+    {
+     "name": "constraints_ansi.sql",
+     "sha256": "4b2755378b9a888bb4000cd51a5553388b8ce157a8ebf71d02e4dcd04c8c6127"
+    }
+   ],
+   "workload_files": [
+    {
+     "name": "q01.sql",
+     "sha256": "8aefe77a1c97459bc69acbbcdaf3b8637d8ea22dfc3ac7be732d4446da83b69b"
+    },
+    {
+     "name": "q02.sql",
+     "sha256": "a2219893f952dd2a2586ab297d909ec2d440faabb5e692f24880158aa6877344"
+    },
+    {
+     "name": "q03.sql",
+     "sha256": "1f120d790d4914652cbf3fbc0fa28ed6573e4adee61ae7164a8c3d99b7c6b7fe"
+    },
+    {
+     "name": "q04.sql",
+     "sha256": "2a2be89752fc917bc71e1a59168ead9d00d40c40ea0bbe646206e414b372f888"
+    },
+    {
+     "name": "q05.sql",
+     "sha256": "495def7debb02ab1def31da07fbc88b4796813b754832ce15d54a35dcb104577"
+    },
+    {
+     "name": "q06.sql",
+     "sha256": "3638535fb92a6026b3359a2ad9e6ed7da9ad9080152513e6fd3818d1a853c29f"
+    },
+    {
+     "name": "q07.sql",
+     "sha256": "5e8077121a42ca8ebf5ff54e5842a614e839da945b0331e3b63d9ccad2361201"
+    },
+    {
+     "name": "q08.sql",
+     "sha256": "948338f54b97a2c49aea15f8c4d609ecf244d00ad7754edcea60b4748504a1ce"
+    },
+    {
+     "name": "q09.sql",
+     "sha256": "af90ccbe30ece396209e6627c10c0086ed54208100357922ee404de8bb867e56"
+    },
+    {
+     "name": "q10.sql",
+     "sha256": "0b48b00cffa3776b32e67e9041191dea25095e2a952ee5251990b9c8585031ed"
+    },
+    {
+     "name": "q11.sql",
+     "sha256": "f313c766fac507c1204fb6f2bacd35719a61a11c0f69601302555150dddeda78"
+    },
+    {
+     "name": "q12.sql",
+     "sha256": "3814c9f4b7a476ee894c477d43cedb299603b1ed0f5315790d52839c8da355bf"
+    },
+    {
+     "name": "q13.sql",
+     "sha256": "4a4a0b2c5646b2cad8f220a8f4b73ccb9f0acd45542353d63c18a69227bc20a3"
+    },
+    {
+     "name": "q14.sql",
+     "sha256": "e7ec7960a4c49219fc76dc03495a1530aeb30c796413dd1dc9d501b86934f222"
+    },
+    {
+     "name": "q15.sql",
+     "sha256": "1cb57383eeff60261a1b4b2a141c71d8672729d743a7dfa74d9a4bcaf69c44d4"
+    },
+    {
+     "name": "q16.sql",
+     "sha256": "45085e7672cb1500e625e048156fc55369e7a9bc91fd3647c3f7735a870c3ef8"
+    },
+    {
+     "name": "q17.sql",
+     "sha256": "dfc7f00ac8a500c2ac2735b05b41b462bbe4af9ce7cd6c37e42d1bb9df4a02e1"
+    },
+    {
+     "name": "q18.sql",
+     "sha256": "8c5076061727d974f96708f0da930fc58843eac297a80c7ad658d64d152a19bb"
+    },
+    {
+     "name": "q19.sql",
+     "sha256": "341f97d1f74deb30aca2a8b0ee849772a3b0e098a06cf12266c63573cb985478"
+    },
+    {
+     "name": "q20.sql",
+     "sha256": "fa96ad5cb897bf31ec9b96a6b2a0d1f7132e71e2f481321e6db16628bc3e5fd5"
+    },
+    {
+     "name": "q21.sql",
+     "sha256": "b29463f30a64e45a795047ee6e557e6c3c1f01fc612acc997873594048e74b59"
+    },
+    {
+     "name": "q22.sql",
+     "sha256": "d8ed6332e75f9193391000ba071e17adcf735a2d99c5a4da0f7c13d695ccbd42"
+    }
+   ],
+   "row_counts": {
+    "customer": {
+     "rows": 150000,
+     "mode": "reference"
+    },
+    "lineitem": {
+     "rows": 6001215,
+     "mode": "reference"
+    },
+    "nation": {
+     "rows": 25,
+     "mode": "reference"
+    },
+    "orders": {
+     "rows": 1500000,
+     "mode": "reference"
+    },
+    "part": {
+     "rows": 200000,
+     "mode": "reference"
+    },
+    "partsupp": {
+     "rows": 800000,
+     "mode": "reference"
+    },
+    "region": {
+     "rows": 5,
+     "mode": "reference"
+    },
+    "supplier": {
+     "rows": 10000,
+     "mode": "reference"
+    }
+   },
+   "overrides": {},
+   "name_rules": true
+  },
+  "sizing": {
+   "unit": "canonical CSV bytes",
+   "canonical_csv": {
+    "delimiter": "|",
+    "line_terminator": "\\n",
+    "header": false,
+    "null": "",
+    "quote": "\"",
+    "quote_when": "field is empty (an empty string, not null) or contains delimiter, quote, CR or LF",
+    "integer": "base-10, leading '-' for negatives",
+    "decimal": "plain notation with exactly `scale` fractional digits",
+    "float": "shortest round-trip representation",
+    "boolean": "true|false",
+    "date": "YYYY-MM-DD",
+    "timestamp": "YYYY-MM-DD HH:MM:SS[.ffffff], UTC for zoned types",
+    "time": "HH:MM:SS[.ffffff]",
+    "binary": "lowercase hex",
+    "uuid": "8-4-4-4-12 lowercase hex",
+    "complex": "compact JSON"
+   },
+   "target_bytes": 2000000,
+   "scale_factor": "1/500",
+   "planned_bytes": 1999767,
+   "planned_bytes_exact": "22905961982886888750583/11454311454300000",
+   "difference_bytes": -233,
+   "growth_factor": "201/524288",
+   "row_formula": "rows = R for fixed/calendar tables, else max(1, floor(R * g ** alpha))",
+   "date_domain": {
+    "min": "1993-01-01",
+    "max": "1998-12-31",
+    "source": "workload date literals, widened to whole years"
+   },
+   "defaults": {
+    "int_domain": {
+     "8": [
+      0,
+      100
+     ],
+     "16": [
+      0,
+      10000
+     ],
+     "32": [
+      0,
+      1000000
+     ],
+     "64": [
+      0,
+      1000000
+     ]
+    },
+    "decimal_integer_digits_max": 6,
+    "numeric_literal_domain": "[0 or -B, B], B = smallest power of ten >= 2 * max |literal|",
+    "float_domain": [
+     0,
+     1000000
+    ],
+    "date_domain": [
+     "1960-01-01",
+     "2040-12-31"
+    ],
+    "string_length": [
+     0,
+     64
+    ],
+    "char_length": "uniform [ceil(n/2), n] for CHAR(n)",
+    "varchar_length": "uniform [1, min(n, 64)] for VARCHAR(n)",
+    "list_length": [
+     0,
+     8
+    ],
+    "null_fraction_nullable": "1/20",
+    "null_fraction_witness_rows": "0: witness rows are never nulled, except cells a witness pins to null",
+    "literal_weight_total": "1/2",
+    "dimension_reference_rows": 10000,
+    "fixed_reference_rows": 100,
+    "time_calendar_rows": 86400
+   },
+   "chunk_target_bytes": 256000
+  },
+  "tables": [
+   {
+    "name": "nation",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "reference row count 25 < 1000"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 25,
+    "reference_rows_source": "given",
+    "rows": 25,
+    "row_width": "1986/25",
+    "planned_bytes": 1986,
+    "primary_key": {
+     "columns": [
+      "n_nationkey"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 3200,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "n_nationkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "41/25",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "n_name",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "GERMANY",
+         "weight": "1/5"
+        },
+        {
+         "value": "CANADA",
+         "weight": "1/10"
+        },
+        {
+         "value": "FRANCE",
+         "weight": "1/10"
+        },
+        {
+         "value": "SAUDI ARABIA",
+         "weight": "1/10"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 4,
+         "max": 25
+        },
+        "alphabet": "alnum",
+        "semantic": "name"
+       }
+      },
+      "expected_width": "221/20",
+      "usage": [
+       "aggregated",
+       "eq",
+       "filtered",
+       "group_by"
+      ],
+      "rules": [
+       "name rule: name",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "n_regionkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "nation(n_regionkey)->region(r_regionkey)",
+       "parent": "region",
+       "parent_column": "r_regionkey",
+       "component": 0,
+       "distribution": "uniform",
+       "orphan_rate": "0"
+      },
+      "expected_width": "1",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "n_comment",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "247/4",
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "region",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "reference row count 5 < 1000"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 5,
+    "reference_rows_source": "given",
+    "rows": 5,
+    "row_width": "455/6",
+    "planned_bytes": 379,
+    "primary_key": {
+     "columns": [
+      "r_regionkey"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 3368,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "r_regionkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "1",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "r_name",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "AMERICA",
+         "weight": "1/6"
+        },
+        {
+         "value": "ASIA",
+         "weight": "1/6"
+        },
+        {
+         "value": "EUROPE",
+         "weight": "1/6"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 4,
+         "max": 25
+        },
+        "alphabet": "alnum",
+        "semantic": "name"
+       }
+      },
+      "expected_width": "121/12",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "name rule: name",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "r_comment",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "247/4",
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "part",
+    "class": "dimension",
+    "alpha": "1/2",
+    "classification": {
+     "reasons": [
+      "referenced by 2 table(s), references none"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 200000,
+    "reference_rows_source": "given",
+    "rows": 3916,
+    "row_width": "240539116170427/1156884300000",
+    "planned_bytes": 814213,
+    "primary_key": {
+     "columns": [
+      "p_partkey"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 1230,
+     "count": 4
+    },
+    "columns": [
+     {
+      "name": "p_partkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "14557/3916",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "p_name",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "pattern": "%green%",
+         "weight": "1/4"
+        },
+        {
+         "pattern": "forest%",
+         "weight": "1/4"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 4,
+         "max": 25
+        },
+        "alphabet": "alnum",
+        "semantic": "name"
+       }
+      },
+      "expected_width": "69/4",
+      "usage": [
+       "filtered",
+       "like"
+      ],
+      "rules": [
+       "name rule: name",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "p_mfgr",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 0,
+        "max": 64
+       },
+       "alphabet": "alnum"
+      },
+      "expected_width": "2082/65"
+     },
+     {
+      "name": "p_brand",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "Brand#23",
+         "weight": "1/5"
+        },
+        {
+         "value": "Brand#12",
+         "weight": "1/10"
+        },
+        {
+         "value": "Brand#34",
+         "weight": "1/10"
+        },
+        {
+         "value": "Brand#45",
+         "weight": "1/10"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "1301/65",
+      "usage": [
+       "eq",
+       "filtered",
+       "group_by",
+       "ne"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "p_type",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "ECONOMY ANODIZED STEEL",
+         "weight": "1/4"
+        },
+        {
+         "pattern": "%BRASS",
+         "weight": "1/4"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "8001/260",
+      "usage": [
+       "aggregated",
+       "eq",
+       "filtered",
+       "group_by",
+       "like"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "p_size",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": 14,
+         "weight": "1/18"
+        },
+        {
+         "value": 15,
+         "weight": "1/18"
+        },
+        {
+         "value": 19,
+         "weight": "1/18"
+        },
+        {
+         "value": 23,
+         "weight": "1/18"
+        },
+        {
+         "value": 3,
+         "weight": "1/18"
+        },
+        {
+         "value": 36,
+         "weight": "1/18"
+        },
+        {
+         "value": 45,
+         "weight": "1/18"
+        },
+        {
+         "value": 49,
+         "weight": "1/18"
+        },
+        {
+         "value": 9,
+         "weight": "1/18"
+        }
+       ],
+       "background": {
+        "kind": "uniform_int",
+        "min": 0,
+        "max": 100
+       }
+      },
+      "expected_width": "3353/1818",
+      "usage": [
+       "eq",
+       "filtered",
+       "group_by",
+       "range"
+      ],
+      "rules": [
+       "domain sized from workload literal magnitudes",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "p_container",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "MED BOX",
+         "weight": "1/13"
+        },
+        {
+         "value": "LG BOX",
+         "weight": "1/26"
+        },
+        {
+         "value": "LG CASE",
+         "weight": "1/26"
+        },
+        {
+         "value": "LG PACK",
+         "weight": "1/26"
+        },
+        {
+         "value": "LG PKG",
+         "weight": "1/26"
+        },
+        {
+         "value": "MED BAG",
+         "weight": "1/26"
+        },
+        {
+         "value": "MED PACK",
+         "weight": "1/26"
+        },
+        {
+         "value": "MED PKG",
+         "weight": "1/26"
+        },
+        {
+         "value": "SM BOX",
+         "weight": "1/26"
+        },
+        {
+         "value": "SM CASE",
+         "weight": "1/26"
+        },
+        {
+         "value": "SM PACK",
+         "weight": "1/26"
+        },
+        {
+         "value": "SM PKG",
+         "weight": "1/26"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "97/5",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "p_retailprice",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99999999/100",
+       "scale": 2
+      },
+      "expected_width": "888889/100000"
+     },
+     {
+      "name": "p_comment",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "65",
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "supplier",
+    "class": "dimension",
+    "alpha": "1/2",
+    "classification": {
+     "reasons": [
+      "references 1 and is referenced by 2 table(s)"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 10000,
+    "reference_rows_source": "given",
+    "rows": 195,
+    "row_width": "189767557/1300000",
+    "planned_bytes": 28465,
+    "primary_key": {
+     "columns": [
+      "s_suppkey"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 1753,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "s_suppkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "159/65",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_name",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 4,
+        "max": 25
+       },
+       "alphabet": "alnum",
+       "semantic": "name"
+      },
+      "expected_width": "29/2",
+      "usage": [
+       "group_by"
+      ],
+      "rules": [
+       "name rule: name"
+      ]
+     },
+     {
+      "name": "s_address",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 40
+       },
+       "alphabet": "alnum",
+       "semantic": "street_address"
+      },
+      "expected_width": "25",
+      "rules": [
+       "name rule: street_address"
+      ]
+     },
+     {
+      "name": "s_nationkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "supplier(s_nationkey)->nation(n_nationkey)",
+       "parent": "nation",
+       "parent_column": "n_nationkey",
+       "component": 0,
+       "distribution": "uniform",
+       "orphan_rate": "0",
+       "domain_group": 0
+      },
+      "expected_width": "41/25",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_phone",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 15
+       },
+       "alphabet": "alnum",
+       "semantic": "phone"
+      },
+      "expected_width": "25/2",
+      "rules": [
+       "name rule: phone"
+      ]
+     },
+     {
+      "name": "s_acctbal",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99999999/100",
+       "scale": 2
+      },
+      "expected_width": "888889/100000"
+     },
+     {
+      "name": "s_comment",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "pattern": "%Customer%Complaints%",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 10,
+         "max": 120
+        },
+        "alphabet": "alnum",
+        "semantic": "text"
+       }
+      },
+      "expected_width": "74",
+      "usage": [
+       "filtered",
+       "like"
+      ],
+      "rules": [
+       "name rule: text",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "partsupp",
+    "class": "fact",
+    "alpha": "1",
+    "classification": {
+     "reasons": [
+      "reference rows 800000 >= 1/10 of the largest table"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 800000,
+    "reference_rows_source": "given",
+    "rows": 306,
+    "row_width": "115741042761035303/1272701272700000",
+    "planned_bytes": 27828,
+    "primary_key": {
+     "columns": [
+      "ps_partkey",
+      "ps_suppkey"
+     ],
+     "source": "ddl",
+     "construction": "composite",
+     "group_size": 1
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 2813,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "ps_partkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 0,
+       "relationship": "partsupp(ps_partkey)->part(p_partkey)",
+       "parent": "part",
+       "parent_column": "p_partkey"
+      },
+      "expected_width": "14557/3916",
+      "usage": [
+       "group_by",
+       "joined"
+      ]
+     },
+     {
+      "name": "ps_suppkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 1,
+       "relationship": "partsupp(ps_suppkey)->supplier(s_suppkey)",
+       "parent": "supplier",
+       "parent_column": "s_suppkey"
+      },
+      "expected_width": "159/65",
+      "usage": [
+       "aggregated",
+       "joined"
+      ]
+     },
+     {
+      "name": "ps_availqty",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_int",
+       "min": 0,
+       "max": 1000000
+      },
+      "expected_width": "5888897/1000001",
+      "usage": [
+       "aggregated"
+      ]
+     },
+     {
+      "name": "ps_supplycost",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99999999/100",
+       "scale": 2
+      },
+      "expected_width": "888889/100000",
+      "usage": [
+       "aggregated"
+      ]
+     },
+     {
+      "name": "ps_comment",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "65",
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "customer",
+    "class": "dimension",
+    "alpha": "1/2",
+    "classification": {
+     "reasons": [
+      "references 1 and is referenced by 1 table(s)"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 150000,
+    "reference_rows_source": "given",
+    "rows": 2937,
+    "row_width": "203844998303/1272700000",
+    "planned_bytes": 470411,
+    "primary_key": {
+     "columns": [
+      "c_custkey"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 1590,
+     "count": 2
+    },
+    "columns": [
+     {
+      "name": "c_custkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "3547/979",
+      "usage": [
+       "group_by",
+       "joined"
+      ]
+     },
+     {
+      "name": "c_name",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 4,
+        "max": 25
+       },
+       "alphabet": "alnum",
+       "semantic": "name"
+      },
+      "expected_width": "29/2",
+      "usage": [
+       "group_by"
+      ],
+      "rules": [
+       "name rule: name"
+      ]
+     },
+     {
+      "name": "c_address",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 40
+       },
+       "alphabet": "alnum",
+       "semantic": "street_address"
+      },
+      "expected_width": "25",
+      "usage": [
+       "group_by"
+      ],
+      "rules": [
+       "name rule: street_address"
+      ]
+     },
+     {
+      "name": "c_nationkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "customer(c_nationkey)->nation(n_nationkey)",
+       "parent": "nation",
+       "parent_column": "n_nationkey",
+       "component": 0,
+       "distribution": "uniform",
+       "orphan_rate": "0",
+       "domain_group": 0
+      },
+      "expected_width": "41/25",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "c_phone",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "pattern": "13%",
+         "weight": "1/14"
+        },
+        {
+         "pattern": "17%",
+         "weight": "1/14"
+        },
+        {
+         "pattern": "18%",
+         "weight": "1/14"
+        },
+        {
+         "pattern": "23%",
+         "weight": "1/14"
+        },
+        {
+         "pattern": "29%",
+         "weight": "1/14"
+        },
+        {
+         "pattern": "30%",
+         "weight": "1/14"
+        },
+        {
+         "pattern": "31%",
+         "weight": "1/14"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 10,
+         "max": 15
+        },
+        "alphabet": "alnum",
+        "semantic": "phone"
+       }
+      },
+      "expected_width": "27/2",
+      "usage": [
+       "filtered",
+       "group_by"
+      ],
+      "rules": [
+       "name rule: phone",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "c_acctbal",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99999999/100",
+       "scale": 2
+      },
+      "expected_width": "888889/100000",
+      "usage": [
+       "aggregated",
+       "filtered",
+       "group_by",
+       "range"
+      ]
+     },
+     {
+      "name": "c_mktsegment",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "BUILDING",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "1301/65",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "c_comment",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "65",
+      "usage": [
+       "group_by"
+      ],
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "orders",
+    "class": "fact",
+    "alpha": "1",
+    "classification": {
+     "reasons": [
+      "header of fact lineitem (its key is part of lineitem's primary key)"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 1500000,
+    "reference_rows_source": "given",
+    "rows": 575,
+    "row_width": "5438467810924862969/29272129272100000",
+    "planned_bytes": 106829,
+    "primary_key": {
+     "columns": [
+      "o_orderkey"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 1376,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "o_orderkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "1617/575",
+      "usage": [
+       "aggregated",
+       "group_by",
+       "joined"
+      ]
+     },
+     {
+      "name": "o_custkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "orders(o_custkey)->customer(c_custkey)",
+       "parent": "customer",
+       "parent_column": "c_custkey",
+       "component": 0,
+       "distribution": "uniform",
+       "orphan_rate": "0"
+      },
+      "expected_width": "3547/979",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "o_orderstatus",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "F",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "2147/130",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "o_totalprice",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99999999/100",
+       "scale": 2
+      },
+      "expected_width": "888889/100000",
+      "usage": [
+       "group_by"
+      ]
+     },
+     {
+      "name": "o_orderdate",
+      "type": "date",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_date",
+       "min": "1993-01-01",
+       "max": "1998-12-31"
+      },
+      "expected_width": "10",
+      "usage": [
+       "filtered",
+       "group_by",
+       "range"
+      ]
+     },
+     {
+      "name": "o_orderpriority",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 0,
+        "max": 64
+       },
+       "alphabet": "alnum"
+      },
+      "expected_width": "2082/65",
+      "usage": [
+       "aggregated",
+       "group_by"
+      ]
+     },
+     {
+      "name": "o_clerk",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 0,
+        "max": 64
+       },
+       "alphabet": "alnum"
+      },
+      "expected_width": "2082/65"
+     },
+     {
+      "name": "o_shippriority",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_int",
+       "min": 0,
+       "max": 1000000
+      },
+      "expected_width": "5888897/1000001",
+      "usage": [
+       "group_by"
+      ]
+     },
+     {
+      "name": "o_comment",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "65",
+      "usage": [
+       "filtered",
+       "like"
+      ],
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "lineitem",
+    "class": "fact",
+    "alpha": "1",
+    "classification": {
+     "reasons": [
+      "references 4 table(s), referenced by none"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 6001215,
+    "reference_rows_source": "given",
+    "rows": 2300,
+    "row_width": "3497728269969/14636050000",
+    "planned_bytes": 549654,
+    "primary_key": {
+     "columns": [
+      "l_orderkey",
+      "l_linenumber"
+     ],
+     "source": "ddl",
+     "construction": "composite",
+     "group_size": 4
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 1071,
+     "count": 3
+    },
+    "columns": [
+     {
+      "name": "l_orderkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 0,
+       "relationship": "lineitem(l_orderkey)->orders(o_orderkey)",
+       "parent": "orders",
+       "parent_column": "o_orderkey"
+      },
+      "expected_width": "1617/575",
+      "usage": [
+       "group_by",
+       "joined"
+      ]
+     },
+     {
+      "name": "l_partkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)",
+       "parent": "partsupp",
+       "parent_column": "ps_partkey",
+       "component": 0,
+       "distribution": "uniform",
+       "orphan_rate": "0"
+      },
+      "expected_width": "14557/3916",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "l_suppkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)",
+       "parent": "partsupp",
+       "parent_column": "ps_suppkey",
+       "component": 1,
+       "distribution": "uniform",
+       "orphan_rate": "0"
+      },
+      "expected_width": "159/65",
+      "usage": [
+       "group_by",
+       "joined",
+       "range"
+      ]
+     },
+     {
+      "name": "l_linenumber",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 1
+      },
+      "expected_width": "1"
+     },
+     {
+      "name": "l_quantity",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "9999/100",
+       "scale": 2
+      },
+      "expected_width": "49/10",
+      "usage": [
+       "aggregated",
+       "filtered",
+       "range"
+      ],
+      "rules": [
+       "domain sized from workload literal magnitudes"
+      ]
+     },
+     {
+      "name": "l_extendedprice",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99999999/100",
+       "scale": 2
+      },
+      "expected_width": "888889/100000",
+      "usage": [
+       "aggregated"
+      ]
+     },
+     {
+      "name": "l_discount",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99/100",
+       "scale": 2
+      },
+      "expected_width": "4",
+      "usage": [
+       "aggregated",
+       "filtered",
+       "range"
+      ],
+      "rules": [
+       "domain sized from workload literal magnitudes"
+      ]
+     },
+     {
+      "name": "l_tax",
+      "type": "decimal(15,2)",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "99999999/100",
+       "scale": 2
+      },
+      "expected_width": "888889/100000",
+      "usage": [
+       "aggregated"
+      ]
+     },
+     {
+      "name": "l_returnflag",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "R",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "2147/130",
+      "usage": [
+       "eq",
+       "filtered",
+       "group_by"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "l_linestatus",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 0,
+        "max": 64
+       },
+       "alphabet": "alnum"
+      },
+      "expected_width": "2082/65",
+      "usage": [
+       "group_by"
+      ]
+     },
+     {
+      "name": "l_shipdate",
+      "type": "date",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_date",
+       "min": "1993-01-01",
+       "max": "1998-12-31"
+      },
+      "expected_width": "10",
+      "usage": [
+       "filtered",
+       "range"
+      ]
+     },
+     {
+      "name": "l_commitdate",
+      "type": "date",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_date",
+       "min": "1993-01-01",
+       "max": "1998-12-31"
+      },
+      "expected_width": "10",
+      "usage": [
+       "range"
+      ]
+     },
+     {
+      "name": "l_receiptdate",
+      "type": "date",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "uniform_date",
+       "min": "1993-01-01",
+       "max": "1998-12-31"
+      },
+      "expected_width": "10",
+      "usage": [
+       "filtered",
+       "range"
+      ]
+     },
+     {
+      "name": "l_shipinstruct",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "DELIVER IN PERSON",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "3187/130",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "l_shipmode",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "AIR",
+         "weight": "1/8"
+        },
+        {
+         "value": "AIR REG",
+         "weight": "1/8"
+        },
+        {
+         "value": "MAIL",
+         "weight": "1/8"
+        },
+        {
+         "value": "SHIP",
+         "weight": "1/8"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "4749/260",
+      "usage": [
+       "eq",
+       "filtered",
+       "group_by"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "l_comment",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "65",
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   }
+  ],
+  "relationships": [
+   {
+    "id": "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)",
+    "child": "lineitem",
+    "child_columns": [
+     "l_partkey",
+     "l_suppkey"
+    ],
+    "parent": "partsupp",
+    "parent_columns": [
+     "ps_partkey",
+     "ps_suppkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 2
+   },
+   {
+    "id": "lineitem(l_orderkey)->orders(o_orderkey)",
+    "child": "lineitem",
+    "child_columns": [
+     "l_orderkey"
+    ],
+    "parent": "orders",
+    "parent_columns": [
+     "o_orderkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 10
+   },
+   {
+    "id": "orders(o_custkey)->customer(c_custkey)",
+    "child": "orders",
+    "child_columns": [
+     "o_custkey"
+    ],
+    "parent": "customer",
+    "parent_columns": [
+     "c_custkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 8
+   },
+   {
+    "id": "supplier(s_nationkey)->nation(n_nationkey)",
+    "child": "supplier",
+    "child_columns": [
+     "s_nationkey"
+    ],
+    "parent": "nation",
+    "parent_columns": [
+     "n_nationkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 8
+   },
+   {
+    "id": "partsupp(ps_suppkey)->supplier(s_suppkey)",
+    "child": "partsupp",
+    "child_columns": [
+     "ps_suppkey"
+    ],
+    "parent": "supplier",
+    "parent_columns": [
+     "s_suppkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 4
+   },
+   {
+    "id": "customer(c_nationkey)->nation(n_nationkey)",
+    "child": "customer",
+    "child_columns": [
+     "c_nationkey"
+    ],
+    "parent": "nation",
+    "parent_columns": [
+     "n_nationkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 3
+   },
+   {
+    "id": "nation(n_regionkey)->region(r_regionkey)",
+    "child": "nation",
+    "child_columns": [
+     "n_regionkey"
+    ],
+    "parent": "region",
+    "parent_columns": [
+     "r_regionkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 3
+   },
+   {
+    "id": "partsupp(ps_partkey)->part(p_partkey)",
+    "child": "partsupp",
+    "child_columns": [
+     "ps_partkey"
+    ],
+    "parent": "part",
+    "parent_columns": [
+     "p_partkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 3
+   },
+   {
+    "id": "lineitem(l_suppkey)->supplier(s_suppkey)",
+    "child": "lineitem",
+    "child_columns": [
+     "l_suppkey"
+    ],
+    "parent": "supplier",
+    "parent_columns": [
+     "s_suppkey"
+    ],
+    "source": "workload",
+    "generator": false,
+    "queries": 6,
+    "note": "implied by lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)"
+   },
+   {
+    "id": "lineitem(l_partkey)->part(p_partkey)",
+    "child": "lineitem",
+    "child_columns": [
+     "l_partkey"
+    ],
+    "parent": "part",
+    "parent_columns": [
+     "p_partkey"
+    ],
+    "source": "workload",
+    "generator": false,
+    "queries": 5,
+    "note": "implied by lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)"
+   }
+  ],
+  "domain_groups": [
+   {
+    "id": 0,
+    "columns": [
+     "customer.c_nationkey",
+     "supplier.s_nationkey"
+    ]
+   }
+  ],
+  "literal_registry": {
+   "values": {
+    "customer.c_mktsegment": [
+     {
+      "value": "BUILDING",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "lineitem.l_returnflag": [
+     {
+      "value": "R",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "lineitem.l_shipinstruct": [
+     {
+      "value": "DELIVER IN PERSON",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "lineitem.l_shipmode": [
+     {
+      "value": "AIR",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "AIR REG",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "MAIL",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "SHIP",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     }
+    ],
+    "nation.n_name": [
+     {
+      "value": "GERMANY",
+      "queries": 2,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "CANADA",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "FRANCE",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "SAUDI ARABIA",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "orders.o_orderstatus": [
+     {
+      "value": "F",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "part.p_brand": [
+     {
+      "value": "Brand#23",
+      "queries": 2,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "Brand#12",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "Brand#34",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "Brand#45",
+      "queries": 1,
+      "ops": [
+       "ne"
+      ]
+     }
+    ],
+    "part.p_container": [
+     {
+      "value": "MED BOX",
+      "queries": 2,
+      "ops": [
+       "eq",
+       "in"
+      ]
+     },
+     {
+      "value": "LG BOX",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "LG CASE",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "LG PACK",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "LG PKG",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "MED BAG",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "MED PACK",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "MED PKG",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "SM BOX",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "SM CASE",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "SM PACK",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": "SM PKG",
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     }
+    ],
+    "part.p_size": [
+     {
+      "value": 14,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 15,
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": 19,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 23,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 3,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 36,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 45,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 49,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 9,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     }
+    ],
+    "part.p_type": [
+     {
+      "value": "ECONOMY ANODIZED STEEL",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "region.r_name": [
+     {
+      "value": "AMERICA",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "ASIA",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": "EUROPE",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ]
+   },
+   "patterns": {
+    "customer.c_phone": [
+     {
+      "pattern": "13%",
+      "queries": 1
+     },
+     {
+      "pattern": "17%",
+      "queries": 1
+     },
+     {
+      "pattern": "18%",
+      "queries": 1
+     },
+     {
+      "pattern": "23%",
+      "queries": 1
+     },
+     {
+      "pattern": "29%",
+      "queries": 1
+     },
+     {
+      "pattern": "30%",
+      "queries": 1
+     },
+     {
+      "pattern": "31%",
+      "queries": 1
+     }
+    ],
+    "part.p_name": [
+     {
+      "pattern": "%green%",
+      "queries": 1
+     },
+     {
+      "pattern": "forest%",
+      "queries": 1
+     }
+    ],
+    "part.p_type": [
+     {
+      "pattern": "%BRASS",
+      "queries": 1
+     }
+    ],
+    "supplier.s_comment": [
+     {
+      "pattern": "%Customer%Complaints%",
+      "queries": 1
+     }
+    ]
+   }
+  },
+  "queries": {
+   "summary": {
+    "guaranteed": 8,
+    "at_risk": 9,
+    "approximate": 5
+   },
+   "items": [
+    {
+     "id": "q01.sql",
+     "template": "a86e032cfa547bd2",
+     "tables": [
+      "lineitem"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q02.sql",
+     "template": "d47845d038992771",
+     "tables": [
+      "nation",
+      "part",
+      "partsupp",
+      "region",
+      "supplier"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 9,
+     "risks": [
+      "witness conflict on supplier row 60 supplier(s_nationkey)->nation(n_nationkey)"
+     ],
+     "notes": [
+      "comparison with a scalar subquery is not guaranteed"
+     ]
+    },
+    {
+     "id": "q03.sql",
+     "template": "7c7cbfa2889e9c7c",
+     "tables": [
+      "customer",
+      "lineitem",
+      "orders"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 3
+    },
+    {
+     "id": "q04.sql",
+     "template": "68d5f68edefe7953",
+     "tables": [
+      "lineitem",
+      "orders"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q05.sql",
+     "template": "5c48cc010988f4dc",
+     "tables": [
+      "customer",
+      "lineitem",
+      "nation",
+      "orders",
+      "region",
+      "supplier"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 6,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated"
+     ]
+    },
+    {
+     "id": "q06.sql",
+     "template": "78c63541f5c4f996",
+     "tables": [
+      "lineitem"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q07.sql",
+     "template": "3aae49b93c60c4ef",
+     "tables": [
+      "customer",
+      "lineitem",
+      "nation",
+      "orders",
+      "supplier"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 6,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated"
+     ],
+     "notes": [
+      "OR: witness rows satisfy the first branch"
+     ]
+    },
+    {
+     "id": "q08.sql",
+     "template": "df95b551825f567f",
+     "tables": [
+      "customer",
+      "lineitem",
+      "nation",
+      "orders",
+      "part",
+      "region",
+      "supplier"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 8,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated"
+     ]
+    },
+    {
+     "id": "q09.sql",
+     "template": "d793febbd53c2909",
+     "tables": [
+      "lineitem",
+      "nation",
+      "orders",
+      "part",
+      "partsupp",
+      "supplier"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 6
+    },
+    {
+     "id": "q10.sql",
+     "template": "24f2e677f297f5f8",
+     "tables": [
+      "customer",
+      "lineitem",
+      "nation",
+      "orders"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 4
+    },
+    {
+     "id": "q11.sql",
+     "template": "c5faaf13b14e8138",
+     "tables": [
+      "nation",
+      "partsupp",
+      "supplier"
+     ],
+     "l0": "approximate",
+     "witness_rows": 6,
+     "notes": [
+      "HAVING condition is not guaranteed by witnesses"
+     ]
+    },
+    {
+     "id": "q12.sql",
+     "template": "af61a72f9bf8ef62",
+     "tables": [
+      "lineitem",
+      "orders"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q13.sql",
+     "template": "281ce9ce30ff44bb",
+     "tables": [
+      "customer",
+      "orders"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q14.sql",
+     "template": "d01880b94543f6c4",
+     "tables": [
+      "lineitem",
+      "part"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 2,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated"
+     ]
+    },
+    {
+     "id": "q15.sql",
+     "template": "8c9afa6fa8b58af0",
+     "tables": [
+      "lineitem",
+      "supplier"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 3,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated"
+     ],
+     "notes": [
+      "comparison with a scalar subquery is not guaranteed"
+     ]
+    },
+    {
+     "id": "q16.sql",
+     "template": "f4582f8e3e10ebed",
+     "tables": [
+      "part",
+      "partsupp",
+      "supplier"
+     ],
+     "l0": "approximate",
+     "witness_rows": 2,
+     "notes": [
+      "NOT IN subquery: anti-join not guaranteed by witnesses"
+     ]
+    },
+    {
+     "id": "q17.sql",
+     "template": "67192240744723bd",
+     "tables": [
+      "lineitem",
+      "part"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 3,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated",
+      "no partsupp row references all joined rows; composite reference approximated"
+     ],
+     "notes": [
+      "comparison with a scalar subquery is not guaranteed"
+     ]
+    },
+    {
+     "id": "q18.sql",
+     "template": "3e6c34f9180d85f0",
+     "tables": [
+      "customer",
+      "lineitem",
+      "orders"
+     ],
+     "l0": "approximate",
+     "witness_rows": 4,
+     "notes": [
+      "HAVING condition is not guaranteed by witnesses"
+     ]
+    },
+    {
+     "id": "q19.sql",
+     "template": "4782122d7feb2e8b",
+     "tables": [
+      "lineitem",
+      "part"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 2,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated"
+     ],
+     "notes": [
+      "OR: witness rows satisfy the first branch"
+     ]
+    },
+    {
+     "id": "q20.sql",
+     "template": "936d900c328f939e",
+     "tables": [
+      "lineitem",
+      "nation",
+      "part",
+      "partsupp",
+      "supplier"
+     ],
+     "l0": "approximate",
+     "witness_rows": 5,
+     "notes": [
+      "comparison with a scalar subquery is not guaranteed"
+     ]
+    },
+    {
+     "id": "q21.sql",
+     "template": "ea37494e4b4ccd05",
+     "tables": [
+      "lineitem",
+      "nation",
+      "orders",
+      "supplier"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 5,
+     "risks": [
+      "no partsupp row references all joined rows; composite reference approximated"
+     ],
+     "notes": [
+      "NOT EXISTS: anti-join not guaranteed by witnesses",
+      "column comparison lineitem.l_suppkey ne lineitem.l_suppkey is not guaranteed"
+     ]
+    },
+    {
+     "id": "q22.sql",
+     "template": "2a283775962c59fb",
+     "tables": [
+      "customer",
+      "orders"
+     ],
+     "l0": "approximate",
+     "witness_rows": 2,
+     "notes": [
+      "comparison with a scalar subquery is not guaranteed",
+      "NOT EXISTS: anti-join not guaranteed by witnesses"
+     ]
+    }
+   ]
+  },
+  "witnesses": {
+   "nation": [
+    {
+     "row": 0,
+     "queries": [
+      "q02.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "nation(n_regionkey)->region(r_regionkey)": 0
+     }
+    },
+    {
+     "row": 2,
+     "queries": [
+      "q02.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "nation(n_regionkey)->region(r_regionkey)": 1
+     }
+    },
+    {
+     "row": 4,
+     "queries": [
+      "q05.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "nation(n_regionkey)->region(r_regionkey)": 3
+     }
+    },
+    {
+     "row": 6,
+     "queries": [
+      "q07.sql"
+     ],
+     "cells": {
+      "n_name": {
+       "value": "FRANCE"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 8,
+     "queries": [
+      "q07.sql"
+     ],
+     "cells": {
+      "n_name": {
+       "value": "GERMANY"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 10,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "nation(n_regionkey)->region(r_regionkey)": 4
+     }
+    },
+    {
+     "row": 12,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 14,
+     "queries": [
+      "q09.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 16,
+     "queries": [
+      "q10.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 18,
+     "queries": [
+      "q11.sql"
+     ],
+     "cells": {
+      "n_name": {
+       "value": "GERMANY"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 20,
+     "queries": [
+      "q11.sql"
+     ],
+     "cells": {
+      "n_name": {
+       "value": "GERMANY"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 22,
+     "queries": [
+      "q20.sql"
+     ],
+     "cells": {
+      "n_name": {
+       "value": "CANADA"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 24,
+     "queries": [
+      "q21.sql"
+     ],
+     "cells": {
+      "n_name": {
+       "value": "SAUDI ARABIA"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "region": [
+    {
+     "row": 0,
+     "queries": [
+      "q02.sql"
+     ],
+     "cells": {
+      "r_name": {
+       "value": "EUROPE"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 1,
+     "queries": [
+      "q02.sql"
+     ],
+     "cells": {
+      "r_name": {
+       "value": "EUROPE"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 3,
+     "queries": [
+      "q05.sql"
+     ],
+     "cells": {
+      "r_name": {
+       "value": "ASIA"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 4,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {
+      "r_name": {
+       "value": "AMERICA"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "part": [
+    {
+     "row": 255,
+     "queries": [
+      "q02.sql"
+     ],
+     "cells": {
+      "p_size": {
+       "value": 15
+      },
+      "p_type": {
+       "value": "BRASS"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 734,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {
+      "p_type": {
+       "value": "ECONOMY ANODIZED STEEL"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 1228,
+     "queries": [
+      "q09.sql"
+     ],
+     "cells": {
+      "p_name": {
+       "value": "green"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 1713,
+     "queries": [
+      "q14.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 2213,
+     "queries": [
+      "q16.sql"
+     ],
+     "cells": {
+      "p_brand": {
+       "value": "w3a8f8526b26"
+      },
+      "p_size": {
+       "value": 49
+      },
+      "p_type": {
+       "value": "w91aaa7107c5"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 2692,
+     "queries": [
+      "q17.sql"
+     ],
+     "cells": {
+      "p_brand": {
+       "value": "Brand#23"
+      },
+      "p_container": {
+       "value": "MED BOX"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 3181,
+     "queries": [
+      "q19.sql"
+     ],
+     "cells": {
+      "p_brand": {
+       "value": "Brand#12"
+      },
+      "p_container": {
+       "value": "SM CASE"
+      },
+      "p_size": {
+       "value": 1
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 3672,
+     "queries": [
+      "q20.sql"
+     ],
+     "cells": {
+      "p_name": {
+       "value": "forest"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "supplier": [
+    {
+     "row": 5,
+     "queries": [
+      "q11.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 20
+     }
+    },
+    {
+     "row": 24,
+     "queries": [
+      "q05.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 4
+     }
+    },
+    {
+     "row": 58,
+     "queries": [
+      "q09.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 14
+     }
+    },
+    {
+     "row": 60,
+     "queries": [
+      "q02.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 0
+     }
+    },
+    {
+     "row": 73,
+     "queries": [
+      "q07.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 6
+     }
+    },
+    {
+     "row": 121,
+     "queries": [
+      "q15.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 157,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 12
+     }
+    },
+    {
+     "row": 162,
+     "queries": [
+      "q20.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 22
+     }
+    },
+    {
+     "row": 170,
+     "queries": [
+      "q21.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 24
+     }
+    },
+    {
+     "row": 192,
+     "queries": [
+      "q11.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "supplier(s_nationkey)->nation(n_nationkey)": 18
+     }
+    }
+   ],
+   "partsupp": [
+    {
+     "row": 20,
+     "queries": [
+      "q02.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "partsupp(ps_partkey)->part(p_partkey)": 255,
+      "partsupp(ps_suppkey)->supplier(s_suppkey)": 60
+     }
+    },
+    {
+     "row": 76,
+     "queries": [
+      "q11.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "partsupp(ps_suppkey)->supplier(s_suppkey)": 192
+     }
+    },
+    {
+     "row": 96,
+     "queries": [
+      "q09.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "partsupp(ps_partkey)->part(p_partkey)": 1228,
+      "partsupp(ps_suppkey)->supplier(s_suppkey)": 58
+     }
+    },
+    {
+     "row": 173,
+     "queries": [
+      "q16.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "partsupp(ps_partkey)->part(p_partkey)": 2213
+     }
+    },
+    {
+     "row": 229,
+     "queries": [
+      "q11.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "partsupp(ps_suppkey)->supplier(s_suppkey)": 5
+     }
+    },
+    {
+     "row": 287,
+     "queries": [
+      "q20.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "partsupp(ps_partkey)->part(p_partkey)": 3672,
+      "partsupp(ps_suppkey)->supplier(s_suppkey)": 162
+     }
+    }
+   ],
+   "customer": [
+    {
+     "row": 163,
+     "queries": [
+      "q03.sql"
+     ],
+     "cells": {
+      "c_mktsegment": {
+       "value": "BUILDING"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 489,
+     "queries": [
+      "q05.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "customer(c_nationkey)->nation(n_nationkey)": 4
+     }
+    },
+    {
+     "row": 815,
+     "queries": [
+      "q07.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "customer(c_nationkey)->nation(n_nationkey)": 8
+     }
+    },
+    {
+     "row": 1142,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "customer(c_nationkey)->nation(n_nationkey)": 10
+     }
+    },
+    {
+     "row": 1468,
+     "queries": [
+      "q10.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "customer(c_nationkey)->nation(n_nationkey)": 16
+     }
+    },
+    {
+     "row": 1794,
+     "queries": [
+      "q13.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 2121,
+     "queries": [
+      "q18.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 2447,
+     "queries": [
+      "q22.sql"
+     ],
+     "cells": {
+      "c_acctbal": {
+       "value": "0.01"
+      },
+      "c_phone": {
+       "value": "13x"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 2773,
+     "queries": [
+      "q22.sql"
+     ],
+     "cells": {
+      "c_phone": {
+       "value": "13x"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "orders": [
+    {
+     "row": 26,
+     "queries": [
+      "q03.sql"
+     ],
+     "cells": {
+      "o_orderdate": {
+       "value": "1995-03-14"
+      }
+     },
+     "fk_rows": {
+      "orders(o_custkey)->customer(c_custkey)": 163
+     }
+    },
+    {
+     "row": 78,
+     "queries": [
+      "q04.sql"
+     ],
+     "cells": {
+      "o_orderdate": {
+       "value": "1993-07-01"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 130,
+     "queries": [
+      "q05.sql"
+     ],
+     "cells": {
+      "o_orderdate": {
+       "value": "1994-01-01"
+      }
+     },
+     "fk_rows": {
+      "orders(o_custkey)->customer(c_custkey)": 489
+     }
+    },
+    {
+     "row": 182,
+     "queries": [
+      "q07.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "orders(o_custkey)->customer(c_custkey)": 815
+     }
+    },
+    {
+     "row": 235,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {
+      "o_orderdate": {
+       "value": "1995-01-01"
+      }
+     },
+     "fk_rows": {
+      "orders(o_custkey)->customer(c_custkey)": 1142
+     }
+    },
+    {
+     "row": 287,
+     "queries": [
+      "q09.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 339,
+     "queries": [
+      "q10.sql"
+     ],
+     "cells": {
+      "o_orderdate": {
+       "value": "1993-10-01"
+      }
+     },
+     "fk_rows": {
+      "orders(o_custkey)->customer(c_custkey)": 1468
+     }
+    },
+    {
+     "row": 392,
+     "queries": [
+      "q12.sql"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    },
+    {
+     "row": 444,
+     "queries": [
+      "q13.sql"
+     ],
+     "cells": {
+      "o_comment": {
+       "value": "wc2bca2561df"
+      }
+     },
+     "fk_rows": {
+      "orders(o_custkey)->customer(c_custkey)": 1794
+     }
+    },
+    {
+     "row": 496,
+     "queries": [
+      "q18.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "orders(o_custkey)->customer(c_custkey)": 2121
+     }
+    },
+    {
+     "row": 548,
+     "queries": [
+      "q21.sql"
+     ],
+     "cells": {
+      "o_orderstatus": {
+       "value": "F"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "lineitem": [
+    {
+     "row": 104,
+     "queries": [
+      "q03.sql"
+     ],
+     "cells": {
+      "l_shipdate": {
+       "value": "1995-03-16"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 26
+     }
+    },
+    {
+     "row": 127,
+     "queries": [
+      "q01.sql"
+     ],
+     "cells": {
+      "l_shipdate": {
+       "value": "1998-09-02"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 312,
+     "queries": [
+      "q04.sql"
+     ],
+     "cells": {
+      "l_commitdate": {
+       "value": "1996-12-27"
+      },
+      "l_receiptdate": {
+       "value": "1996-12-28"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 78
+     }
+    },
+    {
+     "row": 383,
+     "queries": [
+      "q06.sql"
+     ],
+     "cells": {
+      "l_discount": {
+       "value": "0.05"
+      },
+      "l_quantity": {
+       "value": "23.99"
+      },
+      "l_shipdate": {
+       "value": "1994-01-01"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 520,
+     "queries": [
+      "q05.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 130,
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 2
+     }
+    },
+    {
+     "row": 638,
+     "queries": [
+      "q14.sql"
+     ],
+     "cells": {
+      "l_shipdate": {
+       "value": "1995-09-01"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 134
+     }
+    },
+    {
+     "row": 728,
+     "queries": [
+      "q07.sql"
+     ],
+     "cells": {
+      "l_shipdate": {
+       "value": "1995-01-01"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 182,
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 6
+     }
+    },
+    {
+     "row": 894,
+     "queries": [
+      "q15.sql"
+     ],
+     "cells": {
+      "l_shipdate": {
+       "value": "1996-01-01"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 10
+     }
+    },
+    {
+     "row": 940,
+     "queries": [
+      "q08.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 235,
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 58
+     }
+    },
+    {
+     "row": 1148,
+     "queries": [
+      "q09.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 287,
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 96
+     }
+    },
+    {
+     "row": 1150,
+     "queries": [
+      "q15.sql"
+     ],
+     "cells": {
+      "l_shipdate": {
+       "value": "1996-01-01"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 1356,
+     "queries": [
+      "q10.sql"
+     ],
+     "cells": {
+      "l_returnflag": {
+       "value": "R"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 339
+     }
+    },
+    {
+     "row": 1405,
+     "queries": [
+      "q17.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 211
+     }
+    },
+    {
+     "row": 1568,
+     "queries": [
+      "q12.sql"
+     ],
+     "cells": {
+      "l_commitdate": {
+       "value": "1993-12-31"
+      },
+      "l_receiptdate": {
+       "value": "1994-01-01"
+      },
+      "l_shipdate": {
+       "value": "1993-12-30"
+      },
+      "l_shipmode": {
+       "value": "MAIL"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 392
+     }
+    },
+    {
+     "row": 1661,
+     "queries": [
+      "q17.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 211
+     }
+    },
+    {
+     "row": 1916,
+     "queries": [
+      "q19.sql"
+     ],
+     "cells": {
+      "l_quantity": {
+       "value": "1.00"
+      },
+      "l_shipinstruct": {
+       "value": "DELIVER IN PERSON"
+      },
+      "l_shipmode": {
+       "value": "AIR"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 249
+     }
+    },
+    {
+     "row": 1984,
+     "queries": [
+      "q18.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 496
+     }
+    },
+    {
+     "row": 1985,
+     "queries": [
+      "q18.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 496
+     }
+    },
+    {
+     "row": 2172,
+     "queries": [
+      "q20.sql"
+     ],
+     "cells": {
+      "l_shipdate": {
+       "value": "1994-01-01"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 287
+     }
+    },
+    {
+     "row": 2192,
+     "queries": [
+      "q21.sql"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 548
+     }
+    },
+    {
+     "row": 2193,
+     "queries": [
+      "q21.sql"
+     ],
+     "cells": {
+      "l_commitdate": {
+       "value": "1996-01-27"
+      },
+      "l_receiptdate": {
+       "value": "1996-01-28"
+      }
+     },
+     "fk_rows": {
+      "lineitem(l_orderkey)->orders(o_orderkey)": 548,
+      "lineitem(l_partkey,l_suppkey)->partsupp(ps_partkey,ps_suppkey)": 14
+     }
+    }
+   ]
+  },
+  "diagnostics": []
+ },
+ "tables": {
+  "nation": {
+   "rows": 25,
+   "sha256": "147345e1b6d3880dd1eb865a7c7dbe97ea222910f40d972e107cfcc5b2a76326",
+   "bytes": 1932,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      25
+     ],
+     "sha256": "147345e1b6d3880dd1eb865a7c7dbe97ea222910f40d972e107cfcc5b2a76326"
+    }
+   ],
+   "head": [
+    "1|SAUDI ARABIA|1|e7uEDHymky536b15ArKI2jXiGZqRQ3mADcqQmEYXZnXCgJ73qVVjPnM",
+    "2|FRANCE|4|nUhfrYyzH574UW4E1hACg3Dr3xnjLQmlyf637S5ipCfKzPMb9Wc8v5wHBMpFk",
+    "3|GERMANY|2|1iiI3KF7u6QwNuMfVh4ENrt0usB39Z5CjLZ1kPnRPaNRIw3qCDhCQZY9dBCIy"
+   ]
+  },
+  "region": {
+   "rows": 5,
+   "sha256": "bff9efa1115060cd34e912cc9750cd7c476cb3c5b84c8acc6c5e1a730c1d10ff",
+   "bytes": 451,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      5
+     ],
+     "sha256": "bff9efa1115060cd34e912cc9750cd7c476cb3c5b84c8acc6c5e1a730c1d10ff"
+    }
+   ],
+   "head": [
+    "1|EUROPE|eR4nE4PICUDuc0VXMVfPnE4qvhpc1HGqjY6qC9Q7N9wqtOXUEUmbTE8fOo8AHSGrwsKAzEeoQ4zTermBuSBNta",
+    "2|EUROPE|DNEiord979dZAhVa9If7m9LbORl4ag0DSCMVgaBu75j8PBdBKyCK9EM6sWV0GiAUfaZ9h4fuv7RcaLaqUZLjcHpxi1CyAlPSfZK5E69BPkwOs",
+    "3|4T1efVoQKe6yHZmNZNr|teYcH4jccuYhLmKsLbYJVPTmpO9yPUu4w88LoYVr1gvHKWuHv0XBKfxrVPpHnifiZpMToeTRs9j3NcyZh3OIL"
+   ]
+  },
+  "part": {
+   "rows": 3916,
+   "sha256": "1f80cd63f34e45cf66b0a08cbaad06951d4da742f8c105767d1453bb3f72d0eb",
+   "bytes": 817523,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      1230
+     ],
+     "sha256": "ca8001fa04c535f4198da5efd45b5dc69010b79735e7d1281a4776a4c89e446b"
+    },
+    {
+     "rows": [
+      1230,
+      2460
+     ],
+     "sha256": "6ad57c92ecaee9daf0c17bac59859e2f36a3bf7a56150d32e042612e3a5facd8"
+    },
+    {
+     "rows": [
+      2460,
+      3690
+     ],
+     "sha256": "498864728e49988cfe187b81f387b00ca80fb4bbae26d67df9860e6c6fcb16fe"
+    },
+    {
+     "rows": [
+      3690,
+      3916
+     ],
+     "sha256": "262b9e5f70be5348adddcab0d7f13213d3d75408c2a230e2fdbb27fd0b920cbe"
+    }
+   ],
+   "head": [
+    "1|hIAJbkGXvowgreen|9oe3nSEIeo|jWK0Fas|VpSEf8VGLBa1dMAVcQx5MDPZAHH6wLYuN28FFM7QBZnxRdJImhF9bEODyKYkozBRASS|14|V4Spr9DfXBKGd06MxcclGUXxYUOijZV|826210.67|mLLZMMu4uYuNzbQblsMX1ctM66cKSvtDVlIt616h2Y9wKNdhUQNSJKk",
+    "2|LpaL3cXWdHP|zPhwH3G6jzpe5DAgeQGrvD31|WcUU|dNo8XZLDw2aA1Sv1yv5yUW0F2WEj3fjwO2cm5PR7ldtJjXKsmKKjPrFO|78|SM BOX|752140.99|cyqk42LymNoFELOFcZlR5GhhEUsO8dbpLoymhP20mfPXuiCGb4To4hYPOt7Nk343lYbSDPAZ2CeJfEFd4YbIV9az8T5fBtySStoaEnP4lCLJnWai2ZKX4m",
+    "3|forestDjUXR3vt6Iu5Oh3BCv|6SpOfqYQiqaTMLTxrvvKjKjUW8ws5qMdXUrFyxlUT|85TupNkrEFi29geD6lL8o9AGA85|sxz0t2zBCRKBSSe0HX9gDQM4rtUHX8hKRQr2FIK1hKOPL1PD6Aeh7UwIoIbQ2a5HBRASS|3|MED BOX|101350.56|b9PfOlQ90DRCQKgq49bncz04jpdea4xowdslbRUNVaO1YTGHU5KpPLzunieE5JwwQzrtGNbDd4kB15P4dCSZ7xhqiFR87e"
+   ]
+  },
+  "supplier": {
+   "rows": 195,
+   "sha256": "447c8e91140053f6ac6b8e1dcb23bfa7ad48aa30d9dc993b69156fb16a5ec67a",
+   "bytes": 28646,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      195
+     ],
+     "sha256": "447c8e91140053f6ac6b8e1dcb23bfa7ad48aa30d9dc993b69156fb16a5ec67a"
+    }
+   ],
+   "head": [
+    "1|T7unfAr86gPV0YpX0C5Vwsll|LL3QauFTIn4AF7e0veN2|4|5yxo0HmdMSTQ3s|679983.15|7OSzdBjr2FGczPECQz7TOSAt5VCsMERWyy1oBNUq9qFGvBQzxm2UxM",
+    "2|8iZLmWjjjMBBjHHS6|De70SrmPLhwE939EW46EFBBr|22|QAVXlSAl4YGZKi|24413.55|66NIO9OtnPL2oNaXGZXZdbBVThFEHn1P651D6yNSTdduR15FiUnaSRbXhoMs2IkhfWx6xIo0kgjyDLE4Z3",
+    "3|T8OP7NHqaToEeuEHrR|ABEJdf0jfPwGK3PHO907YDTw7SMB3l|13|v7ME5itOON8qn|992135.63|tAOlyx4qu2w9Rtshvvwud5yrMKzdkAW1whHu7c8SgJtQ8MKLJXhmhAoSwiXbkv9L4PYvnE1mL4w3e6ky7QQzGFooFy4DsKil0S4smrw"
+   ]
+  },
+  "partsupp": {
+   "rows": 306,
+   "sha256": "f31209a39c48f93ce89dd75a023fa9805b9d07d52f9156a5ac00faa03a9b572c",
+   "bytes": 28178,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      306
+     ],
+     "sha256": "f31209a39c48f93ce89dd75a023fa9805b9d07d52f9156a5ac00faa03a9b572c"
+    }
+   ],
+   "head": [
+    "1|1|458283|872681.13|wAKNFncDua01yz2ZZJ3jzDgC9vDujhhMGs5eHa",
+    "13|13|741469|246992.81|HCA3GVkykdV8ZINtFrwwWRLXnrFPncuJQo1VB2eK2G1O5UaxMs94jxGX9clKqjMcWrp3qssrcpYqCcmt",
+    "26|26|730040|210824.21|hVgxBdjKW1HFfMsQwpyIjwoDdtHMddXMVCv"
+   ]
+  },
+  "customer": {
+   "rows": 2937,
+   "sha256": "daa7f2a640048bcccc9b66235936747831fce0dc5fb5536294106e16743db762",
+   "bytes": 470893,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      1590
+     ],
+     "sha256": "42869a2180804780f35d2454839479e63c2e4213b5a6a1cab5585545f345f2de"
+    },
+    {
+     "rows": [
+      1590,
+      2937
+     ],
+     "sha256": "3782df2947047df63cd4710c89776aef9f92885eead09f88c6bfac642702864b"
+    }
+   ],
+   "head": [
+    "1|TdZ4x7vgPv|sraKy2XKE03DfkvOnU0V9OlSnVbzWZknv|13|0y42ztHCB91z8S|389756.74|3Ti5FdenvU6Kp|oBTXsjWr0HdkIRNHYNwzKYhE15d9GdkJSkqMonGlQhZ6b0pA04ULsekPymHUaQz64MFeWLbHZ4RuhN1PRaoA9VmmMFUwtGeBAGhHEmUVW0jU8DhtNv",
+    "2|jEHARUxc4sYdLZ1USnwp|yTghWmzhCoeVMM4ICrf1us6IBpobk7|8|OnN6xmZiGjIRCTA|506403.74|XkXwvrF3lwm5MSejuu1acpxns43xrP9Wm|8g2zFaZvE0hG6s16C2zxDKvDfeF2ZFPstj",
+    "3|4SEXbGhnnhtqbesKP5fN|EHutk7cKwdnhIi0TuuCWxxTiGFArsyYB8yujDH|1|FdYLLgWKptDAxjf|403489.76|BUILDING|J1MrC3Sz2nYUJBneDzt6iZvclUT1zvWVJ11Uyf55KzPJise3i4Ha85Jrr3tQO3hkEvaN3DnzP8kiOLspmjOQC0N72SFLo0PEb5H6rhRFwYDj9Sbodk0JLG7"
+   ]
+  },
+  "orders": {
+   "rows": 575,
+   "sha256": "00646f82425edee5b71cd0fd28b9a828793d59115b0547b192813d7a7dbfcdc5",
+   "bytes": 107598,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      575
+     ],
+     "sha256": "00646f82425edee5b71cd0fd28b9a828793d59115b0547b192813d7a7dbfcdc5"
+    }
+   ],
+   "head": [
+    "1|1999|FeolUEbFdvybOb94OAilHtNORARtC6LOQB5OwAAX|441830.93|1995-07-08|HIb3FtGjyWDVRgJ8hXAc9sn5amAFZUv|cPo789pue5Bo4S7RYjVMwj8u|803861|bJGen4Z0wDU1vYnmfoIWllNoOS1KEz8MwzUNx9Gxhh7x4QwQojA6FQEFgs",
+    "2|2587|F|910996.35|1993-12-16|58zkGuSZr70uDv4Qq5j8YNeygwKtxvLrbFDM89BCGzokZw5Lxtyb7L3JY|NxOA2ZuvD61N84pLE5|602913|EqegS6v29E1y7JbCkexLLqbZtm45a7GR8",
+    "3|101|ZG0w0PKIaA70CdW2wLSKq6qtRuW1SUhpFBFFgFMpl9Xunf|375738.08|1997-08-25|lFSdGdbtzaRAMl5PO6qZ0e5a15WPDl9ToH5NfFzN3EfkXXsAyYPe|0GtkahIJJidoqsbuh3R5UmmND65l|340717|YFHhP11Ak7E0tYlNpb3jlZ7zHf0lqGzZ8f4jnHUtQKaOtyuvDOSTxsfJCIHofaGX50uL96PYTCUIiemHwOWBIFIY"
+   ]
+  },
+  "lineitem": {
+   "rows": 2300,
+   "sha256": "8a8f2be74c539f661624582c3bd659ff1f749ff22740ff359fe876b7e402b1e3",
+   "bytes": 546740,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      1071
+     ],
+     "sha256": "953afec3f5103c28db238b4e0a6df3194efc2d97ee49f19a425bc326d2f895bc"
+    },
+    {
+     "rows": [
+      1071,
+      2142
+     ],
+     "sha256": "4cdbb0b77b2ea13fb12e3f52b2dfc8dde4f5ca53292cb564bd5e75f9a3fcef4d"
+    },
+    {
+     "rows": [
+      2142,
+      2300
+     ],
+     "sha256": "cf1be257e1555200e2c5af02adbdbed96fe77d7254756ba6f1e6692d627ab09e"
+    }
+   ],
+   "head": [
+    "1|3648|138|1|49.93|372720.08|0.95|459495.03|dUayPdmpsipra7EXPsUPzRtXc8m3gr3g5rBAkCSk0brkqUxuu8Wa6eVTPg|9rQkK6DwtLVqoovVbdHZ2yuXiFf0lzUjwHMJQYkSNJJEohH5RLIeXItu|1995-08-03|1996-11-07|1993-03-11|xl3Ye1sqdHq0IKhDifFrjONRG8yXG5YbIYp4Nt|SHIP|x2HvZ1DsZu7L1e1GdZtxyk6RLJGZ6UEPE2jslpETcgC",
+    "1|320|125|2|56.19|147554.44|0.09|783617.06|R|xPLr2icjYeevelOAkNjMATlqG0qlw5zpE8Uh|1993-04-01|1993-12-16|1997-11-19|c5XPB|AIR REG|NkayJsAwtBjHBLmh2O5eaRvIdjRciDflPuWTSgKWQcLTkplNbts2Y58I2A5xMI0MDdNdy4DbgM2i67nxeDSbPHRobDGyp1Hm4gDd5X0",
+    "1|3648|138|3|74.53|426364.88|0.45|168081.39|R|0uVHwfsFiyStkBOydmyTi6AwPhMU0sgGCljk|1995-08-14|1998-05-22|1997-08-03|DELIVER IN PERSON|7ns0jNwl2AGfaZLeoVWSoD4x1hp85MNdoEAYPT3QCob92vNArCzdLw38E|B2vRZ7xsezuUW2oa4Da4jQtmmuSteJ6"
+   ]
+  }
+ }
+}

@@ -25,7 +25,23 @@ r.ok, r.summary, r.guaranteed_failures
 ```
 
 `verify` materializes only the witness rows plus every row they reference, loads them into DuckDB
-and runs the real queries; every query marked `guaranteed` must return a row.
+and runs the real queries; every query marked `guaranteed` must return a row. Their values are the
+ones the generators make (`docs/design/generator-semantics.md`).
+
+### Reference generator
+
+`workload_planner.generate.ReferenceGenerator` is the generation semantics in plain Python: any
+cell, row range or chunk of a plan, without generating earlier rows. It is the reference the Rust
+engine is tested against; it is slow, so use it for small tables and samples.
+
+```python
+from workload_planner.generate import ReferenceGenerator
+
+g = ReferenceGenerator(p.plan)  # a PlanResult's plan, plan.json as a dict, or a workload_models Plan
+g.value("orders", 17, "o_orderdate"), g.text("orders", 17, "o_orderdate")
+list(g.rows("orders", 1000, 1010))
+g.chunk_csv("orders", 0)  # canonical CSV bytes of chunk 0
+```
 
 Bad arguments raise `ValueError`; a workload no plan can be made for raises `PlanningError`
 (its `diags` say why). Nothing is printed or written to disk.
