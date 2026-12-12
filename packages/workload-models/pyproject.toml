@@ -1,11 +1,32 @@
 [project]
-name = "workload-models"
+name = "wdg-models"
 version = "0.1.0"
 description = "Shared contracts (Pydantic models + JSON Schemas): extraction bundle, workload profile, plan, manifest"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["synthetic-data", "data-generation", "pydantic"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = ["pydantic>=2.9"]
+
+[project.urls]
+Homepage = "https://github.com/deepakdixit-e6x/workload-data-generator"
+Repository = "https://github.com/deepakdixit-e6x/workload-data-generator"
+Issues = "https://github.com/deepakdixit-e6x/workload-data-generator/issues"
+Documentation = "https://github.com/deepakdixit-e6x/workload-data-generator/tree/main/docs"
 
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "workload_models"  # import name; the distribution is wdg-models

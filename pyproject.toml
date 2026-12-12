@@ -3,17 +3,17 @@
 members = ["packages/*"]
 
 [tool.uv.sources]
-workload-models = { workspace = true }
-workload-extractor = { workspace = true }
-workload-planner = { workspace = true }
+wdg-models = { workspace = true }
+wdg-extractor = { workspace = true }
+wdg-planner = { workspace = true }
 
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.8",
-    "workload-models",
-    "workload-extractor[duckdb]",
-    "workload-planner[verify]",
+    "wdg-models",
+    "wdg-extractor[duckdb]",
+    "wdg-planner[verify]",
 ]
 
 [tool.pytest.ini_options]

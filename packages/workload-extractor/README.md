@@ -7,6 +7,9 @@ with statistics off (the default) no table is read at all; with statistics on, o
 
 Engines: DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark, ClickHouse.
 
+Install: `pip install "wdg-extractor[duckdb]"` (one extra per engine). The import name is
+`workload_extractor`.
+
 Status: **DuckDB implemented** (all three options; query history is not available in DuckDB).
 The other engines are not implemented yet.
 
@@ -164,7 +167,7 @@ one each value came from.
   `snowflake://user@account/SALES?warehouse=WH&role=READER`.
 - Queries run through SQLAlchemy, with a fallback to the driver's DB-API cursor where SQLAlchemy
   handles a statement badly (`SHOW …`, multi-statement scripts).
-- One dependency extra per engine: `workload-extractor[snowflake]`, `[databricks]`, `[trino]`,
+- One dependency extra per engine: `wdg-extractor[snowflake]`, `[databricks]`, `[trino]`,
   `[starburst-galaxy]`, `[clickhouse]`, `[duckdb]`, `[spark]`.
 - Read-only access is enough. Each engine guide lists the exact privileges.
 

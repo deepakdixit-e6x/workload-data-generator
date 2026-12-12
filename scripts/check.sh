@@ -6,3 +6,4 @@ uv run ruff check packages
 uv run ruff format --check packages
 uv run pytest -q
 uv run python scripts/build_engine_docs.py --check
+for d in packages/*/; do cmp -s LICENSE "${d}LICENSE" || { echo "${d}LICENSE differs from LICENSE"; exit 1; }; done

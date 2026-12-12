@@ -31,4 +31,11 @@ scripts/check.sh               # lint + format check + tests
 scripts/run_benchmarks.sh      # plan + verify the three benchmarks into out/benchmarks/
 ```
 
+Packages: `wdg-extractor` and `wdg-models` are on PyPI; `wdg-planner` is released as a wheel on
+GitHub Releases. See [RELEASING.md](RELEASING.md).
+
 Start with [docs/design/architecture.md](docs/design/architecture.md). Contribution rules: [AGENTS.md](AGENTS.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

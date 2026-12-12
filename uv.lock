@@ -21,18 +21,18 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "workload-extractor",
-    "workload-models",
-    "workload-planner",
+    "wdg-extractor",
+    "wdg-models",
+    "wdg-planner",
 ]
 
 [manifest.dependency-groups]
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.8" },
-    { name = "workload-extractor", extras = ["duckdb"], editable = "packages/workload-extractor" },
-    { name = "workload-models", editable = "packages/workload-models" },
-    { name = "workload-planner", extras = ["verify"], editable = "packages/workload-planner" },
+    { name = "wdg-extractor", extras = ["duckdb"], editable = "packages/workload-extractor" },
+    { name = "wdg-models", editable = "packages/workload-models" },
+    { name = "wdg-planner", extras = ["verify"], editable = "packages/workload-planner" },
 ]
 
 [[package]]
@@ -1299,13 +1299,13 @@ wheels = [
 ]
 
 [[package]]
-name = "workload-extractor"
+name = "wdg-extractor"
 version = "0.1.0"
 source = { editable = "packages/workload-extractor" }
 dependencies = [
     { name = "jinja2" },
     { name = "sqlglot" },
-    { name = "workload-models" },
+    { name = "wdg-models" },
 ]
 
 [package.optional-dependencies]
@@ -1335,15 +1335,15 @@ requires-dist = [
     { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.1" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "snowflake-connector-python", marker = "extra == 'snowflake'", specifier = ">=3.12" },
-    { name = "sqlglot", specifier = "==30.40.0" },
+    { name = "sqlglot", specifier = ">=30.40,<31" },
     { name = "trino", marker = "extra == 'starburst-galaxy'", specifier = ">=0.330" },
     { name = "trino", marker = "extra == 'trino'", specifier = ">=0.330" },
-    { name = "workload-models", editable = "packages/workload-models" },
+    { name = "wdg-models", editable = "packages/workload-models" },
 ]
 provides-extras = ["duckdb", "snowflake", "databricks", "trino", "starburst-galaxy", "clickhouse", "spark"]
 
 [[package]]
-name = "workload-models"
+name = "wdg-models"
 version = "0.1.0"
 source = { editable = "packages/workload-models" }
 dependencies = [
@@ -1354,7 +1354,7 @@ dependencies = [
 requires-dist = [{ name = "pydantic", specifier = ">=2.9" }]
 
 [[package]]
-name = "workload-planner"
+name = "wdg-planner"
 version = "0.1.0"
 source = { editable = "packages/workload-planner" }
 dependencies = [

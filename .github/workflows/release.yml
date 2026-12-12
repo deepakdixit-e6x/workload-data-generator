@@ -1,0 +1,137 @@
+name: Release
+
+# Release one package from a tag on main:   <package>-v<version>
+#   wdg-models-v0.1.0     -> PyPI + GitHub Release
+#   wdg-extractor-v0.1.0  -> PyPI + GitHub Release
+#   wdg-planner-v0.1.0    -> GitHub Release only (internal)
+# Manual run (Actions > Release > Run workflow): build a public package and publish it to TestPyPI.
+# PyPI uses trusted publishing (OIDC): no API token is stored. See RELEASING.md.
+
+on:
+  push:
+    tags:
+      - "wdg-models-v*"
+      - "wdg-extractor-v*"
+      - "wdg-planner-v*"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Public package to try on TestPyPI
+        type: choice
+        options: [wdg-models, wdg-extractor]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.which.outputs.package }}
+      version: ${{ steps.which.outputs.version }}
+      public: ${{ steps.which.outputs.public }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Resolve package and check version
+        id: which
+        shell: bash
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            package="${GITHUB_REF_NAME%-v*}"
+            tagged="${GITHUB_REF_NAME##*-v}"
+          else
+            package="${{ inputs.package }}"
+            tagged=""
+          fi
+          case "$package" in
+            wdg-models)    dir=workload-models;    public=true ;;
+            wdg-extractor) dir=workload-extractor; public=true ;;
+            wdg-planner)   dir=workload-planner;   public=false ;;
+            *) echo "::error::unknown package $package"; exit 1 ;;
+          esac
+          version=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('packages/$dir/pyproject.toml','rb'))['project']['version'])")
+          if [ -n "$tagged" ] && [ "$tagged" != "$version" ]; then
+            echo "::error::tag says $tagged but packages/$dir/pyproject.toml says $version"
+            exit 1
+          fi
+          {
+            echo "package=$package"
+            echo "version=$version"
+            echo "public=$public"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $package $version (public: $public)"
+      - run: uv sync --locked
+      - run: scripts/check.sh
+      - run: uv build --package "${{ steps.which.outputs.package }}" --out-dir dist
+      - run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/${{ needs.build.outputs.package }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && needs.build.outputs.public == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/${{ needs.build.outputs.package }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: GitHub Release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create release with the wheel and sdist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ needs.build.outputs.package }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PUBLIC: ${{ needs.build.outputs.public }}
+        run: |
+          if [ "$PUBLIC" = "true" ]; then
+            note="Also on PyPI: pip install $PACKAGE==$VERSION"
+          else
+            note="Internal package, not on PyPI. Install the wheel from this release."
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$PACKAGE $VERSION" \
+            --notes "$note"

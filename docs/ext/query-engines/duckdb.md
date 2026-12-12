@@ -117,7 +117,7 @@ top values, quantiles) may be included. You get back a second script that writes
 - **Generated script**: send us the fully qualified table names (or schemas) and we send back a
   ready-to-run script, with statistics if you want them.
 - **Connection**: run the extraction yourself with the `workload-extractor` Python package
-  (`pip install "workload-extractor[duckdb]"`), so nothing leaves your machine until you send the
+  (`pip install "wdg-extractor[duckdb]"`), so nothing leaves your machine until you send the
   bundle:
 
   ```python

@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, tests, docs (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: scripts/check.sh
+
+  benchmarks:
+    name: Plan and verify benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # fails if any query marked guaranteed returns no rows
+      - run: scripts/run_benchmarks.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-plans
+          path: out/benchmarks/
+          retention-days: 14
+
+  build:
+    name: Build packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build --all-packages --out-dir dist
+      - run: uvx twine check --strict dist/*
+      # each wheel installs and imports on its own (published dependencies, not the workspace)
+      - name: Smoke-test wheels
+        run: |
+          uv venv /tmp/smoke
+          uv pip install --python /tmp/smoke dist/wdg_models-*.whl dist/wdg_extractor-*.whl dist/wdg_planner-*.whl
+          /tmp/smoke/bin/python -c "import workload_models.bundle, workload_extractor.extract, workload_planner.cli"
+          /tmp/smoke/bin/python -c "from workload_extractor import extract; assert extract.render('duckdb', schemas=['main'])"

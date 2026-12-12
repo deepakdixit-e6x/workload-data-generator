@@ -63,7 +63,9 @@ Same inputs + seed + scale factor + version must give byte-identical plans and d
 
 ### sqlglot
 
-- Pinned to an exact version: parse tree shapes are part of planner behavior.
+- Pinned to an exact version in the planner: parse tree shapes are part of planner behavior.
+  The extractor (a public package installed in customer environments) uses a range within the
+  same major version; it only quotes identifiers and checks statements.
 - To upgrade: bump the pin, run `scripts/check.sh` and `scripts/run_benchmarks.sh`, diff the
   plans against the previous version, and explain every difference in the change description.
 
@@ -128,6 +130,11 @@ Same inputs + seed + scale factor + version must give byte-identical plans and d
   Mark anything not yet checked against a live engine as draft.
 - Extraction queries in docs are generated from the extractor templates, not copied by hand.
 - Keep READMEs current with what exists; label planned parts as planned.
+
+## Releases
+
+See `RELEASING.md`. Distributions are `wdg-models` and `wdg-extractor` (PyPI) and `wdg-planner`
+(GitHub Releases only); import names stay `workload_*`. Never upload to PyPI by hand.
 
 ## Commits
 

@@ -1,9 +1,21 @@
 [project]
-name = "workload-planner"
+name = "wdg-planner"
 version = "0.1.0"
 description = "Analyzes DDL, workload and query history and plans synthetic data generation (emits plan.json)"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["synthetic-data", "data-generation", "sql", "sqlglot", "benchmarking"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = [
     "sqlglot==30.40.0",  # pinned: AST shapes are part of planner semantics
 ]
@@ -14,6 +26,15 @@ workload-planner = "workload_planner.cli:main"
 [project.optional-dependencies]
 verify = ["duckdb>=2.0.1"]
 
+[project.urls]
+Homepage = "https://github.com/deepakdixit-e6x/workload-data-generator"
+Repository = "https://github.com/deepakdixit-e6x/workload-data-generator"
+Issues = "https://github.com/deepakdixit-e6x/workload-data-generator/issues"
+Documentation = "https://github.com/deepakdixit-e6x/workload-data-generator/tree/main/docs"
+
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "workload_planner"  # import name; the distribution is wdg-planner
