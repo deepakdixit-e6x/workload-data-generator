@@ -1,0 +1,12 @@
+{#- list_columns: columns of the tables and views in scope, in table order. -#}
+SELECT
+    database_name AS "catalog",
+    schema_name AS "schema",
+    table_name AS "table",
+    column_name AS "column",
+    CAST(column_index AS VARCHAR) AS "ordinal",
+    data_type AS "data_type",
+    CASE WHEN is_nullable THEN 'true' ELSE 'false' END AS "nullable"
+FROM duckdb_columns()
+WHERE NOT internal AND {{ column_filter }}
+ORDER BY "catalog", "schema", "table", column_index

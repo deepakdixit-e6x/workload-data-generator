@@ -4,10 +4,16 @@ version = "0.1.0"
 description = "Extracts DDL, query history and column statistics from supported query engines into a bundle"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["workload-models"]  # connectors come per engine, as extras
+dependencies = [
+    "workload-models",
+    "jinja2>=3.1",
+    "sqlglot==30.40.0",  # same pin as the planner: identifier quoting and the read-only check
+]  # engine drivers come per engine, as extras
 
 [project.optional-dependencies]
-duckdb = ["duckdb>=1.1"]
+duckdb = [
+    "duckdb>=1.1",
+]
 snowflake = ["snowflake-connector-python>=3.12"]
 databricks = ["databricks-sql-connector>=3.4"]
 trino = ["trino>=0.330"]

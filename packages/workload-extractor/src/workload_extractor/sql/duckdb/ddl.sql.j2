@@ -1,0 +1,11 @@
+{#- ddl: CREATE statements as DuckDB stores them (constraints included). -#}
+SELECT * FROM (
+    SELECT database_name AS "catalog", schema_name AS "schema", table_name AS "name", 'table' AS "kind", sql AS "sql"
+    FROM duckdb_tables()
+    WHERE NOT internal AND NOT temporary AND {{ table_filter }}
+    UNION ALL
+    SELECT database_name, schema_name, view_name, 'view', sql
+    FROM duckdb_views()
+    WHERE NOT internal AND NOT temporary AND {{ view_filter }}
+)
+ORDER BY "catalog", "schema", "name"
