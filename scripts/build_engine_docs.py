@@ -16,27 +16,25 @@ import sys
 from pathlib import Path
 
 from workload_extractor import extract
+from workload_extractor.engines import get_engine, implemented
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = ROOT / "docs" / "ext" / "query-engines"
 
-# per engine: the example request shown to customers
-EXAMPLES = {
-    "duckdb": {"schemas": ["my_schema"]},
-}
 
 
 def block(engine: str) -> str:
-    kw = EXAMPLES[engine]
+    eng = get_engine(engine)
+    kw = eng.doc_example  # the example request shown to customers
     steps = extract.render(engine, **kw)
     text = extract.script(engine, steps, out_dir="bundle", request=extract.request_for(**kw))
-    return f"```sql\n{text.rstrip()}\n```"
+    return f"```{eng.script_language}\n{text.rstrip()}\n```"
 
 
 def main() -> int:
     check = "--check" in sys.argv[1:]
     stale = []
-    for engine in EXAMPLES:
+    for engine in implemented():
         page = PAGES / f"{engine}.md"
         text = page.read_text(encoding="utf-8")
         pat = re.compile(r"(<!-- generated:script -->\n)(?:.*?\n)?(<!-- /generated:script -->)", re.S)

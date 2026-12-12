@@ -216,6 +216,9 @@ class DuckDB(Engine):
             "",
         ]
         for st in steps:
+            if st.status == "ready" and st.per_table:
+                lines += self.per_table_lines(st, out_dir)
+                continue
             lines.append(f"-- step {st.name} -> {out_dir}/{st.output}")
             if st.status == "ready" and st.sql:
                 fmt = "(FORMAT JSON)" if st.output.endswith((".json", ".jsonl")) else "(HEADER, FORCE_QUOTE *)"
@@ -223,3 +226,6 @@ class DuckDB(Engine):
             else:
                 lines += [f"-- {st.status}: {st.note}", ""]
         return "\n".join(lines)
+
+
+ENGINE = DuckDB
