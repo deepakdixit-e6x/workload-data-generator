@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
+from pathlib import Path
 from typing import Any
 
 from workload_models.plan import Plan, dump_plan, load_plan
@@ -37,7 +38,17 @@ from .plan.build import (
 from .plan.report import render_report
 from .workload import Workload
 
-__all__ = ["PlanResult", "PlanningError", "VerifyResult", "parse_scale_factor", "parse_size", "plan", "verify"]
+__all__ = [
+    "DataVerifyResult",
+    "PlanResult",
+    "PlanningError",
+    "VerifyResult",
+    "parse_scale_factor",
+    "parse_size",
+    "plan",
+    "verify",
+    "verify_data",
+]
 
 _UNITS = {
     "": 1,
@@ -235,18 +246,16 @@ class VerifyResult:
         return json.dumps(self.__dict__, indent=1, default=str) + "\n"
 
 
-def verify(result: PlanResult | Mapping[str, Any], workload: Workload) -> VerifyResult:
-    """Materialize the plan's witness rows in DuckDB and run the workload's queries on them.
-
-    `result` is a PlanResult or a plan read back from plan.json. History queries the plan left out
-    are not run. Needs the `verify` extra (duckdb).
-    """
-    from .verify.run import verify as run_verify
-
+def _plan_json(result: PlanResult | Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(result, PlanResult):
-        p = result.plan
-    else:  # read back from plan.json: refuse another format version or anything not a plan
-        p = json.loads(dump_plan(load_plan(json.dumps(dict(result)))))
+        return result.plan
+    # read back from plan.json: refuse another format version or anything not a plan
+    return json.loads(dump_plan(load_plan(json.dumps(dict(result)))))
+
+
+def _run_inputs(p: dict[str, Any], workload: Workload) -> tuple[list, list]:
+    """The statements verification runs (history queries the plan left out are not run) and the
+    views of the DDL as (catalog, schema, name, columns, query SQL)."""
     history = frozenset(q.id for q in workload.queries if q.from_history)
     planned = {q["id"] for q in p["queries"]["items"]}
     diags = Diagnostics()
@@ -259,5 +268,76 @@ def verify(result: PlanResult | Mapping[str, Any], workload: Workload) -> Verify
         {src: (cat, sch) for src, cat, sch in workload.ddl_locations},
     )
     views = [(v.catalog, v.schema, v.bare, v.columns, v.body.sql(workload.dialect)) for v in schema.views]
+    return statements, views
+
+
+def verify(result: PlanResult | Mapping[str, Any], workload: Workload) -> VerifyResult:
+    """Materialize the plan's witness rows in DuckDB and run the workload's queries on them.
+
+    `result` is a PlanResult or a plan read back from plan.json. History queries the plan left out
+    are not run. Needs the `verify` extra (duckdb).
+    """
+    from .verify.run import verify as run_verify
+
+    p = _plan_json(result)
+    statements, views = _run_inputs(p, workload)
     res = run_verify(p, statements, workload.dialect, workload.sessions(), views)
     return VerifyResult(res["materialized_rows"], res["summary"], res["guaranteed_failures"], res["results"])
+
+
+@dataclass(frozen=True)
+class DataVerifyResult:
+    sizing: dict[str, int]  # planned_bytes, bytes, difference_bytes (all tables)
+    tables: list[dict[str, Any]]  # per table: rows planned and loaded, planned bytes and bytes
+    primary_keys: list[dict[str, Any]]  # per table with a primary key: duplicates, nulls
+    foreign_keys: list[dict[str, Any]]  # per generated relationship: orphans
+    summary: dict[str, dict[str, int]]  # per plan status: queries, non_empty, errors
+    guaranteed_failures: list[dict[str, Any]]
+    results: list[dict[str, Any]]  # per query: id, l0 status, rows, error
+
+    @property
+    def ok(self) -> bool:
+        """Every guaranteed query returns rows, every row was loaded, keys are unique and
+        foreign keys resolve."""
+        return (
+            not self.guaranteed_failures
+            and all(t["rows_loaded"] == t["rows_planned"] for t in self.tables)
+            and all(k["duplicates"] == 0 and k["nulls"] == 0 for k in self.primary_keys)
+            and all(f["orphans"] == 0 for f in self.foreign_keys)
+        )
+
+    def to_json(self) -> str:
+        return json.dumps(self.__dict__, indent=1, default=str) + "\n"
+
+
+def verify_data(
+    result: PlanResult | Mapping[str, Any],
+    workload: Workload,
+    data_dir: str | Path,
+    *,
+    check_files: bool = True,
+) -> DataVerifyResult:
+    """Load the generated CSV in `data_dir` (written by workload_engine.generate for this plan) into
+    DuckDB and run the workload on the full data. Reports planned against actual bytes, primary key
+    duplicates and nulls, foreign keys without a parent, and the rows each query returns.
+
+    `check_files` compares every file's SHA-256 with manifest.json (sizes are always compared).
+    Raises DataError when the folder belongs to another plan or files are missing or changed.
+    Needs the `verify` extra (duckdb).
+    """
+    from .verify.data import verify_data as run_verify_data
+
+    p = _plan_json(result)
+    statements, views = _run_inputs(p, workload)
+    res = run_verify_data(
+        p, statements, workload.dialect, Path(data_dir), workload.sessions(), views, check_files=check_files
+    )
+    return DataVerifyResult(
+        res["sizing"],
+        res["tables"],
+        res["primary_keys"],
+        res["foreign_keys"],
+        res["summary"],
+        res["guaranteed_failures"],
+        res["results"],
+    )

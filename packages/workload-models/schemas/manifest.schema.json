@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.0",
+ "$comment": "workload-data-generator.manifest/1.1",
  "$defs": {
   "ChunkFile": {
    "additionalProperties": false,
@@ -165,6 +165,19 @@
   "plan_format": {
    "title": "Plan Format",
    "type": "string"
+  },
+  "plan_sha256": {
+   "anyOf": [
+    {
+     "pattern": "^[0-9a-f]{64}$",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Plan Sha256"
   },
   "seed": {
    "title": "Seed",

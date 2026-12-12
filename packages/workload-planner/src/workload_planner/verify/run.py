@@ -84,12 +84,12 @@ def _q(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _places(m: Materializer, con: Any) -> dict[str, str]:
+def _places(tables: dict[str, dict[str, Any]], con: Any) -> dict[str, str]:
     """Create the catalogs and schemas tables live in (an in-memory database per catalog). Returns
     each table's quoted DuckDB name: its location, or its plain name when the location is unknown."""
     names, attached, made = {}, set(), set()
     default_catalog = con.execute("SELECT current_database()").fetchone()[0]
-    for name, t in m.tables.items():
+    for name, t in tables.items():
         loc = t.get("location")
         if loc is None:
             names[name] = _q(name)
@@ -163,7 +163,7 @@ def verify(
     m = Materializer(plan)
     data = m.materialize()
     con = duckdb.connect()
-    places = _places(m, con)
+    places = _places(m.tables, con)
     for name, t in m.tables.items():
         cols = t["columns"]
         where = places[name]
