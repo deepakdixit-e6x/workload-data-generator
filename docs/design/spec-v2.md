@@ -394,7 +394,9 @@ value keep a shared domain and ignore their statistics. Each column records
 what came from statistics in `stats_sources`.
 
 **Nulls.** From statistics (`null_count / rows_examined`), else nullable
-columns default to 1/20, else 0. Key columns and NOT NULL columns get 0.
+columns default to 1/20, else 0. Key columns, NOT NULL columns and calendar
+columns (the day and its derived parts: year, month, month_seq, ...) get 0;
+a null month_seq would add a second row to `SELECT DISTINCT d_month_seq ...`.
 This holds for columns the workload joins on or filters with `IS NOT NULL`
 too: such filters usually exist because the column has nulls, and nulls in
 join keys (optional relationships) are part of what the workload measures.
