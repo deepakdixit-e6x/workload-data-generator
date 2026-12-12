@@ -25,6 +25,7 @@ from .canonical import CANONICAL_CSV, frac_str
 from .domains import DEFAULTS, LiteralRegistry, build_column_plans, render_literal
 from .keys import IntKey, composite_capacity
 from .sizing import SF_UNIT, Sizer, default_reference_rows, solve_growth
+from .solver import CUSTOMER_COUNT_SOURCES, MET, SolverResult, solve
 from .witness import WitnessPlanner
 
 GENERATOR_VERSION = "0.1.0-proto"
@@ -161,19 +162,92 @@ def _merge_observed(items: list[dict[str, tuple[int, int, int, int]]]) -> dict[s
     return {m: out[m] for m in sorted(out)}
 
 
+def _observed_result_rows(inp: PlanInputs) -> dict[str, list[int]]:
+    return {src: list(obs["result_rows"]) for src, obs in sorted(inp.observed.items()) if "result_rows" in obs}
+
+
+def _cardinality(
+    solved: SolverResult,
+    ti: int,
+    variants: list,
+    inp: PlanInputs,
+    rows: dict[str, int],
+    counts: dict[str, int],
+    count_sources: dict[str, str],
+) -> dict[str, Any]:
+    """Per template: result rows (L1) target and estimate at the planned size, and rows scanned (L2)
+    as reported. Targets are the customer's numbers scaled by planned / customer rows."""
+    out: dict[str, Any] = {}
+    entry = solved.templates.get(ti)
+    if entry is not None:
+        cons = entry["constraints"]
+        obs = [
+            inp.observed[qa.source]["result_rows"]
+            for qa in variants
+            if "result_rows" in inp.observed.get(qa.source, {})
+        ]
+        customer = Fraction(sum(o[3] for o in obs), sum(o[0] for o in obs))
+        if not cons:
+            out["result_rows"] = {"status": "not_modeled", "reason": entry["reason"], "customer_rows": customer}
+        else:
+            n = sum(c.runs for c in cons)
+            root = cons[0].root
+            target = sum((c.target * c.runs for c in cons), Fraction(0)) / n
+            est = sum((solved.selectivity[c.query] * c.runs for c in cons), Fraction(0)) / n
+            met = target == est or (target > 0 and abs(est / target - 1) <= MET)
+            out["result_rows"] = {
+                "status": "solved" if met else "compromise",
+                **({"reason": entry["reason"]} if entry["reason"] else {}),
+                "root": root,
+                "customer_rows": customer,
+                "target_selectivity": target,
+                "target_rows": target * rows[root],
+                "estimate_rows": est * rows[root],
+                "queries": [c.query for c in cons],
+            }
+    scanned = [
+        inp.observed[qa.source]["rows_scanned"] for qa in variants if "rows_scanned" in inp.observed.get(qa.source, {})
+    ]
+    tables = sorted({t for qa in variants for t in qa.tables})
+    if scanned and tables and all(count_sources.get(t) in CUSTOMER_COUNT_SOURCES for t in tables):
+        customer = Fraction(sum(o[3] for o in scanned), sum(o[0] for o in scanned))
+        planned = sum(rows[t] for t in tables)
+        out["rows_scanned"] = {
+            "status": "report_only",
+            "customer_rows": customer,
+            "target_rows": customer * planned / sum(counts[t] for t in tables),
+            "estimate_rows": Fraction(planned),
+        }
+    return out
+
+
+def _template_groups(analyses: list, inp: PlanInputs) -> list[tuple[str, tuple[str | None, str | None], list]]:
+    """History queries grouped by template and session (the same query shape with other literals),
+    in plan.json order: most runs first."""
+    groups: dict[tuple[str, tuple[str | None, str | None]], list] = {}
+    for qa in analyses:
+        if qa.source in inp.history:
+            groups.setdefault((qa.template, inp.sessions.get(qa.source, (None, None))), []).append(qa)
+    out = [(t, sess, vs) for (t, sess), vs in groups.items()]
+    out.sort(key=lambda x: (-sum(qa.runs for qa in x[2]), x[0], json.dumps(_session_json(x[1]), sort_keys=True)))
+    return out
+
+
+def _session_json(session: tuple[str | None, str | None]) -> dict[str, Any] | None:
+    cat, sch = session
+    return {"catalog": cat, "schema": sch} if cat or sch else None
+
+
 def _templates(analyses: list, inp: PlanInputs, diags: Diagnostics) -> tuple[list, list[dict[str, Any]], int]:
     """Group history queries by template and session: the same query shape with other literals.
 
     Returns the queries that get witness rows (every plain SQL query; per history template, the
     `witness_variants` most-run variants), the template list for plan.json, and how many history
     queries get no witness rows."""
-    groups: dict[tuple[str, tuple[str | None, str | None]], list] = {}
-    for qa in analyses:
-        if qa.source in inp.history:
-            groups.setdefault((qa.template, inp.sessions.get(qa.source, (None, None))), []).append(qa)
+    groups = _template_groups(analyses, inp)
     chosen: set[str] = set()
     out = []
-    for (template, (cat, sch)), variants in groups.items():
+    for template, (cat, sch), variants in groups:
         ranked = sorted(variants, key=lambda qa: (-qa.runs, qa.id))
         picked = ranked[: inp.witness_variants]
         chosen |= {qa.id for qa in picked}
@@ -189,13 +263,12 @@ def _templates(analyses: list, inp: PlanInputs, diags: Diagnostics) -> tuple[lis
                 **({"observed": _observed_json(observed)} if observed else {}),
             }
         )
-    out.sort(key=lambda t: (-t["runs"], t["template"], json.dumps(t.get("session"), sort_keys=True)))
     witnessed = [qa for qa in analyses if qa.source not in inp.history or qa.id in chosen]
     skipped = len(analyses) - len(witnessed)
     if groups:
         diags.info(
             "workload.history_templates",
-            f"{sum(len(v) for v in groups.values())} history queries have {len(groups)} templates; "
+            f"{sum(len(v) for _, _, v in groups)} history queries have {len(groups)} templates; "
             f"{skipped} less-run variants get no witness rows (at most {inp.witness_variants} per template)",
         )
     return witnessed, out, skipped
@@ -301,6 +374,10 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     plans, info = build_column_plans(
         schema, rels, classes, reg, usage, groups, inp.name_rules, _column_stats(schema, inp, diags), inp.stats_values
     )
+    history_groups = _template_groups(analyses, inp)
+    solved = None
+    if any("result_rows" in inp.observed.get(qa.source, {}) for _, _, vs in history_groups for qa in vs):
+        solved = solve([vs for _, _, vs in history_groups], inp.observed, schema, rels, plans, counts, count_sources)
     sizer = Sizer(schema, plans)
     R = default_reference_rows(schema, classes, counts, info, sizer, diags)
     alpha = {t: (Fraction(0) if t in inp.fixed_tables else c.alpha) for t, c in classes.items()}
@@ -367,6 +444,11 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     topo = topo_order(schema, rels)
     witness_planner = WitnessPlanner(schema, plans, rels, rows, keys, group_sizes, topo)
     witnessed, templates_json, not_witnessed = _templates(analyses, inp, diags)
+    if solved is not None:
+        for ti, t in enumerate(templates_json):
+            card = _cardinality(solved, ti, history_groups[ti][2], inp, rows, counts, count_sources)
+            if card:
+                t["cardinality"] = card
     statuses = witness_planner.run(witnessed)
 
     fingerprint_input = {
@@ -392,6 +474,8 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         **({"runs": dict(sorted(inp.runs.items()))} if inp.runs else {}),
         **({"witness_variants": inp.witness_variants} if inp.history else {}),
         **({"column_stats": sorted(inp.column_stats), "stats_values": inp.stats_values} if inp.column_stats else {}),
+        # observed result rows set literal weights and domains (result-size solver)
+        **({"observed_result_rows": _observed_result_rows(inp)} if solved is not None else {}),
     }
     config_fp = hashlib.sha256(canonical_json(fingerprint_input).encode()).hexdigest()
 
@@ -544,6 +628,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
                 for s in statuses
             ],
             **({"templates": templates_json} if templates_json else {}),
+            **({"solver": solved.summary} if solved is not None else {}),
         },
         "witnesses": witness_json,
         "diagnostics": diags.items,

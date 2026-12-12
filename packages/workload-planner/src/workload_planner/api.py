@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cached_property
 from pathlib import Path
@@ -294,6 +294,9 @@ class DataVerifyResult:
     summary: dict[str, dict[str, int]]  # per plan status: queries, non_empty, errors
     guaranteed_failures: list[dict[str, Any]]
     results: list[dict[str, Any]]  # per query: id, l0 status, rows, error
+    # history result sizes (L1): per template target, estimate, actual and |ln((actual+1)/(target+1))|,
+    # and the median of that error; reported, not part of `ok`
+    cardinality: dict[str, Any] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -340,4 +343,5 @@ def verify_data(
         res["summary"],
         res["guaranteed_failures"],
         res["results"],
+        res["cardinality"],
     )

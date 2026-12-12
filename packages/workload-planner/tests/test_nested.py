@@ -84,7 +84,7 @@ def test_struct_field_nullability_fixed_arrays_and_refusals():
 def test_plan_has_nested_generators(dialect):
     r = plan(_workload(dialect), seed=3, size="200KB")
     p = json.loads(r.to_json())
-    assert p["plan_format"] == PLAN_FORMAT == "workload-data-generator.plan/1.1"
+    assert p["plan_format"] == PLAN_FORMAT == "workload-data-generator.plan/1.2"
     load_plan(r.to_json())  # the contract accepts it
     cols = {c["name"]: c for c in p["tables"][0]["columns"]}
     assert {n: c["type"] for n, c in cols.items()} == LABELS

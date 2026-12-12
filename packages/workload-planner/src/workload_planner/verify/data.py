@@ -8,14 +8,16 @@ and manifest.json (workload_models.manifest).
 from __future__ import annotations
 
 import hashlib
+import math
 from collections import defaultdict
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import sqlglot
 
 from workload_models.manifest import load_manifest
-from workload_models.plan import Plan, dump_plan
+from workload_models.plan import Plan, dump_plan, json_exact
 
 from ..errors import DataError
 from .run import _create_views, _places, _q, _use, column_type, duck_type, is_nested
@@ -193,6 +195,7 @@ def verify_data(
         s["queries"] += 1
         s["non_empty"] += 1 if r["rows"] else 0
         s["errors"] += 1 if "error" in r else 0
+    cardinality = result_sizes(plan, results)
     planned = int(plan["sizing"]["planned_bytes"])  # the plan's total (tables' sizes are each rounded down)
     actual = sum(o.bytes for o in manifest.tables if o.name in tables)
     return {
@@ -203,5 +206,43 @@ def verify_data(
         "summary": dict(summary),
         "guaranteed_failures": failed,
         "results": results,
+        "cardinality": cardinality,
         **({"view_errors": view_errors} if view_errors else {}),
     }
+
+
+def log_ratio(actual: Fraction, target: Fraction) -> float:
+    """|ln((actual + 1) / (target + 1))|: 0 when equal, defined for empty results (a report number)."""
+    return abs(math.log((actual + 1) / (target + 1)))
+
+
+def result_sizes(plan: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Result rows (L1) of the history templates the solver targeted: the target and estimate from
+    plan.json against the rows the template's queries returned (their mean)."""
+    rows = {r["id"]: r["rows"] for r in results}
+    out = []
+    for t in (plan.get("queries") or {}).get("templates") or []:
+        rr = (t.get("cardinality") or {}).get("result_rows")
+        if not rr or rr["status"] == "not_modeled":
+            continue
+        got = [rows[q] for q in rr["queries"] if rows.get(q) is not None]
+        if not got:
+            continue
+        actual = Fraction(sum(got), len(got))
+        target = Fraction(rr["target_rows"])
+        out.append(
+            {
+                "template": t["template"],
+                "status": rr["status"],
+                "target_rows": json_exact(target),
+                "estimate_rows": json_exact(Fraction(rr["estimate_rows"])),
+                "actual_rows": json_exact(actual),
+                "abs_log_ratio": round(log_ratio(actual, target), 6),
+            }
+        )
+    errors = sorted(x["abs_log_ratio"] for x in out)
+    median = None
+    if errors:
+        mid = len(errors) // 2
+        median = errors[mid] if len(errors) % 2 else round((errors[mid - 1] + errors[mid]) / 2, 6)
+    return {"templates": out, "median_abs_log_ratio": median}

@@ -37,7 +37,7 @@ from pydantic import (
 
 PLAN_FORMAT_NAME = "workload-data-generator.plan"
 PLAN_FORMAT_MAJOR = 1
-PLAN_FORMAT_MINOR = 1  # 1.1: nested generators (list, map, struct)
+PLAN_FORMAT_MINOR = 2  # 1.1: nested generators (list, map, struct); 1.2: result-size targets
 PLAN_FORMAT = f"{PLAN_FORMAT_NAME}/{PLAN_FORMAT_MAJOR}.{PLAN_FORMAT_MINOR}"
 
 JSON_INT_LIMIT = 2**53  # integers with a larger magnitude are written as strings
@@ -709,6 +709,37 @@ class Session(Model):
     schema_name: str | None = Field(alias="schema")
 
 
+class ResultRows(Model):
+    """Result rows of a history template (L1): the customer's mean, and at the planned size the
+    target (customer selectivity on the root table times its planned rows) and the solver's
+    estimate. `status`: solved (estimate within 10% of the target), compromise (conflicting or
+    unreachable targets), not_modeled (`reason` says why)."""
+
+    status: Literal["solved", "compromise", "not_modeled"]
+    reason: str | None = None
+    customer_rows: Exact
+    root: str | None = None
+    target_selectivity: Exact | None = None
+    target_rows: Exact | None = None
+    estimate_rows: Exact | None = None
+    queries: list[str] | None = None  # the history queries the solver used
+
+
+class RowsScanned(Model):
+    """Rows scanned of a history template (L2), scaled like result rows; reported, not solved:
+    generated files have no pruning layout, so the estimate is every row of the template's tables."""
+
+    status: Literal["report_only"]
+    customer_rows: Exact
+    target_rows: Exact
+    estimate_rows: Exact
+
+
+class Cardinality(Model):
+    result_rows: ResultRows | None = None
+    rows_scanned: RowsScanned | None = None
+
+
 class Template(Model):
     template: str
     session: Session | None = None
@@ -717,12 +748,22 @@ class Template(Model):
     runs: Int
     witnessed: list[str]
     observed: dict[str, ObservedMetric] | None = None
+    cardinality: Cardinality | None = None  # plan format 1.2
+
+
+class SolverSummary(Model):
+    method: str
+    sweeps: Int
+    constraints: Int
+    variables: Int
+    columns_changed: list[str]
 
 
 class Queries(Model):
     summary: dict[str, Int]
     items: list[QueryItem]
     templates: list[Template] | None = None
+    solver: SolverSummary | None = None  # plan format 1.2: when history reports result rows
 
 
 class CellRef(Model):

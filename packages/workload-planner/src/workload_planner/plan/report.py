@@ -64,6 +64,21 @@ def render_report(plan: dict[str, Any]) -> str:
                 out.append(f"- `{i['id']}`: " + "; ".join(reasons[:3]))
             out.append("")
 
+    templates = [t for t in (plan["queries"].get("templates") or []) if (t.get("cardinality") or {}).get("result_rows")]
+    if templates:
+        out.append("## Result sizes from history (L1)\n")
+        out.append("Targets are the customer's result rows scaled to the planned rows of the template's root table.\n")
+        out.append("| Template | Status | Root | Customer rows | Target rows | Estimate rows | Why not modeled |")
+        out.append("| --- | --- | --- | ---: | ---: | ---: | --- |")
+        for t in templates:
+            r = t["cardinality"]["result_rows"]
+            tgt = f"{_f(r['target_rows']):,.1f}" if "target_rows" in r else ""
+            est = f"{_f(r['estimate_rows']):,.1f}" if "estimate_rows" in r else ""
+            out.append(
+                f"| `{t['template']}` | {r['status']} | {r.get('root') or ''} | {_f(r['customer_rows']):,.1f} | "
+                f"{tgt} | {est} | {(r.get('reason') or '').replace('|', '/')} |"
+            )
+        out.append("")
     out.append("## Tables\n")
     out.append("| Table | Class | α | Reference rows | Rows | Row width (B) | Planned | Why |")
     out.append("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |")
