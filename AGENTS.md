@@ -21,7 +21,7 @@ Start with `docs/design/architecture.md`. Details are in `docs/design/spec-v2.md
 | `docs/ext/` | Customer-facing docs. Plain language; no internal terms |
 | `docs/design/` | Specs, architecture, decisions (`decisions/NNNN-title.md`) |
 | `benchmarks/` | Public TPC-H, TPC-DS, ClickBench DDL and queries (test inputs) |
-| `scripts/` | `check.sh`, `run_benchmarks.sh`, `build_spec_html.py` |
+| `scripts/` | `check.sh`, `run_benchmarks.py`, `build_spec_html.py` |
 | `out/` | Generated output. Gitignored; never edit by hand |
 
 ## Commands
@@ -29,8 +29,7 @@ Start with `docs/design/architecture.md`. Details are in `docs/design/spec-v2.md
 ```sh
 uv sync                       # install all packages + dev tools (one workspace, one lock file)
 scripts/check.sh              # lint + format check + tests: run before every commit
-scripts/run_benchmarks.sh     # plan + verify the three benchmarks into out/benchmarks/
-uv run workload-planner plan --help
+uv run python scripts/run_benchmarks.py   # plan + verify the three benchmarks into out/benchmarks/
 ```
 
 ## Rules that must not break
@@ -64,7 +63,7 @@ Same inputs + seed + scale factor + version must give byte-identical plans and d
 ### sqlglot
 
 - Pinned to an exact version: parse tree shapes are part of planner behavior.
-- To upgrade: bump the pin, run `scripts/check.sh` and `scripts/run_benchmarks.sh`, diff the
+- To upgrade: bump the pin, run `scripts/check.sh` and `scripts/run_benchmarks.py`, diff the
   plans against the previous version, and explain every difference in the change description.
 
 ### Privacy and security
@@ -92,7 +91,7 @@ Same inputs + seed + scale factor + version must give byte-identical plans and d
    knows SQL, not generation; planning does not parse SQL; the engine reads only `plan.json`.
 3. Add or update tests (see below).
 4. Run `scripts/check.sh`. If planning, analysis or keys changed, also run
-   `scripts/run_benchmarks.sh`: every `guaranteed` query must still return rows, with zero
+   `scripts/run_benchmarks.py`: every `guaranteed` query must still return rows, with zero
    engine errors.
 5. Update docs in the same change:
    - behavior or design change → `docs/design/` (and an ADR in `decisions/` for a real decision)
@@ -101,6 +100,8 @@ Same inputs + seed + scale factor + version must give byte-identical plans and d
 
 ## Code conventions
 
+- Every package is a Python API (functions and classes); no command-line tools. Library code
+  returns values and raises exceptions; it does not print or choose where files go.
 - Python 3.12, type hints on public functions. `ruff` for lint and format (config in the root
   `pyproject.toml`, line length 120).
 - Dataclasses for internal state; Pydantic only for what is written to disk.

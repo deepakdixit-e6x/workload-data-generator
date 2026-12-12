@@ -558,7 +558,7 @@ widths, explicit float operations, and no dependence on NumPy version changes.
   there.
 - The boundary is `plan.json`, which also makes the plan inspectable,
   diffable, and the unit of reproducibility. The engine can additionally be
-  shipped as a Python wheel (PyO3) so users run one CLI.
+  shipped as a Python wheel (PyO3) so users call one Python API.
 - Planner determinism: exact rationals (`fractions.Fraction`), no floats in
   plan values, pinned dependency versions recorded in the plan.
 
