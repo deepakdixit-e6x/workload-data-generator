@@ -288,3 +288,43 @@ def test_config_fingerprint_covers_size_and_chunking(tmp_path):
     }
     assert len(fps) == 5
     assert plan(w, seed=1, size="1MB").plan["config_fingerprint"] in fps  # stable
+
+
+def test_witness_reaches_item_through_return_key_chain(tmp_path):
+    """A return's item is its own key component, taken from the sale it returns, which takes it
+    from the item: the witness must place the return row so that this chain reaches the item the
+    query joins (TPC-DS 83.sql at SF0.1 returned no rows)."""
+    from workload_planner.generate.reference import ReferenceGenerator
+
+    ddl = tmp_path / "ddl.sql"
+    ddl.write_text(
+        "CREATE TABLE item (i_item_sk INTEGER PRIMARY KEY, i_item_id VARCHAR(16) NOT NULL);"
+        "CREATE TABLE sale (s_item_sk INTEGER NOT NULL REFERENCES item (i_item_sk), s_no INTEGER NOT NULL, "
+        "PRIMARY KEY (s_item_sk, s_no));"
+        "CREATE TABLE ret (r_item_sk INTEGER NOT NULL REFERENCES item (i_item_sk), r_no INTEGER NOT NULL, "
+        "r_qty INTEGER, PRIMARY KEY (r_item_sk, r_no), "
+        "FOREIGN KEY (r_item_sk, r_no) REFERENCES sale (s_item_sk, s_no));"
+        "CREATE TABLE wret (w_item_sk INTEGER NOT NULL REFERENCES item (i_item_sk), w_no INTEGER NOT NULL, "
+        "w_qty INTEGER, PRIMARY KEY (w_item_sk, w_no), "
+        "FOREIGN KEY (w_item_sk, w_no) REFERENCES sale (s_item_sk, s_no));"
+    )
+    q = tmp_path / "q.sql"
+    q.write_text(
+        "WITH a AS (SELECT i_item_id id, sum(r_qty) q FROM ret, item WHERE r_item_sk = i_item_sk GROUP BY i_item_id),"
+        " b AS (SELECT i_item_id id, sum(w_qty) q FROM wret, item WHERE w_item_sk = i_item_sk GROUP BY i_item_id)"
+        " SELECT a.id FROM a, b WHERE a.id = b.id;\n"
+        "SELECT count(*) FROM ret WHERE r_qty = 7;\n"  # moves the first query's ret row off the middle
+    )
+    w = Workload.from_sql("duckdb", [ddl], [q])
+    p = plan(w, seed=5, row_counts={"item": 100000, "sale": 200000, "ret": 30, "wret": 20}).plan
+    assert all(i["l0"] == "guaranteed" for i in p["queries"]["items"])
+    g = ReferenceGenerator(p)
+
+    def ids(t: str, col: str) -> set:
+        items = {g.value("item", r, "i_item_sk"): r for r in range(g.n_rows["item"])}
+        return {g.value("item", items[g.value(t, r, col)], "i_item_id") for r in range(g.n_rows[t])}
+
+    # the id the witness item rows share is reached from both return tables
+    wid = {g.value("item", int(x["row"]), "i_item_id") for x in p["witnesses"]["item"]}
+    assert len(wid) == 1
+    assert wid <= ids("ret", "r_item_sk") & ids("wret", "w_item_sk")
