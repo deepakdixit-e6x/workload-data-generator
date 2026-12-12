@@ -1,6 +1,6 @@
 """Write the known-answer vectors of the generation semantics (docs/design/generator-semantics.md).
 
-usage: uv run python scripts/build_vectors.py
+usage: uv run python scripts/build_vectors.py [file.json ...]   (default: the files not written yet)
 
 Vectors are frozen: tests check that the reference generator (and the Rust engine) reproduce them.
 Rewrite them only with a deliberate change of the semantics, which needs a new generator version.
@@ -23,6 +23,7 @@ from workload_planner.generate.reference import (
     col_type,
     draw,
     float32_text,
+    json_string,
     mix,
     sm,
     stream_key,
@@ -92,6 +93,63 @@ def tpch_plan() -> dict:
     return json.loads(plan(w, seed=42, size="2MB", row_counts=counts, chunk_size="256KB").to_json())
 
 
+NESTED_DDL = """
+CREATE TABLE doc (
+  d_id INTEGER PRIMARY KEY,
+  d_tags VARCHAR[],
+  d_fixed SMALLINT[3],
+  d_nums STRUCT(i BIGINT, u UBIGINT, dec DECIMAL(9,3), f REAL, g DOUBLE, b BOOLEAN)[],
+  d_when STRUCT(d DATE, ts TIMESTAMP, t TIME, id UUID, raw BLOB, "we""ird\\name" VARCHAR),
+  d_attrs MAP(VARCHAR, INTEGER),
+  d_codes MAP(INTEGER, DOUBLE[]),
+  d_flags MAP(BOOLEAN, VARCHAR),
+  d_deep STRUCT(a STRUCT(b INTEGER[][], c MAP(DATE, STRUCT(x INTEGER))), n INTEGER)
+);
+"""
+NESTED_QUERIES = "SELECT d_tags FROM doc WHERE d_id = 3;\nSELECT d_when FROM doc WHERE d_id = 5 AND d_attrs IS NULL;\n"
+
+
+def _nodes(g: dict):
+    """Every node of a nested generator, depth first."""
+    for child in [g.get("element"), g.get("key"), g.get("value"), *g.get("fields", [])]:
+        if child:
+            yield child
+            yield from _nodes(child["generator"])
+
+
+def nested_plan() -> dict:
+    """Nested values of every kind: short lists, element and field nulls, repeated map keys
+    (small key domains), a pinned JSON value."""
+    w = Workload("duckdb", (("nested.sql", NESTED_DDL),), (Query("q.sql", NESTED_QUERIES),))
+    d = json.loads(plan(w, seed=11, row_counts={"doc": {"rows": 30, "mode": "fixed"}}, chunk_size=1500).to_json())
+    for c in d["tables"][0]["columns"]:
+        g = c["generator"]
+        if "length" in g and g["kind"] != "string":
+            g["length"] = {"min": 0, "max": 3} if c["name"] != "d_fixed" else g["length"]
+        for n in _nodes(g):
+            ng = n["generator"]
+            if ng["kind"] in ("list", "map"):
+                ng["length"] = {"min": 0, "max": 2}
+            if ng["kind"] == "string":
+                ng["length"] = {"min": 0, "max": 6}
+            if ng["kind"] == "binary":
+                ng["length"] = {"min": 0, "max": 4}
+            if n["null_fraction"] != "0":
+                n["null_fraction"] = "1/4"
+        if c["name"] == "d_codes":
+            g["key"]["generator"].update({"min": 1, "max": 3})
+            g["length"] = {"min": 2, "max": 5}
+        if c["name"] == "d_tags":
+            g["element"]["generator"]["distinct"] = 3
+        if c["name"] != "d_id":
+            c["null_fraction"] = "1/5"
+    d["witnesses"]["doc"][0]["cells"]["d_tags"] = {"value": '["x|y","say \\"hi\\""]'}
+    return json.loads(dump_plan(load_plan(json.dumps(d))))
+
+
+JSON_STRINGS = ["", "plain", 'q"uote', "back\\slash", "tab\there", "nl\n", "\x00\x1f\x7f", "Ünï列"]
+
+
 def plan_vectors(p: dict, full_text: bool) -> dict:
     g = ReferenceGenerator(p)
     tables = {}
@@ -155,17 +213,31 @@ def primitives() -> dict:
     }
 
 
-def main() -> int:
+def nested_vectors() -> dict:
+    return {**plan_vectors(nested_plan(), full_text=True), "json_string": [[t, json_string(t)] for t in JSON_STRINGS]}
+
+
+FILES = {
+    "primitives.json": primitives,
+    "small_plan.json": lambda: plan_vectors(small_plan(), full_text=True),
+    "tpch_2mb.json": lambda: plan_vectors(tpch_plan(), full_text=False),
+    "nested_plan.json": nested_vectors,  # plan format 1.1
+}
+
+
+def main(argv: list[str]) -> int:
+    """Write the named vector files, or every one that does not exist yet: frozen vectors are
+    rewritten only on purpose (planners change; the plans in them must not)."""
     OUT.mkdir(parents=True, exist_ok=True)
-    files = {
-        "primitives.json": primitives(),
-        "small_plan.json": plan_vectors(small_plan(), full_text=True),
-        "tpch_2mb.json": plan_vectors(tpch_plan(), full_text=False),
-    }
-    for name, data in files.items():
+    unknown = sorted(set(argv) - set(FILES))
+    if unknown:
+        sys.stderr.write(f"unknown vector files: {', '.join(unknown)}; known: {', '.join(FILES)}\n")
+        return 2
+    for name in argv or [n for n in FILES if not (OUT / n).exists()]:
+        data = FILES[name]()
         (OUT / name).write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -8,8 +8,9 @@ The plan's fields are defined by the models in `packages/workload-models/src/wor
 (JSON Schema: `packages/workload-models/schemas/plan.schema.json`). This page defines what they mean
 for the data.
 
-Status: frozen with plan format 1.0. A change to anything here changes generated data: it needs a
-new generator version and new known-answer vectors.
+Status: frozen with plan format 1.0; plan format 1.1 adds nested values (4.7, 6.1) and changes
+nothing else. A change to anything here changes generated data: it needs a new generator version
+and new known-answer vectors.
 
 ## 1. Notation
 
@@ -186,8 +187,8 @@ Bounds are inclusive. `U(n) = bounded(n, K_val, r, 0)` (with the wide form when 
   version: joins on such columns find matches through witness rows.
 - **`binary`** (`length`): `L` as for strings, from `K_len`; bytes `j*8 .. j*8+7` are the
   little-endian bytes of `draw(K_val, r, j)`, cut to `L` bytes.
-- **`default_complex`** (`type`): the JSON text `[]` for `list`, `{}` for `map` and `struct`.
-  (Nested values come with nested-type support.)
+- **`default_complex`** (`type`, plan format 1.0): the JSON text `[]` for `list`, `{}` for `map`
+  and `struct`. Planners of format 1.1 write the nested generators of 4.7 instead.
 
 ### 4.5 Distinct values
 
@@ -211,6 +212,36 @@ the background takes the rest. With `D` the least common multiple of the weights
   background's value at row `r` (as text), any later `%` becomes nothing, the j-th `_` (0-based)
   becomes `ALNUM[bounded(62, K_fill, r, j)]`, and every other character is itself.
 - **background**: the background generator's value at row `r`, with the column's own streams.
+
+### 4.7 Nested values
+
+A **`list`**, **`map`** or **`struct`** generator makes a nested value out of **nodes**: a list's
+`element`, a map's `key` and `value`, each of a struct's `fields`. A node has a type label (`type`),
+a `null_fraction` and a `generator`: one of 4.4 and 4.5 (no `mixture`, no keys), or again a `list`,
+`map` or `struct`.
+
+**Streams.** Every node has a path, a list of texts: the column is the empty path; a list's element
+adds `"element"`, a map's key `"map_key"` and its value `"map_value"`, a struct field named `f` adds
+`"field"`, `f`. A node's streams are `key(seed, t, c, path..., purpose)` with the purposes of 2.2;
+for the column (empty path) these are the column's own streams.
+
+**Positions.** A node is evaluated at a position `p`, a u64. The column at row `r` is at `p = r`.
+Wherever 4.4 and 4.5 say row `r`, a node's generator uses `p` and the node's streams.
+
+- **Node value** at `p`: null iff its `null_fraction` is above 0 and
+  `chance(null_fraction, key(.., path.., "null"), p, 0)`; else its generator's value at `p`. The
+  column itself has no null decision of its own here: section 3 decides its nulls.
+- **`list`** (`length`, `element`): `n = length.min + bounded(length.max - length.min + 1, K_len, p, 0)`;
+  element `j` (`0 <= j < n`) is the element node at position `child(p, j) = (sm(p) + j) mod 2^64`.
+  An empty list (`n = 0`) is not null.
+- **`map`** (`length`, `key`, `value`): `n` as for lists. Entry `j` has the key node at `child(p, j)`
+  and the value node at the same position. Entries are taken in order of `j`; an entry whose key has
+  the same canonical text (section 6) as an earlier entry's is left out, so a map has at most `n`
+  entries and its keys are unique. Keys are never null (`key.null_fraction` is 0) and never nested.
+- **`struct`** (`fields`): every field, in order, is its node at position `p`.
+
+A witness `value` cell on a nested column holds the column's canonical JSON text (6.1) and is
+written as it is.
 
 ## 5. Chunks and files
 
@@ -249,11 +280,36 @@ Texts by column type (the plan's `columns[].type`):
 | `uuid` | 8-4-4-4-12 lowercase hex of the 128-bit number |
 | `binary`, `binary(n)` | lowercase hex, two digits a byte |
 | `char(n)`, `varchar(n)`, `string` | the string itself |
-| `list<..>`, `map<..>`, `struct<..>` | compact JSON |
+| `list<..>`, `list<..>[n]`, `map<..>`, `struct<..>` | JSON text (6.1) |
 
 Loading: an empty field is null and `""` is the empty string. Readers that turn quoted empty fields
 into null by default must be told not to (DuckDB: `allow_quoted_nulls=false`). Binary columns are
 hex text: load them as text and decode (DuckDB: `unhex`).
+
+### 6.1 JSON text of nested values
+
+No whitespace anywhere. A null node is `null`.
+
+- **list**: `[` + the elements' texts joined by `,` + `]`; an empty list is `[]`.
+- **map**: `{` + the entries joined by `,` + `}`, in the order of 4.7; an entry is the JSON string
+  of its key's canonical text (a string also for number, boolean and date keys), `:`, and its
+  value's text. An empty map is `{}`.
+- **struct**: `{` + every field, in declaration order, as the JSON string of its name, `:`, and its
+  value's text (`null` when null) + `}`.
+- **int**, **decimal**, **float** and **bool** values: their canonical text from the table above, as
+  a JSON number or `true` / `false`.
+- every other value (string, char, varchar, date, time, timestamp, uuid, binary as hex): the JSON
+  string of its canonical text.
+- **JSON string** of a text: `"` + the text with `"` written `\"`, `\` written `\\`, every
+  character U+0000 .. U+001F written `\u00xx` (lowercase hex) and every other character as it is
+  (UTF-8, no `\u` escapes) + `"`.
+
+The JSON text is then a CSV field like any text: a non-empty struct, a map with entries or a list
+with strings contains `"`, so the field is quoted and its `"` doubled.
+
+Loading: read the field as text and cast it through JSON (DuckDB:
+`CAST(CAST(field AS JSON) AS <type>)`). Binary values inside nested values are hex text: DuckDB
+loads them as `VARCHAR` there.
 
 **Values in plan.json** (witness `value` cells, mixture value entries, literal registry): a JSON
 integer for integer columns (a decimal string beyond ±2^53), else the text above, unquoted. A
@@ -269,6 +325,12 @@ written once by `scripts/build_vectors.py`:
   `chance`, `string_at`, float and decimal texts;
 - `small_plan.json`: a plan using every generator kind, with the full CSV of every table and the
   SHA-256 of every chunk;
-- `tpch_2mb.json`: the TPC-H plan at 2 MB, with the SHA-256 of every chunk.
+- `tpch_2mb.json`: the TPC-H plan at 2 MB, with the SHA-256 of every chunk;
+- `nested_plan.json` (plan format 1.1): a plan with nested values of every kind (lists, fixed-size
+  lists, maps with repeated keys, structs, nesting in nesting, element and field nulls, a pinned
+  JSON value), its full CSV, and JSON strings with characters that need escapes.
+
+`scripts/build_vectors.py` writes only the files that do not exist yet (or the ones it is given):
+planners change, the plans in the vectors do not.
 
 Every generator must reproduce them exactly. They change only with a new generator version.

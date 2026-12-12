@@ -7,6 +7,7 @@ workload. A query the plan marks `guaranteed` must return at least one row.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Any
 
@@ -46,6 +47,31 @@ def duck_type(label: str) -> str:
     if label.startswith("binary"):
         return "BLOB"
     return "VARCHAR"
+
+
+NESTED = ("list", "map", "struct")
+_FIXED_SIZE = re.compile(r">\[([0-9]+)\]$")
+
+
+def column_type(c: dict[str, Any], inside: bool = False) -> str:
+    """DuckDB type of a plan column (or nested node): nested types from their generator's nodes.
+    Binary values inside nested values stay hex text (VARCHAR)."""
+    g = c["generator"]
+    k = g["kind"]
+    if k == "list":
+        m = _FIXED_SIZE.search(c["type"])
+        return f"{column_type(g['element'], True)}[{m.group(1) if m else ''}]"
+    if k == "map":
+        return f"MAP({column_type(g['key'], True)}, {column_type(g['value'], True)})"
+    if k == "struct":
+        return "STRUCT(" + ", ".join(f"{_q(f['name'])} {column_type(f, True)}" for f in g["fields"]) + ")"
+    if inside and c["type"].startswith("binary"):
+        return "VARCHAR"
+    return duck_type(c["type"])
+
+
+def is_nested(c: dict[str, Any]) -> bool:
+    return c["generator"]["kind"] in NESTED
 
 
 class Materializer:
@@ -167,10 +193,12 @@ def verify(
     for name, t in m.tables.items():
         cols = t["columns"]
         where = places[name]
-        con.execute(f"CREATE TABLE {where} (" + ", ".join(f'"{c["name"]}" {duck_type(c["type"])}' for c in cols) + ")")
+        con.execute(f"CREATE TABLE {where} (" + ", ".join(f"{_q(c['name'])} {column_type(c)}" for c in cols) + ")")
         rows = [tuple(r[c["name"]] for c in cols) for _, r in sorted(data.get(name, {}).items())]
+        # nested values are their canonical JSON text
+        marks = ", ".join(f"CAST(CAST(? AS JSON) AS {column_type(c)})" if is_nested(c) else "?" for c in cols)
         if rows:
-            con.executemany(f"INSERT INTO {where} VALUES (" + ", ".join("?" for _ in cols) + ")", rows)
+            con.executemany(f"INSERT INTO {where} VALUES ({marks})", rows)
     located = sorted(
         {(loc["catalog"] or "memory", loc["schema"] or "main") for t in m.tables.values() if (loc := t.get("location"))}
     )

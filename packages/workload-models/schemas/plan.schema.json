@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.plan/1.0",
+ "$comment": "workload-data-generator.plan/1.1",
  "$defs": {
   "Binary": {
    "additionalProperties": false,
@@ -399,8 +399,11 @@
        "key_string": "#/$defs/KeyString",
        "key_unsupported": "#/$defs/KeyUnsupported",
        "key_uuid": "#/$defs/KeyUuid",
+       "list": "#/$defs/ListGen",
+       "map": "#/$defs/MapGen",
        "mixture": "#/$defs/Mixture",
        "string": "#/$defs/String",
+       "struct": "#/$defs/StructGen",
        "uniform_date": "#/$defs/UniformDate",
        "uniform_decimal": "#/$defs/UniformDecimal",
        "uniform_float": "#/$defs/UniformFloat",
@@ -474,6 +477,15 @@
       },
       {
        "$ref": "#/$defs/DefaultComplex"
+      },
+      {
+       "$ref": "#/$defs/ListGen"
+      },
+      {
+       "$ref": "#/$defs/MapGen"
+      },
+      {
+       "$ref": "#/$defs/StructGen"
       }
      ],
      "title": "Generator"
@@ -679,6 +691,7 @@
   },
   "DefaultComplex": {
    "additionalProperties": false,
+   "description": "Plan format 1.0: a fixed `[]` or `{}` for a nested column. Planners of 1.1 write `list`,\n`map` and `struct` instead; generators still read it.",
    "properties": {
     "domain_group": {
      "anyOf": [
@@ -1421,6 +1434,51 @@
    "title": "Length",
    "type": "object"
   },
+  "ListGen": {
+   "additionalProperties": false,
+   "description": "A list of `length.min .. length.max` elements, each made by `element`.",
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "element": {
+     "$ref": "#/$defs/Node"
+    },
+    "kind": {
+     "const": "list",
+     "title": "Kind",
+     "type": "string"
+    },
+    "length": {
+     "$ref": "#/$defs/Length"
+    }
+   },
+   "required": [
+    "kind",
+    "length",
+    "element"
+   ],
+   "title": "ListGen",
+   "type": "object"
+  },
   "LiteralPattern": {
    "additionalProperties": false,
    "properties": {
@@ -1617,6 +1675,55 @@
    "title": "Location",
    "type": "object"
   },
+  "MapGen": {
+   "additionalProperties": false,
+   "description": "A map of up to `length.max` entries: an entry whose key equals an earlier entry's is left out.",
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "key": {
+     "$ref": "#/$defs/Node"
+    },
+    "kind": {
+     "const": "map",
+     "title": "Kind",
+     "type": "string"
+    },
+    "length": {
+     "$ref": "#/$defs/Length"
+    },
+    "value": {
+     "$ref": "#/$defs/Node"
+    }
+   },
+   "required": [
+    "kind",
+    "length",
+    "key",
+    "value"
+   ],
+   "title": "MapGen",
+   "type": "object"
+  },
   "Mixture": {
    "additionalProperties": false,
    "properties": {
@@ -1721,6 +1828,91 @@
     "background"
    ],
    "title": "Mixture",
+   "type": "object"
+  },
+  "Node": {
+   "additionalProperties": false,
+   "description": "A value inside a nested value: a list element, a map key or value. `type` is its type label;\n`null_fraction` its chance of being null (0 for map keys).",
+   "properties": {
+    "generator": {
+     "discriminator": {
+      "mapping": {
+       "binary": "#/$defs/Binary",
+       "bool": "#/$defs/Bool",
+       "list": "#/$defs/ListGen",
+       "map": "#/$defs/MapGen",
+       "string": "#/$defs/String",
+       "struct": "#/$defs/StructGen",
+       "uniform_date": "#/$defs/UniformDate",
+       "uniform_decimal": "#/$defs/UniformDecimal",
+       "uniform_float": "#/$defs/UniformFloat",
+       "uniform_int": "#/$defs/UniformInt",
+       "uniform_time": "#/$defs/UniformTime",
+       "uniform_timestamp": "#/$defs/UniformTimestamp",
+       "uuid": "#/$defs/Uuid"
+      },
+      "propertyName": "kind"
+     },
+     "oneOf": [
+      {
+       "$ref": "#/$defs/UniformInt"
+      },
+      {
+       "$ref": "#/$defs/UniformDecimal"
+      },
+      {
+       "$ref": "#/$defs/UniformFloat"
+      },
+      {
+       "$ref": "#/$defs/UniformDate"
+      },
+      {
+       "$ref": "#/$defs/UniformTimestamp"
+      },
+      {
+       "$ref": "#/$defs/UniformTime"
+      },
+      {
+       "$ref": "#/$defs/Bool"
+      },
+      {
+       "$ref": "#/$defs/String"
+      },
+      {
+       "$ref": "#/$defs/Binary"
+      },
+      {
+       "$ref": "#/$defs/Uuid"
+      },
+      {
+       "$ref": "#/$defs/ListGen"
+      },
+      {
+       "$ref": "#/$defs/MapGen"
+      },
+      {
+       "$ref": "#/$defs/StructGen"
+      }
+     ],
+     "title": "Generator"
+    },
+    "null_fraction": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Null Fraction",
+     "type": "string"
+    },
+    "type": {
+     "title": "Type",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "null_fraction",
+    "generator"
+   ],
+   "title": "Node",
    "type": "object"
   },
   "NullCell": {
@@ -2447,6 +2639,141 @@
     "alphabet"
    ],
    "title": "String",
+   "type": "object"
+  },
+  "StructField": {
+   "additionalProperties": false,
+   "description": "A struct field: a node with a name.",
+   "properties": {
+    "generator": {
+     "discriminator": {
+      "mapping": {
+       "binary": "#/$defs/Binary",
+       "bool": "#/$defs/Bool",
+       "list": "#/$defs/ListGen",
+       "map": "#/$defs/MapGen",
+       "string": "#/$defs/String",
+       "struct": "#/$defs/StructGen",
+       "uniform_date": "#/$defs/UniformDate",
+       "uniform_decimal": "#/$defs/UniformDecimal",
+       "uniform_float": "#/$defs/UniformFloat",
+       "uniform_int": "#/$defs/UniformInt",
+       "uniform_time": "#/$defs/UniformTime",
+       "uniform_timestamp": "#/$defs/UniformTimestamp",
+       "uuid": "#/$defs/Uuid"
+      },
+      "propertyName": "kind"
+     },
+     "oneOf": [
+      {
+       "$ref": "#/$defs/UniformInt"
+      },
+      {
+       "$ref": "#/$defs/UniformDecimal"
+      },
+      {
+       "$ref": "#/$defs/UniformFloat"
+      },
+      {
+       "$ref": "#/$defs/UniformDate"
+      },
+      {
+       "$ref": "#/$defs/UniformTimestamp"
+      },
+      {
+       "$ref": "#/$defs/UniformTime"
+      },
+      {
+       "$ref": "#/$defs/Bool"
+      },
+      {
+       "$ref": "#/$defs/String"
+      },
+      {
+       "$ref": "#/$defs/Binary"
+      },
+      {
+       "$ref": "#/$defs/Uuid"
+      },
+      {
+       "$ref": "#/$defs/ListGen"
+      },
+      {
+       "$ref": "#/$defs/MapGen"
+      },
+      {
+       "$ref": "#/$defs/StructGen"
+      }
+     ],
+     "title": "Generator"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "null_fraction": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Null Fraction",
+     "type": "string"
+    },
+    "type": {
+     "title": "Type",
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "type",
+    "null_fraction",
+    "generator"
+   ],
+   "title": "StructField",
+   "type": "object"
+  },
+  "StructGen": {
+   "additionalProperties": false,
+   "description": "A struct: every field, in declaration order.",
+   "properties": {
+    "domain_group": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Domain Group"
+    },
+    "fields": {
+     "items": {
+      "$ref": "#/$defs/StructField"
+     },
+     "title": "Fields",
+     "type": "array"
+    },
+    "kind": {
+     "const": "struct",
+     "title": "Kind",
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "fields"
+   ],
+   "title": "StructGen",
    "type": "object"
   },
   "Table": {

@@ -286,7 +286,7 @@ rendering**, frozen per generator version:
 | Timestamp | `YYYY-MM-DD HH:MM:SS[.ffffff]`, UTC for zoned types |
 | Binary | Lowercase hex |
 | UUID | Canonical 36-character form |
-| Struct, array, map | Compact JSON with sorted map keys as emitted |
+| Struct, array, map | Compact JSON: struct fields in declaration order, map entries in generation order, map keys as JSON strings (`generator-semantics.md` 6.1) |
 
 This is the sizing convention regardless of output format: "10 GB as Parquet"
 means data whose canonical CSV rendering is 10 GB. The actual CSV sink uses
@@ -437,7 +437,12 @@ orphan rate (default 0) produces keys outside the parent's key set.
 
 **Complex types.** Struct, array, and map follow v1 rules: recursive
 addressing, distinct null/empty/null-element states, unique non-null map keys
-with bounded deterministic selection, maximum depth 8.
+with bounded deterministic selection, maximum depth 8. Implemented in plan
+format 1.1 (`generator-semantics.md` 4.7): lists and maps of 0..8 entries
+(fixed-size arrays: their size), elements, map values and nullable struct
+fields null at 1/20, map keys never null and never nested; an entry whose key
+repeats an earlier one is left out. Predicates on struct fields, list elements
+and map values are not witnessed yet: such queries are `approximate`.
 
 ## Witness rows (L0 guarantee)
 

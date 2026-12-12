@@ -135,3 +135,18 @@ fn small_plan_matches_reference() {
 fn tpch_2mb_matches_reference() {
     check_plan("tpch_2mb.json");
 }
+
+#[test]
+fn nested_plan_matches_reference() {
+    check_plan("nested_plan.json");
+}
+
+#[test]
+fn json_strings() {
+    let v = vectors("nested_plan.json");
+    for c in arr(&v["json_string"]) {
+        let mut out = Vec::new();
+        wdg_core::plan::push_json_string(&mut out, c[0].as_str().unwrap().as_bytes());
+        assert_eq!(String::from_utf8(out).unwrap(), c[1].as_str().unwrap());
+    }
+}

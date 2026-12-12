@@ -82,8 +82,15 @@ def _params(dt: exp.DataType) -> list[int]:
     return out
 
 
-def canonical_type(dt: exp.DataType) -> dict[str, Any]:
+MAX_NESTING = 8  # levels of list, map and struct in one column type
+
+
+def canonical_type(dt: exp.DataType, depth: int = 0) -> dict[str, Any]:
     name = dt.this.name
+    if name in ("ARRAY", "LIST", "MAP", "STRUCT"):
+        depth += 1
+        if depth > MAX_NESTING:
+            raise UnsupportedType(f"nested more than {MAX_NESTING} levels deep")
     if name in _INT_BITS:
         bits, signed = _INT_BITS[name]
         return {"kind": "int", "bits": bits, "signed": signed}
@@ -119,18 +126,28 @@ def canonical_type(dt: exp.DataType) -> dict[str, Any]:
     if name in ("ARRAY", "LIST"):
         if not dt.expressions:
             raise UnsupportedType("array without element type")
-        return {"kind": "list", "element": canonical_type(dt.expressions[0])}
+        out: dict[str, Any] = {"kind": "list", "element": canonical_type(dt.expressions[0], depth)}
+        sizes = [int(v.this) for v in dt.args.get("values") or [] if isinstance(v, exp.Literal) and not v.is_string]
+        if sizes:  # a fixed-size array (DuckDB INTEGER[3])
+            out["size"] = sizes[0]
+        return out
     if name == "MAP":
         if len(dt.expressions) != 2:
             raise UnsupportedType("map without key/value types")
-        return {"kind": "map", "key": canonical_type(dt.expressions[0]), "value": canonical_type(dt.expressions[1])}
+        key = canonical_type(dt.expressions[0], depth)
+        if is_nested(key):
+            raise UnsupportedType("map with a nested key type")
+        return {"kind": "map", "key": key, "value": canonical_type(dt.expressions[1], depth)}
     if name == "STRUCT":
         fields = []
         for f in dt.expressions:
             if isinstance(f, exp.ColumnDef) and isinstance(f.args.get("kind"), exp.DataType):
-                fields.append({"name": f.name, "type": canonical_type(f.args["kind"])})
+                not_null = any(isinstance(c.kind, exp.NotNullColumnConstraint) for c in f.constraints)
+                fields.append({"name": f.name, "type": canonical_type(f.args["kind"], depth), "nullable": not not_null})
             else:
                 raise UnsupportedType("struct field without a type")
+        if not fields or len({f["name"] for f in fields}) != len(fields):
+            raise UnsupportedType("struct without fields, or with a repeated field name")
         return {"kind": "struct", "fields": fields}
     raise UnsupportedType(f"type {name} is not supported")
 
@@ -152,12 +169,16 @@ def type_label(t: dict[str, Any]) -> str:
     if k == "timestamp":
         return "timestamptz" if t["tz"] else "timestamp"
     if k == "list":
-        return f"list<{type_label(t['element'])}>"
+        return f"list<{type_label(t['element'])}>" + (f"[{t['size']}]" if "size" in t else "")
     if k == "map":
         return f"map<{type_label(t['key'])},{type_label(t['value'])}>"
     if k == "struct":
         return "struct<" + ",".join(f"{f['name']}:{type_label(f['type'])}" for f in t["fields"]) + ">"
     return k
+
+
+def is_nested(t: dict[str, Any]) -> bool:
+    return t["kind"] in ("list", "map", "struct")
 
 
 def is_numeric(t: dict[str, Any]) -> bool:

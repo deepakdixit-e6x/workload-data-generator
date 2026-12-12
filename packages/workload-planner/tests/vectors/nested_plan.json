@@ -1,0 +1,929 @@
+{
+ "plan": {
+  "plan_format": "workload-data-generator.plan/1.1",
+  "generator_version": "0.1.0-proto",
+  "planner": {
+   "sqlglot_version": "30.40.0",
+   "name_rules": "names/0.1"
+  },
+  "config_fingerprint": "16c61b6880c88925f67e963d28bf979187dc69b0fc462e28c291dce3c083eb31",
+  "seed": "11",
+  "inputs": {
+   "dialect": "duckdb",
+   "ddl_files": [
+    {
+     "name": "nested.sql",
+     "sha256": "43ecfef7be5e3274dbf8fedabf4edc7c89d5b1c248d09886ee52d4f0df7a376f"
+    }
+   ],
+   "workload_files": [
+    {
+     "name": "q.sql",
+     "sha256": "15650c45aadfd393383e7707269bf9b35fdce2e68a2344ed35176519c57c0f6d"
+    }
+   ],
+   "row_counts": {
+    "doc": {
+     "rows": 30,
+     "mode": "fixed"
+    }
+   },
+   "overrides": {},
+   "name_rules": true
+  },
+  "sizing": {
+   "unit": "canonical CSV bytes",
+   "canonical_csv": {
+    "delimiter": "|",
+    "line_terminator": "\\n",
+    "header": false,
+    "null": "",
+    "quote": "\"",
+    "quote_when": "field is empty (an empty string, not null) or contains delimiter, quote, CR or LF",
+    "integer": "base-10, leading '-' for negatives",
+    "decimal": "plain notation with exactly `scale` fractional digits",
+    "float": "shortest round-trip representation",
+    "boolean": "true|false",
+    "date": "YYYY-MM-DD",
+    "timestamp": "YYYY-MM-DD HH:MM:SS[.ffffff], UTC for zoned types",
+    "time": "HH:MM:SS[.ffffff]",
+    "binary": "lowercase hex",
+    "uuid": "8-4-4-4-12 lowercase hex",
+    "complex": "compact JSON"
+   },
+   "target_bytes": null,
+   "scale_factor": null,
+   "planned_bytes": 46643,
+   "planned_bytes_exact": "17913025009574608308599761/384038784038400000000",
+   "difference_bytes": null,
+   "growth_factor": "1",
+   "row_formula": "rows = R for fixed/calendar tables, else max(1, floor(R * g ** alpha))",
+   "date_domain": {
+    "min": "1960-01-01",
+    "max": "2040-12-31",
+    "source": "default"
+   },
+   "defaults": {
+    "int_domain": {
+     "8": [
+      0,
+      100
+     ],
+     "16": [
+      0,
+      10000
+     ],
+     "32": [
+      0,
+      1000000
+     ],
+     "64": [
+      0,
+      1000000
+     ]
+    },
+    "decimal_integer_digits_max": 6,
+    "numeric_literal_domain": "[0 or -B, B], B = smallest power of ten >= 2 * max |literal|",
+    "float_domain": [
+     0,
+     1000000
+    ],
+    "date_domain": [
+     "1960-01-01",
+     "2040-12-31"
+    ],
+    "string_length": [
+     0,
+     64
+    ],
+    "char_length": "uniform [ceil(n/2), n] for CHAR(n)",
+    "varchar_length": "uniform [1, min(n, 64)] for VARCHAR(n)",
+    "list_length": [
+     0,
+     8
+    ],
+    "null_fraction_nullable": "1/20",
+    "null_fraction_witness_rows": "0: witness rows are never nulled, except cells a witness pins to null",
+    "literal_weight_total": "1/2",
+    "dimension_reference_rows": 10000,
+    "fixed_reference_rows": 100,
+    "time_calendar_rows": 86400
+   },
+   "chunk_target_bytes": 1500
+  },
+  "tables": [
+   {
+    "name": "doc",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 30 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 30,
+    "reference_rows_source": "given",
+    "rows": 30,
+    "row_width": "17913025009574608308599761/11521163521152000000000",
+    "planned_bytes": 46643,
+    "primary_key": {
+     "columns": [
+      "d_id"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 1,
+     "count": 30
+    },
+    "columns": [
+     {
+      "name": "d_id",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": [
+        3,
+        5
+       ]
+      },
+      "expected_width": "17/10",
+      "usage": [
+       "eq",
+       "filtered"
+      ]
+     },
+     {
+      "name": "d_tags",
+      "type": "list<string>",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "list",
+       "length": {
+        "min": 0,
+        "max": 3
+       },
+       "element": {
+        "type": "string",
+        "null_fraction": "1/4",
+        "generator": {
+         "kind": "string",
+         "length": {
+          "min": 0,
+          "max": 6
+         },
+         "alphabet": "alnum",
+         "distinct": 3
+        }
+       }
+      },
+      "expected_width": "316231680000001/2304000000000"
+     },
+     {
+      "name": "d_fixed",
+      "type": "list<int16>[3]",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "list",
+       "length": {
+        "min": 3,
+        "max": 3
+       },
+       "element": {
+        "type": "int16",
+        "null_fraction": "1/4",
+        "generator": {
+         "kind": "uniform_int",
+         "min": 0,
+         "max": 10000
+        }
+       }
+      },
+      "expected_width": "59605033/4000400"
+     },
+     {
+      "name": "d_nums",
+      "type": "list<struct<i:int64,u:uint64,dec:decimal(9,3),f:float32,g:float64,b:bool>>",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "list",
+       "length": {
+        "min": 0,
+        "max": 3
+       },
+       "element": {
+        "type": "struct<i:int64,u:uint64,dec:decimal(9,3),f:float32,g:float64,b:bool>",
+        "null_fraction": "1/4",
+        "generator": {
+         "kind": "struct",
+         "fields": [
+          {
+           "name": "i",
+           "type": "int64",
+           "null_fraction": "1/4",
+           "generator": {
+            "kind": "uniform_int",
+            "min": 0,
+            "max": 1000000
+           }
+          },
+          {
+           "name": "u",
+           "type": "uint64",
+           "null_fraction": "1/4",
+           "generator": {
+            "kind": "uniform_int",
+            "min": 0,
+            "max": 1000000
+           }
+          },
+          {
+           "name": "dec",
+           "type": "decimal(9,3)",
+           "null_fraction": "1/4",
+           "generator": {
+            "kind": "uniform_decimal",
+            "min": "0",
+            "max": "999999999/1000",
+            "scale": 3
+           }
+          },
+          {
+           "name": "f",
+           "type": "float32",
+           "null_fraction": "1/4",
+           "generator": {
+            "kind": "uniform_float",
+            "min": 0,
+            "max": 1000000
+           }
+          },
+          {
+           "name": "g",
+           "type": "float64",
+           "null_fraction": "1/4",
+           "generator": {
+            "kind": "uniform_float",
+            "min": 0,
+            "max": 1000000
+           }
+          },
+          {
+           "name": "b",
+           "type": "bool",
+           "null_fraction": "1/4",
+           "generator": {
+            "kind": "bool",
+            "p_true": "1/2"
+           }
+          }
+         ]
+        }
+       }
+      },
+      "expected_width": "797465737362505779521/2304002304000000000",
+      "width_estimated": true
+     },
+     {
+      "name": "d_when",
+      "type": "struct<d:date,ts:timestamp,t:time,id:uuid,raw:binary,we\"ird\\name:string>",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "struct",
+       "fields": [
+        {
+         "name": "d",
+         "type": "date",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "uniform_date",
+          "min": "1960-01-01",
+          "max": "2040-12-31"
+         }
+        },
+        {
+         "name": "ts",
+         "type": "timestamp",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "uniform_timestamp",
+          "min": "1960-01-01 00:00:00",
+          "max": "2040-12-31 23:59:59",
+          "unit": "second"
+         }
+        },
+        {
+         "name": "t",
+         "type": "time",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "uniform_time",
+          "min": "00:00:00",
+          "max": "23:59:59"
+         }
+        },
+        {
+         "name": "id",
+         "type": "uuid",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "uuid"
+         }
+        },
+        {
+         "name": "raw",
+         "type": "binary",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "binary",
+          "length": {
+           "min": 0,
+           "max": 4
+          }
+         }
+        },
+        {
+         "name": "we\"ird\\name",
+         "type": "string",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "string",
+          "length": {
+           "min": 0,
+           "max": 6
+          },
+          "alphabet": "alnum"
+         }
+        }
+       ]
+      },
+      "expected_width": "93689/400"
+     },
+     {
+      "name": "d_attrs",
+      "type": "map<string,int32>",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "map",
+       "length": {
+        "min": 0,
+        "max": 3
+       },
+       "key": {
+        "type": "string",
+        "null_fraction": "0",
+        "generator": {
+         "kind": "string",
+         "length": {
+          "min": 0,
+          "max": 6
+         },
+         "alphabet": "alnum"
+        }
+       },
+       "value": {
+        "type": "int32",
+        "null_fraction": "1/4",
+        "generator": {
+         "kind": "uniform_int",
+         "min": 0,
+         "max": 1000000
+        }
+       }
+      },
+      "expected_width": "152247159467/900000900",
+      "usage": [
+       "is_null"
+      ],
+      "width_estimated": true
+     },
+     {
+      "name": "d_codes",
+      "type": "map<int32,list<float64>>",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "map",
+       "length": {
+        "min": 2,
+        "max": 5
+       },
+       "key": {
+        "type": "int32",
+        "null_fraction": "0",
+        "generator": {
+         "kind": "uniform_int",
+         "min": 1,
+         "max": 3
+        }
+       },
+       "value": {
+        "type": "list<float64>",
+        "null_fraction": "1/4",
+        "generator": {
+         "kind": "list",
+         "length": {
+          "min": 0,
+          "max": 2
+         },
+         "element": {
+          "type": "float64",
+          "null_fraction": "1/4",
+          "generator": {
+           "kind": "uniform_float",
+           "min": 0,
+           "max": 1000000
+          }
+         }
+        }
+       }
+      },
+      "expected_width": "263967273467/1125001125",
+      "width_estimated": true
+     },
+     {
+      "name": "d_flags",
+      "type": "map<bool,string>",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "map",
+       "length": {
+        "min": 0,
+        "max": 3
+       },
+       "key": {
+        "type": "bool",
+        "null_fraction": "0",
+        "generator": {
+         "kind": "bool",
+         "p_true": "1/2"
+        }
+       },
+       "value": {
+        "type": "string",
+        "null_fraction": "1/4",
+        "generator": {
+         "kind": "string",
+         "length": {
+          "min": 0,
+          "max": 6
+         },
+         "alphabet": "alnum"
+        }
+       }
+      },
+      "expected_width": "39007/225",
+      "width_estimated": true
+     },
+     {
+      "name": "d_deep",
+      "type": "struct<a:struct<b:list<list<int32>>,c:map<date,struct<x:int32>>>,n:int32>",
+      "nullable": true,
+      "null_fraction": "1/5",
+      "generator": {
+       "kind": "struct",
+       "fields": [
+        {
+         "name": "a",
+         "type": "struct<b:list<list<int32>>,c:map<date,struct<x:int32>>>",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "struct",
+          "fields": [
+           {
+            "name": "b",
+            "type": "list<list<int32>>",
+            "null_fraction": "1/4",
+            "generator": {
+             "kind": "list",
+             "length": {
+              "min": 0,
+              "max": 2
+             },
+             "element": {
+              "type": "list<int32>",
+              "null_fraction": "1/4",
+              "generator": {
+               "kind": "list",
+               "length": {
+                "min": 0,
+                "max": 2
+               },
+               "element": {
+                "type": "int32",
+                "null_fraction": "1/4",
+                "generator": {
+                 "kind": "uniform_int",
+                 "min": 0,
+                 "max": 1000000
+                }
+               }
+              }
+             }
+            }
+           },
+           {
+            "name": "c",
+            "type": "map<date,struct<x:int32>>",
+            "null_fraction": "1/4",
+            "generator": {
+             "kind": "map",
+             "length": {
+              "min": 0,
+              "max": 2
+             },
+             "key": {
+              "type": "date",
+              "null_fraction": "0",
+              "generator": {
+               "kind": "uniform_date",
+               "min": "1960-01-01",
+               "max": "2040-12-31"
+              }
+             },
+             "value": {
+              "type": "struct<x:int32>",
+              "null_fraction": "1/4",
+              "generator": {
+               "kind": "struct",
+               "fields": [
+                {
+                 "name": "x",
+                 "type": "int32",
+                 "null_fraction": "1/4",
+                 "generator": {
+                  "kind": "uniform_int",
+                  "min": 0,
+                  "max": 1000000
+                 }
+                }
+               ]
+              }
+             }
+            }
+           }
+          ]
+         }
+        },
+        {
+         "name": "n",
+         "type": "int32",
+         "null_fraction": "1/4",
+         "generator": {
+          "kind": "uniform_int",
+          "min": 0,
+          "max": 1000000
+         }
+        }
+       ]
+      },
+      "expected_width": "337580096989687/1440001440000",
+      "width_estimated": true
+     }
+    ]
+   }
+  ],
+  "relationships": [],
+  "domain_groups": [],
+  "literal_registry": {
+   "values": {
+    "doc.d_id": [
+     {
+      "value": 3,
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     },
+     {
+      "value": 5,
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ]
+   },
+   "patterns": {}
+  },
+  "queries": {
+   "summary": {
+    "guaranteed": 2
+   },
+   "items": [
+    {
+     "id": "q.sql#1",
+     "template": "ef1c5fdbcb4cd8f8",
+     "tables": [
+      "doc"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q.sql#2",
+     "template": "e6b00bec93eb1652",
+     "tables": [
+      "doc"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    }
+   ]
+  },
+  "witnesses": {
+   "doc": [
+    {
+     "row": 0,
+     "queries": [
+      "q.sql#1"
+     ],
+     "cells": {
+      "d_tags": {
+       "value": "[\"x|y\",\"say \\\"hi\\\"\"]"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 15,
+     "queries": [
+      "q.sql#2"
+     ],
+     "cells": {
+      "d_attrs": {
+       "null": true
+      }
+     },
+     "fk_rows": {}
+    }
+   ]
+  },
+  "diagnostics": []
+ },
+ "tables": {
+  "doc": {
+   "rows": 30,
+   "sha256": "640bef02dc5bd6fe8b4d5080a10a75515873324dd96dcab2664d0bb025e4a4e5",
+   "bytes": 10447,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      1
+     ],
+     "sha256": "495552d542df3351e40a8ceb5985127b72efc24c049e90a3f646ebb19ec7de6e"
+    },
+    {
+     "rows": [
+      1,
+      2
+     ],
+     "sha256": "22b070e3a9915429784db67d5c4408190fe87fae26053b76b8cb6e997ae8ed96"
+    },
+    {
+     "rows": [
+      2,
+      3
+     ],
+     "sha256": "9ee3e5cb1b2339041d242c60f3e99d853e192d76f34e6b886c294e43a9acc2e5"
+    },
+    {
+     "rows": [
+      3,
+      4
+     ],
+     "sha256": "27dfce880866ca1ccaca3bf7097b65870d89ff34cad0b4e5fa88ac8be8f504de"
+    },
+    {
+     "rows": [
+      4,
+      5
+     ],
+     "sha256": "fc05b86b26d0d44d96e2cbd53ef4c6b55e689cd866d75bafcefa6da8af5d869e"
+    },
+    {
+     "rows": [
+      5,
+      6
+     ],
+     "sha256": "fa29a051a805feef908f1d7a35ca1e0c5ba0495f695326ef654345a1fac5456b"
+    },
+    {
+     "rows": [
+      6,
+      7
+     ],
+     "sha256": "b3271098e4762fe94571d69c9d190295c0f329675e82d5b8eba739f4f2bd56ec"
+    },
+    {
+     "rows": [
+      7,
+      8
+     ],
+     "sha256": "79954235c9abdb5ef59531cf7866f955ccb5320ca02f9499b3ca8d388f6a0faf"
+    },
+    {
+     "rows": [
+      8,
+      9
+     ],
+     "sha256": "bf0cae1c841be7c8353537724c1b7f6dc4c201fe46d2c333170149b9e94c37b6"
+    },
+    {
+     "rows": [
+      9,
+      10
+     ],
+     "sha256": "2357217e4f186e052095d5994315a2590ef4d178e62bf4c17cbbd2ff3652ecfa"
+    },
+    {
+     "rows": [
+      10,
+      11
+     ],
+     "sha256": "ce6ea37009a5150427d0bbf8aa550628e8059957c28ab8ae06ca45c67d4c0ba1"
+    },
+    {
+     "rows": [
+      11,
+      12
+     ],
+     "sha256": "840f3affbf6dbe5ea131d23f1c4ca1d8b5cbf2d35a536d8a3387143f41c0bd61"
+    },
+    {
+     "rows": [
+      12,
+      13
+     ],
+     "sha256": "c67bfcbe6b8c0e1cb1da1d0ce1e8bfe3515a7fccd532679e5974a1da6e885ae7"
+    },
+    {
+     "rows": [
+      13,
+      14
+     ],
+     "sha256": "34af3d699cadc27815380bffa2a0ec9958be07840761caad857ad4885fa207db"
+    },
+    {
+     "rows": [
+      14,
+      15
+     ],
+     "sha256": "a740a5a0e91eb88ae95ab28d51d3e1db239f0a777c1b8e8d91c8b78dc7029a79"
+    },
+    {
+     "rows": [
+      15,
+      16
+     ],
+     "sha256": "4509a38c71e120096d03f67680947f23e3aa246608e2d6d3a3ad5b93045b158c"
+    },
+    {
+     "rows": [
+      16,
+      17
+     ],
+     "sha256": "a03e35c72bda051a20a7144e6762ce84579ab6b253f93043af8cdfc603000ecc"
+    },
+    {
+     "rows": [
+      17,
+      18
+     ],
+     "sha256": "c9ae4b03e88ba4bc17d6f6e563000050e38e9c5618e02c9a333329eb0e7a587c"
+    },
+    {
+     "rows": [
+      18,
+      19
+     ],
+     "sha256": "0ef5c1ca34e4b451675059e1886244c27db0238d63ef9ffae926412419c424fd"
+    },
+    {
+     "rows": [
+      19,
+      20
+     ],
+     "sha256": "f991c7273c74e7a8f0d2782f51602c721c3ec0727893fb1e691435cfdc888fe3"
+    },
+    {
+     "rows": [
+      20,
+      21
+     ],
+     "sha256": "acec0079ee7ca12678117c8f095f9a7b770d76a5a8a96d337132c4c174f895d3"
+    },
+    {
+     "rows": [
+      21,
+      22
+     ],
+     "sha256": "69d04eb841da1a34d121ae73bb41f2fe49f77395daf1b9dec2f22620e6020ff5"
+    },
+    {
+     "rows": [
+      22,
+      23
+     ],
+     "sha256": "16a7192c43242ae89a951d5edffa1b8d2cb7d70f25018c17883504871100c092"
+    },
+    {
+     "rows": [
+      23,
+      24
+     ],
+     "sha256": "24dbd5391afd8c5158855cc61cc39811f422751c49b115d4586a6b663c2469f8"
+    },
+    {
+     "rows": [
+      24,
+      25
+     ],
+     "sha256": "ca57fdaf1bd85d097a519b61e0b521036bb2cff57b76c57ce8f0e2d910bd746b"
+    },
+    {
+     "rows": [
+      25,
+      26
+     ],
+     "sha256": "bd7bfe7cf38a25bbe6ec22cb8f6a5f500683e90418bb8405d377923c6be5b08c"
+    },
+    {
+     "rows": [
+      26,
+      27
+     ],
+     "sha256": "a6b001ec2250f238e60f9ecf21b17b7d4ffc4f1b3a74b42e0151dd1c87d660c0"
+    },
+    {
+     "rows": [
+      27,
+      28
+     ],
+     "sha256": "e4aeb4e4bd5e03a6918e49c0a8df2b82c8197a001b624548036446152d4f0e5b"
+    },
+    {
+     "rows": [
+      28,
+      29
+     ],
+     "sha256": "f56474918dba3e1d1561c0aa48b83fded7a3bff67a42dbdd658dd7eae6eb4c5c"
+    },
+    {
+     "rows": [
+      29,
+      30
+     ],
+     "sha256": "ace363a997debdf1e2183e8f901770be6c1ee4e3ffb4dcdfddc2df7c518067ba"
+    }
+   ],
+   "csv": "3|\"[\"\"x|y\"\",\"\"say \\\"\"hi\\\"\"\"\"]\"|[null,7872,2617]|\"[{\"\"i\"\":912057,\"\"u\"\":208122,\"\"dec\"\":null,\"\"f\"\":null,\"\"g\"\":997118.9062727893,\"\"b\"\":true},{\"\"i\"\":null,\"\"u\"\":826384,\"\"dec\"\":null,\"\"f\"\":null,\"\"g\"\":261909.10599488416,\"\"b\"\":false}]\"|\"{\"\"d\"\":null,\"\"ts\"\":\"\"2009-01-03 12:49:20\"\",\"\"t\"\":\"\"10:28:01\"\",\"\"id\"\":null,\"\"raw\"\":null,\"\"we\\\"\"ird\\\\name\"\":\"\"7K\"\"}\"|\"{\"\"W\"\":211424,\"\"5WcJN\"\":282777}\"|\"{\"\"3\"\":[637377.7943179894,null],\"\"2\"\":[500392.46544691984,337331.7627407187]}\"|{}|\"{\"\"a\"\":null,\"\"n\"\":null}\"\n1|\"[\"\"\"\"]\"||\"[{\"\"i\"\":113248,\"\"u\"\":436670,\"\"dec\"\":26700.471,\"\"f\"\":150153.94,\"\"g\"\":537674.6733363385,\"\"b\"\":false},{\"\"i\"\":218616,\"\"u\"\":393904,\"\"dec\"\":618690.272,\"\"f\"\":null,\"\"g\"\":904065.272778949,\"\"b\"\":null},{\"\"i\"\":493850,\"\"u\"\":281585,\"\"dec\"\":520853.495,\"\"f\"\":null,\"\"g\"\":2908.13980811222,\"\"b\"\":null}]\"||{}|\"{\"\"1\"\":[318600.0578600888],\"\"3\"\":[]}\"|\"{\"\"true\"\":null}\"|\"{\"\"a\"\":null,\"\"n\"\":216544}\"\n2|\"[null,\"\"HAo\"\",\"\"\"\"]\"|[4907,2618,7632]||\"{\"\"d\"\":\"\"1972-09-04\"\",\"\"ts\"\":null,\"\"t\"\":null,\"\"id\"\":\"\"eadb6489-3c39-5d69-4ed6-92e407e200e6\"\",\"\"raw\"\":null,\"\"we\\\"\"ird\\\\name\"\":null}\"|\"{\"\"ysdMaE\"\":604107,\"\"q\"\":177480}\"|\"{\"\"3\"\":null}\"||\"{\"\"a\"\":{\"\"b\"\":null,\"\"c\"\":{\"\"2025-04-25\"\":{\"\"x\"\":null},\"\"2030-09-06\"\":{\"\"x\"\":968591}}},\"\"n\"\":351829}\"\n4|\"[\"\"YCN\"\",null,\"\"\"\"]\"|[1619,9264,3927]|\"[{\"\"i\"\":18465,\"\"u\"\":751453,\"\"dec\"\":null,\"\"f\"\":276037.6,\"\"g\"\":298318.0237218024,\"\"b\"\":true}]\"|\"{\"\"d\"\":\"\"2033-11-07\"\",\"\"ts\"\":\"\"2000-05-18 01:01:10\"\",\"\"t\"\":\"\"03:02:50\"\",\"\"id\"\":\"\"6770b838-c0b7-2b5a-a016-c8239e1b4053\"\",\"\"raw\"\":\"\"\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"s0tVzy\"\"}\"|{}||\"{\"\"true\"\":\"\"iKUJK\"\",\"\"false\"\":\"\"Ob7\"\"}\"|\"{\"\"a\"\":null,\"\"n\"\":null}\"\n6|\"[\"\"HAo\"\",null,null]\"|||\"{\"\"d\"\":\"\"1996-06-17\"\",\"\"ts\"\":null,\"\"t\"\":null,\"\"id\"\":null,\"\"raw\"\":\"\"4a73\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"z\"\"}\"|{}|\"{\"\"1\"\":[125236.13448665994,565030.7946235373]}\"|{}|\"{\"\"a\"\":null,\"\"n\"\":13449}\"\n7|\"[null,\"\"\"\",\"\"\"\"]\"|[3657,8686,null]|[]|\"{\"\"d\"\":\"\"2011-05-13\"\",\"\"ts\"\":\"\"2029-12-09 01:54:34\"\",\"\"t\"\":null,\"\"id\"\":\"\"d6de6b88-dae2-0641-0a73-436400c0fb7f\"\",\"\"raw\"\":\"\"d2\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"DtC6\"\"}\"|\"{\"\"I\"\":967634,\"\"x\"\":986717,\"\"\"\":836882}\"|\"{\"\"2\"\":[null,367943.91380719625]}\"|{}|\"{\"\"a\"\":{\"\"b\"\":null,\"\"c\"\":{\"\"2014-10-11\"\":{\"\"x\"\":null},\"\"2004-08-20\"\":{\"\"x\"\":null}}},\"\"n\"\":null}\"\n8|\"[\"\"\"\",\"\"YCN\"\"]\"||\"[{\"\"i\"\":null,\"\"u\"\":800500,\"\"dec\"\":543633.798,\"\"f\"\":519883.47,\"\"g\"\":155455.97155482005,\"\"b\"\":null}]\"|\"{\"\"d\"\":\"\"1975-02-15\"\",\"\"ts\"\":null,\"\"t\"\":\"\"10:23:49\"\",\"\"id\"\":\"\"cef56269-8b90-072f-26e4-1501ace06d30\"\",\"\"raw\"\":\"\"9e76e2b8\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"ATQ0R\"\"}\"|\"{\"\"2s\"\":null,\"\"zKWjHl\"\":862009}\"|\"{\"\"1\"\":[null,74466.61192422954],\"\"3\"\":[null,283097.47563374956]}\"|\"{\"\"false\"\":\"\"B\"\",\"\"true\"\":\"\"g5\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":null,\"\"c\"\":{}},\"\"n\"\":294792}\"\n9||[1279,1040,5902]|[null]|\"{\"\"d\"\":\"\"1986-07-18\"\",\"\"ts\"\":\"\"1966-10-24 07:37:41\"\",\"\"t\"\":\"\"01:19:41\"\",\"\"id\"\":\"\"ecccf341-30a2-8f71-74f4-dc7d660841cb\"\",\"\"raw\"\":\"\"0949\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"JaSRg\"\"}\"|\"{\"\"zgv\"\":316804,\"\"\"\":847898,\"\"7IqM8K\"\":313266}\"|\"{\"\"3\"\":[841945.788667749]}\"|\"{\"\"false\"\":\"\"Pa1o\"\",\"\"true\"\":\"\"LXDWP2\"\"}\"|\n10|\"[\"\"HAo\"\",\"\"HAo\"\",\"\"HAo\"\"]\"|[8417,8145,4509]|\"[{\"\"i\"\":730406,\"\"u\"\":31902,\"\"dec\"\":null,\"\"f\"\":619601.1,\"\"g\"\":920069.376665431,\"\"b\"\":true}]\"|\"{\"\"d\"\":\"\"1969-01-06\"\",\"\"ts\"\":\"\"1980-12-01 07:22:35\"\",\"\"t\"\":null,\"\"id\"\":null,\"\"raw\"\":\"\"cb1d\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"QDo2xI\"\"}\"||\"{\"\"2\"\":null,\"\"1\"\":null}\"||\"{\"\"a\"\":{\"\"b\"\":[null,[418366]],\"\"c\"\":{\"\"2014-04-08\"\":{\"\"x\"\":null}}},\"\"n\"\":513200}\"\n11|\"[\"\"HAo\"\",\"\"\"\"]\"|[2453,2427,682]|[null]||\"{\"\"r\"\":131062}\"|\"{\"\"2\"\":[357024.2882668423],\"\"1\"\":[2285.995446197675,null]}\"|\"{\"\"true\"\":\"\"y\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[],\"\"c\"\":{\"\"1961-04-01\"\":{\"\"x\"\":null}}},\"\"n\"\":null}\"\n12|[]|[6435,3035,null]|\"[{\"\"i\"\":202468,\"\"u\"\":null,\"\"dec\"\":222767.672,\"\"f\"\":null,\"\"g\"\":458790.51107764133,\"\"b\"\":false}]\"|\"{\"\"d\"\":\"\"2011-02-18\"\",\"\"ts\"\":\"\"2040-12-14 03:49:48\"\",\"\"t\"\":\"\"04:37:11\"\",\"\"id\"\":\"\"c22e2f63-b859-6786-3e81-a2604f617071\"\",\"\"raw\"\":\"\"358ed1\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"HWs\"\"}\"|{}||{}|\"{\"\"a\"\":null,\"\"n\"\":255055}\"\n13|[]|[805,1344,null]|\"[{\"\"i\"\":963881,\"\"u\"\":647689,\"\"dec\"\":null,\"\"f\"\":83277.49,\"\"g\"\":760153.5281272386,\"\"b\"\":true},{\"\"i\"\":868341,\"\"u\"\":502746,\"\"dec\"\":484909.044,\"\"f\"\":309876.34,\"\"g\"\":55034.35477665353,\"\"b\"\":null}]\"|\"{\"\"d\"\":\"\"1998-03-20\"\",\"\"ts\"\":\"\"1967-10-17 06:58:05\"\",\"\"t\"\":\"\"12:36:25\"\",\"\"id\"\":\"\"bad13284-638b-db80-d0c6-fdebb9b365ba\"\",\"\"raw\"\":\"\"3a\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"\"\"}\"||\"{\"\"2\"\":[],\"\"3\"\":[null],\"\"1\"\":[836417.9915485759,833102.0903410261]}\"|\"{\"\"false\"\":\"\"\"\"}\"|\"{\"\"a\"\":null,\"\"n\"\":373567}\"\n14|\"[\"\"HAo\"\",\"\"YCN\"\"]\"||\"[{\"\"i\"\":247904,\"\"u\"\":660199,\"\"dec\"\":null,\"\"f\"\":null,\"\"g\"\":747758.869807851,\"\"b\"\":true},{\"\"i\"\":712001,\"\"u\"\":null,\"\"dec\"\":720784.842,\"\"f\"\":207930.22,\"\"g\"\":635208.8255342133,\"\"b\"\":null}]\"||\"{\"\"\"\":574002}\"|\"{\"\"2\"\":[178466.10742526114,653854.8912913206],\"\"3\"\":[215396.9315975204]}\"|{}|\"{\"\"a\"\":{\"\"b\"\":[null,[925652,null]],\"\"c\"\":{\"\"2023-08-13\"\":{\"\"x\"\":887334}}},\"\"n\"\":954609}\"\n15||[9847,1161,3080]|||\"{\"\"FjnDP\"\":411643,\"\"\"\":671213}\"|\"{\"\"2\"\":null,\"\"3\"\":[392994.22411403386]}\"|\"{\"\"false\"\":\"\"qHMDpL\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[null,[]],\"\"c\"\":{\"\"1990-05-17\"\":null,\"\"2026-01-11\"\":{\"\"x\"\":644243}}},\"\"n\"\":822439}\"\n16||[5672,null,1724]|\"[null,{\"\"i\"\":50123,\"\"u\"\":925348,\"\"dec\"\":343331.493,\"\"f\"\":566409.7,\"\"g\"\":921760.9637604455,\"\"b\"\":false},null]\"|\"{\"\"d\"\":\"\"1967-04-06\"\",\"\"ts\"\":null,\"\"t\"\":\"\"10:01:27\"\",\"\"id\"\":\"\"f071071b-1d39-78d6-d98e-2c068f076f9c\"\",\"\"raw\"\":null,\"\"we\\\"\"ird\\\\name\"\":\"\"PoE31\"\"}\"|{}||\"{\"\"true\"\":\"\"Plf\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[[870450,null]],\"\"c\"\":{\"\"2037-11-09\"\":{\"\"x\"\":null},\"\"1973-06-14\"\":{\"\"x\"\":null}}},\"\"n\"\":43783}\"\n5|\"[\"\"HAo\"\",null,\"\"\"\"]\"|[4216,null,null]|[null,null]|\"{\"\"d\"\":null,\"\"ts\"\":null,\"\"t\"\":\"\"07:10:39\"\",\"\"id\"\":\"\"849d2df7-7d9d-4208-90f7-cb2e5f741808\"\",\"\"raw\"\":\"\"55c92852\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"6\"\"}\"||\"{\"\"2\"\":null,\"\"1\"\":[null],\"\"3\"\":[]}\"|\"{\"\"true\"\":\"\"cugNUA\"\",\"\"false\"\":null}\"|\"{\"\"a\"\":{\"\"b\"\":[],\"\"c\"\":null},\"\"n\"\":null}\"\n17||[7936,9378,6750]|\"[{\"\"i\"\":631232,\"\"u\"\":235161,\"\"dec\"\":753631.499,\"\"f\"\":777213.0,\"\"g\"\":null,\"\"b\"\":false},{\"\"i\"\":289123,\"\"u\"\":54141,\"\"dec\"\":958262.920,\"\"f\"\":260444.62,\"\"g\"\":273419.94955374073,\"\"b\"\":null}]\"|\"{\"\"d\"\":\"\"1989-08-14\"\",\"\"ts\"\":\"\"1999-03-10 15:50:40\"\",\"\"t\"\":\"\"02:04:41\"\",\"\"id\"\":\"\"c560a9cb-790d-5f4d-ef52-617c9c9503d2\"\",\"\"raw\"\":\"\"33202bc7\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"p\"\"}\"|{}|\"{\"\"2\"\":[null,552169.4158225098],\"\"1\"\":[]}\"|\"{\"\"true\"\":\"\"6H\"\",\"\"false\"\":\"\"j\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[null],\"\"c\"\":{\"\"2022-09-02\"\":{\"\"x\"\":null},\"\"1980-04-30\"\":{\"\"x\"\":75996}}},\"\"n\"\":null}\"\n18|\"[\"\"YCN\"\"]\"||\"[null,{\"\"i\"\":843586,\"\"u\"\":null,\"\"dec\"\":null,\"\"f\"\":138221.56,\"\"g\"\":661210.2346023876,\"\"b\"\":null}]\"|\"{\"\"d\"\":\"\"2031-07-31\"\",\"\"ts\"\":\"\"1965-12-31 19:47:56\"\",\"\"t\"\":\"\"03:02:20\"\",\"\"id\"\":\"\"3715cb22-6d95-eed6-43d7-520bbfa3f51f\"\",\"\"raw\"\":\"\"94d5dd\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"fFPG\"\"}\"|\"{\"\"3ja\"\":769012,\"\"r88\"\":577553,\"\"TPl6\"\":972210}\"|\"{\"\"2\"\":null}\"|\"{\"\"false\"\":\"\"C\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[[]],\"\"c\"\":{\"\"1973-03-12\"\":{\"\"x\"\":193439},\"\"2006-03-25\"\":null}},\"\"n\"\":629276}\"\n19||[null,5804,1232]|||{}||{}|\"{\"\"a\"\":{\"\"b\"\":[],\"\"c\"\":null},\"\"n\"\":970432}\"\n20|\"[\"\"\"\",null]\"|[7525,8419,null]|\"[{\"\"i\"\":null,\"\"u\"\":683594,\"\"dec\"\":907173.134,\"\"f\"\":904294.75,\"\"g\"\":948563.7618821666,\"\"b\"\":false},{\"\"i\"\":null,\"\"u\"\":908198,\"\"dec\"\":null,\"\"f\"\":3266.012,\"\"g\"\":60813.94421676423,\"\"b\"\":false},{\"\"i\"\":null,\"\"u\"\":258351,\"\"dec\"\":685864.850,\"\"f\"\":266084.22,\"\"g\"\":6086.131451638832,\"\"b\"\":true}]\"|\"{\"\"d\"\":\"\"1973-05-11\"\",\"\"ts\"\":\"\"1970-07-05 20:22:58\"\",\"\"t\"\":\"\"12:35:24\"\",\"\"id\"\":\"\"ef42eaf2-c3e2-adee-b649-5956f0f28448\"\",\"\"raw\"\":\"\"f613a249\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"\"\"}\"|||\"{\"\"false\"\":\"\"bGZE\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":null,\"\"c\"\":{}},\"\"n\"\":null}\"\n21|\"[\"\"\"\",null]\"|[null,3970,8639]|\"[null,{\"\"i\"\":null,\"\"u\"\":934245,\"\"dec\"\":801804.328,\"\"f\"\":351012.6,\"\"g\"\":null,\"\"b\"\":true}]\"|\"{\"\"d\"\":null,\"\"ts\"\":\"\"2029-05-02 01:30:56\"\",\"\"t\"\":\"\"17:17:09\"\",\"\"id\"\":\"\"8ff2024b-46cf-92d3-4099-bef1fa3bc08a\"\",\"\"raw\"\":\"\"8344cf\"\",\"\"we\\\"\"ird\\\\name\"\":null}\"|\"{\"\"fkA0t\"\":164296}\"|\"{\"\"1\"\":[173595.11239144753],\"\"3\"\":null}\"|{}|\"{\"\"a\"\":null,\"\"n\"\":205432}\"\n22|\"[null,\"\"HAo\"\"]\"|[5432,null,1092]||\"{\"\"d\"\":null,\"\"ts\"\":null,\"\"t\"\":\"\"00:34:11\"\",\"\"id\"\":\"\"ace951dd-11ef-9f1f-5e81-383ade300bb4\"\",\"\"raw\"\":\"\"94\"\",\"\"we\\\"\"ird\\\\name\"\":null}\"|\"{\"\"s2O\"\":null,\"\"8C\"\":null}\"|\"{\"\"2\"\":[],\"\"1\"\":[null]}\"|\"{\"\"true\"\":\"\"Z5\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[null,[460196]],\"\"c\"\":{}},\"\"n\"\":568911}\"\n23|\"[\"\"YCN\"\",\"\"\"\",\"\"YCN\"\"]\"|||\"{\"\"d\"\":\"\"1986-04-12\"\",\"\"ts\"\":\"\"2004-01-30 12:53:55\"\",\"\"t\"\":null,\"\"id\"\":\"\"5c60d25c-c096-134b-73f2-62fb2522245d\"\",\"\"raw\"\":\"\"\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"Tm\"\"}\"||\"{\"\"1\"\":[158793.9053035895,857167.9958709992],\"\"3\"\":[239060.39533919553,515247.75627709785]}\"|{}|\"{\"\"a\"\":{\"\"b\"\":null,\"\"c\"\":null},\"\"n\"\":509596}\"\n24|[]|[null,null,6270]|\"[{\"\"i\"\":null,\"\"u\"\":297871,\"\"dec\"\":173504.742,\"\"f\"\":337827.88,\"\"g\"\":null,\"\"b\"\":true},{\"\"i\"\":755351,\"\"u\"\":212980,\"\"dec\"\":740967.082,\"\"f\"\":294676.4,\"\"g\"\":495509.4238578482,\"\"b\"\":false}]\"||\"{\"\"a\"\":349062,\"\"6djK4a\"\":null}\"||\"{\"\"true\"\":\"\"gxIlT0\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[[null,null]],\"\"c\"\":{\"\"1971-07-17\"\":{\"\"x\"\":null}}},\"\"n\"\":250519}\"\n25||[7972,2021,2278]|[]|\"{\"\"d\"\":\"\"1967-02-27\"\",\"\"ts\"\":null,\"\"t\"\":\"\"02:46:38\"\",\"\"id\"\":\"\"00a497cd-ba31-ecf1-f9b1-58d2f0f8d196\"\",\"\"raw\"\":\"\"\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"6PM\"\"}\"|||\"{\"\"false\"\":\"\"1\"\",\"\"true\"\":\"\"4ngOH\"\"}\"|\"{\"\"a\"\":null,\"\"n\"\":47104}\"\n26|[]|[null,6162,8837]|||\"{\"\"0x0CP\"\":433878}\"|\"{\"\"3\"\":[null],\"\"2\"\":[4647.958568292476,null]}\"|{}|\"{\"\"a\"\":{\"\"b\"\":[],\"\"c\"\":{\"\"2028-01-27\"\":{\"\"x\"\":null}}},\"\"n\"\":358063}\"\n27|\"[\"\"\"\",\"\"HAo\"\"]\"|[9109,5845,6799]|\"[null,{\"\"i\"\":464635,\"\"u\"\":null,\"\"dec\"\":604139.676,\"\"f\"\":35783.117,\"\"g\"\":297957.7884772829,\"\"b\"\":null},null]\"|\"{\"\"d\"\":\"\"2025-11-11\"\",\"\"ts\"\":\"\"2019-01-26 04:44:24\"\",\"\"t\"\":\"\"19:41:53\"\",\"\"id\"\":\"\"9977528d-e1d2-0404-8f2c-489eb59f3167\"\",\"\"raw\"\":\"\"deba\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"n1vOky\"\"}\"|\"{\"\"BReNeM\"\":490028,\"\"iSn1i\"\":579806,\"\"7AaM\"\":null}\"|\"{\"\"2\"\":[987157.9115864225],\"\"1\"\":[],\"\"3\"\":null}\"|{}|\n28|[]|[null,7117,1625]|||\"{\"\"B\"\":675254,\"\"vI1GUl\"\":436880,\"\"5Jwg2W\"\":504248}\"||\"{\"\"false\"\":\"\"LyThS\"\"}\"|\"{\"\"a\"\":{\"\"b\"\":[],\"\"c\"\":null},\"\"n\"\":235546}\"\n29||[null,4581,null]|[]|\"{\"\"d\"\":\"\"2009-04-26\"\",\"\"ts\"\":\"\"1995-06-30 09:59:11\"\",\"\"t\"\":\"\"16:29:23\"\",\"\"id\"\":\"\"775373f2-96aa-98a8-2353-6113761cb077\"\",\"\"raw\"\":\"\"a408d3\"\",\"\"we\\\"\"ird\\\\name\"\":null}\"|\"{\"\"Oy\"\":158735,\"\"8TzT6\"\":472324,\"\"Sndn\"\":null}\"|\"{\"\"2\"\":[720125.1188412246,526422.4167445742],\"\"3\"\":[]}\"|{}|\"{\"\"a\"\":{\"\"b\"\":[[],[null]],\"\"c\"\":{}},\"\"n\"\":387362}\"\n30|[]|[4651,9069,8948]|\"[{\"\"i\"\":402855,\"\"u\"\":null,\"\"dec\"\":114923.888,\"\"f\"\":777735.8,\"\"g\"\":440417.4619592064,\"\"b\"\":false},null,null]\"|\"{\"\"d\"\":\"\"1980-01-22\"\",\"\"ts\"\":\"\"2039-01-25 23:40:13\"\",\"\"t\"\":\"\"00:06:47\"\",\"\"id\"\":\"\"e3661259-b986-719b-6e2e-261ed20de98f\"\",\"\"raw\"\":\"\"3edb1fce\"\",\"\"we\\\"\"ird\\\\name\"\":\"\"dg4\"\"}\"|\"{\"\"X8u\"\":727944,\"\"5m\"\":978589,\"\"DN96\"\":null}\"|\"{\"\"3\"\":[],\"\"1\"\":[null],\"\"2\"\":[307290.14701946767,660430.4656266972]}\"|{}|\n"
+  }
+ },
+ "json_string": [
+  [
+   "",
+   "\"\""
+  ],
+  [
+   "plain",
+   "\"plain\""
+  ],
+  [
+   "q\"uote",
+   "\"q\\\"uote\""
+  ],
+  [
+   "back\\slash",
+   "\"back\\\\slash\""
+  ],
+  [
+   "tab\there",
+   "\"tab\\u0009here\""
+  ],
+  [
+   "nl\n",
+   "\"nl\\u000a\""
+  ],
+  [
+   "\u0000\u001f",
+   "\"\\u0000\\u001f\""
+  ],
+  [
+   "Ünï列",
+   "\"Ünï列\""
+  ]
+ ]
+}

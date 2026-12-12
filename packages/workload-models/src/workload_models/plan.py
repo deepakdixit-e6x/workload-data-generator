@@ -37,7 +37,7 @@ from pydantic import (
 
 PLAN_FORMAT_NAME = "workload-data-generator.plan"
 PLAN_FORMAT_MAJOR = 1
-PLAN_FORMAT_MINOR = 0
+PLAN_FORMAT_MINOR = 1  # 1.1: nested generators (list, map, struct)
 PLAN_FORMAT = f"{PLAN_FORMAT_NAME}/{PLAN_FORMAT_MAJOR}.{PLAN_FORMAT_MINOR}"
 
 JSON_INT_LIMIT = 2**53  # integers with a larger magnitude are written as strings
@@ -325,10 +325,107 @@ class Uuid(_Gen):
 
 
 class DefaultComplex(_Gen):
+    """Plan format 1.0: a fixed `[]` or `{}` for a nested column. Planners of 1.1 write `list`,
+    `map` and `struct` instead; generators still read it."""
+
     kind: Literal["default_complex"]
     type: str
     list_length: list[Int]
     domain_group: Int | None = None
+
+
+# ---- nested values (plan format 1.1) --------------------------------------------------------------
+def _unit_fraction(v: Fraction) -> Fraction:
+    if not 0 <= v <= 1:
+        raise ValueError("null_fraction must be in [0, 1]")
+    return v
+
+
+class Node(Model):
+    """A value inside a nested value: a list element, a map key or value. `type` is its type label;
+    `null_fraction` its chance of being null (0 for map keys)."""
+
+    type: str
+    null_fraction: Exact
+    generator: NodeGenerator
+
+    @field_validator("null_fraction")
+    @classmethod
+    def _fraction(cls, v: Fraction) -> Fraction:
+        return _unit_fraction(v)
+
+
+class StructField(Model):
+    """A struct field: a node with a name."""
+
+    name: str
+    type: str
+    null_fraction: Exact
+    generator: NodeGenerator
+
+    @field_validator("null_fraction")
+    @classmethod
+    def _fraction(cls, v: Fraction) -> Fraction:
+        return _unit_fraction(v)
+
+
+class ListGen(_Gen):
+    """A list of `length.min .. length.max` elements, each made by `element`."""
+
+    kind: Literal["list"]
+    length: Length
+    element: Node
+    domain_group: Int | None = None
+
+
+class MapGen(_Gen):
+    """A map of up to `length.max` entries: an entry whose key equals an earlier entry's is left out."""
+
+    kind: Literal["map"]
+    length: Length
+    key: Node
+    value: Node
+    domain_group: Int | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _key_not_null(cls, v: Node) -> Node:
+        if v.null_fraction != 0:
+            raise ValueError("map keys are never null: key.null_fraction must be 0")
+        return v
+
+
+class StructGen(_Gen):
+    """A struct: every field, in declaration order."""
+
+    kind: Literal["struct"]
+    fields: list[StructField]
+    domain_group: Int | None = None
+
+    @field_validator("fields")
+    @classmethod
+    def _names(cls, v: list[StructField]) -> list[StructField]:
+        if not v or len({f.name for f in v}) != len(v):
+            raise ValueError("a struct needs at least one field, and distinct field names")
+        return v
+
+
+NodeGenerator = Annotated[
+    UniformInt
+    | UniformDecimal
+    | UniformFloat
+    | UniformDate
+    | UniformTimestamp
+    | UniformTime
+    | Bool
+    | String
+    | Binary
+    | Uuid
+    | ListGen
+    | MapGen
+    | StructGen,
+    Field(discriminator="kind"),
+]
 
 
 Background = Annotated[
@@ -392,7 +489,10 @@ Generator = Annotated[
     | String
     | Binary
     | Uuid
-    | DefaultComplex,
+    | DefaultComplex
+    | ListGen
+    | MapGen
+    | StructGen,
     Field(discriminator="kind"),
 ]
 
