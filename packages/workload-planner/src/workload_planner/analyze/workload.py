@@ -63,6 +63,7 @@ class QueryAnalysis:
     notes: list[str] = field(default_factory=list)
     ambiguous: bool = False  # a table reference fits several tables
     runs: int = 1  # how often the query ran (query history); weighs its literals
+    full_scan: bool = False  # reads every row of one table: no filter, join, limit or sample
 
     def note(self, text: str) -> None:
         if text not in self.notes:
@@ -565,6 +566,19 @@ class _Analyzer:
         self.drop_anti_joins(nullable_insts)
 
 
+def is_full_scan(stmt: exp.Expression) -> bool:
+    """A SELECT that must read every row of exactly one table: no WHERE, join, subquery, LIMIT,
+    OFFSET, FETCH, QUALIFY or TABLESAMPLE. Its rows scanned is the table's row count."""
+    if not isinstance(stmt, exp.Select) or stmt.args.get("with_"):
+        return False
+    if any(stmt.args.get(k) for k in ("where", "limit", "offset", "fetch", "qualify", "joins")):
+        return False
+    tables = list(stmt.find_all(exp.Table))
+    if len(tables) != 1 or tables[0].args.get("sample") or any(stmt.find_all(exp.Subquery, exp.TableSample)):
+        return False
+    return not any(isinstance(s, exp.Select) and s is not stmt for s in stmt.find_all(exp.Select))
+
+
 def bind_tables(stmt: exp.Expression, schema: Schema, session: Location, qa: QueryAnalysis) -> exp.Expression:
     """Rename every table reference to the key of the table it means, resolved with the session
     catalog and schema; a reference that was renamed keeps its written name as alias. References
@@ -614,6 +628,7 @@ def analyze_workload(
             qa.ok = False
             qa.note(f"{type(stmt).__name__} statement is not a query")
             continue
+        qa.full_scan = is_full_scan(stmt)
         try:
             bound = bind_tables(inline_ctes(stmt).copy(), schema, sessions.get(source, (None, None)), qa)
             if qa.ambiguous:

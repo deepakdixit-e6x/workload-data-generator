@@ -60,6 +60,24 @@ Bad arguments raise `ValueError`; a workload no plan can be made for raises `Pla
   sizes needs the L1/L2 solver.
 - Plain SQL is never grouped and carries no `runs` or `observed` (plan format 0.3).
 
+### Reference row counts
+
+Each table's reference row count (its size at the SF1 reference, before scaling to the target)
+comes from the first of these that has one, and `tables[].reference_rows_source` says which:
+
+1. `given`: `row_counts` passed to `plan()`.
+2. `table_stats`: the bundle's table statistics (`row_count`), when statistics were extracted. A
+   statistic for a table not in the DDL, or one that fits several tables, is skipped and reported;
+   0 rows plans 1.
+3. `history_estimate`: the most rows any full scan of the table read in the history (a single-table
+   `SELECT` with no `WHERE`, join, subquery, `LIMIT` or sample; the engine's `rows_scanned`).
+4. `default`: the sizing defaults (dimension 10,000, fixed 100, calendar by date range, facts
+   solved to about 1 GB together).
+
+When some tables have real counts and others fall back to defaults, a warning names the default
+ones: their ratios to the rest are guesses. The report's table section ends with a count per
+source.
+
 ### Table names
 
 - A table is keyed by its bare name (`orders`), or, when tables of that name exist in several

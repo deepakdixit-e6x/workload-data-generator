@@ -67,6 +67,16 @@ class Query:
 
 
 @dataclass(frozen=True)
+class TableCount:
+    """A table's row count as the engine's statistics report it (bundle table_stats)."""
+
+    catalog: str | None
+    schema: str | None
+    table: str
+    rows: int
+
+
+@dataclass(frozen=True)
 class Workload:
     dialect: str  # sqlglot dialect of every DDL and query text
     ddl: tuple[tuple[str, str], ...]  # (source name, text)
@@ -76,6 +86,8 @@ class Workload:
     # (source name, catalog, schema): where a DDL source's tables live, when known apart from its
     # text. A bundle knows it for every statement; in plain SQL only the text can say.
     ddl_locations: tuple[tuple[str, str | None, str | None], ...] = field(default=())
+    # row counts from the bundle's table statistics (absent unless statistics were extracted)
+    table_counts: tuple[TableCount, ...] = field(default=())
 
     def sessions(self) -> dict[str, tuple[str | None, str | None]]:
         """(session catalog, session schema) per query id, for queries that recorded one."""
@@ -108,7 +120,14 @@ class Workload:
         queries, dropped = _history_queries(bundle.queries())
         for status, n in sorted(dropped.items()):
             notes.append(("workload.history_status", f"{n} {status} queries in the history left out"))
-        return cls(bundle.dialect, ddl, tuple(queries) + tuple(_sql_queries(extra_queries)), tuple(notes), where)
+        counts = tuple(
+            TableCount(t.catalog, t.schema_name, t.table, int(t.value))
+            for t in bundle.table_stats()
+            if t.metric == "row_count" and _int(t.value) is not None and int(t.value) >= 0
+        )
+        return cls(
+            bundle.dialect, ddl, tuple(queries) + tuple(_sql_queries(extra_queries)), tuple(notes), where, counts
+        )
 
 
 def _paths(paths: Iterable[str | Path]) -> list[str]:

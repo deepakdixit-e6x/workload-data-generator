@@ -74,6 +74,20 @@ def render_report(plan: dict[str, Any]) -> str:
             f"{_f(t['row_width']):.1f} | {_bytes(t['planned_bytes'])} | {why} |"
         )
     out.append("")
+    src: dict[str, int] = {}
+    for t in plan["tables"]:
+        k = t.get("reference_rows_source", "default")
+        src[k] = src.get(k, 0) + 1
+    names = {"given": "given", "table_stats": "table statistics", "history_estimate": "history estimates"}
+    out.append(
+        "Reference rows from: "
+        + ", ".join(
+            f"{src[k]} {names.get(k, 'defaults')}"
+            for k in ("given", "table_stats", "history_estimate", "default")
+            if k in src
+        )
+        + "\n"
+    )
 
     rels = plan["relationships"]
     if rels:
