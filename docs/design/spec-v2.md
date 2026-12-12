@@ -452,6 +452,15 @@ along the query's join path.
 - Conflicting witness requirements for the same row are resolved by assigning
   distinct rows; conflicts with declared constraints are reported.
 - Witnesses are ordinary rows; they count toward sizes and statistics.
+- A witness that pins part of a composite primary key (an item taken from
+  another sale, an order number shared by two rows) must not repeat another
+  row's key. The key's last integer component that is not a foreign key is the
+  escape component: generated values stay within the largest key group, so a
+  value above it is unique. A witness that pins other components gets an
+  escape value there; a witness that pins the escape component keeps it, and
+  the generated row with the same key gets an escape value instead (it becomes
+  a witness row with no query). What this cannot settle is a risk for the
+  queries that use the row.
 
 ## Cardinality targeting (L1, L2)
 
