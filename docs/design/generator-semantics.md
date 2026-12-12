@@ -112,7 +112,8 @@ The value of column `c` of table `t` at row `r` is decided in this order:
 
   Unique; every literal exists. Reference: `workload_planner.plan.keys.IntKey`.
 - **`key_string`** (`width`): `r + 1` in decimal, left-padded with `0` to `width` characters.
-  Literals are not placed by the generator: witness cells pin them.
+  `literals` are recorded but not placed in this version (the planner marks queries that need
+  them `at_risk`).
 - **`key_uuid`**: `lo = sm(K_val ^ sm(r))`, `hi = sm(lo ^ K_val)`; the UUID is the 128-bit number
   `hi * 2^64 + lo`. `lo` is a bijection of `r`, so the keys are unique. No version or variant bits
   are set.
@@ -246,12 +247,24 @@ Texts by column type (the plan's `columns[].type`):
 | `char(n)`, `varchar(n)`, `string` | the string itself |
 | `list<..>`, `map<..>`, `struct<..>` | compact JSON |
 
+Loading: an empty field is null and `""` is the empty string. Readers that turn quoted empty fields
+into null by default must be told not to (DuckDB: `allow_quoted_nulls=false`). Binary columns are
+hex text: load them as text and decode (DuckDB: `unhex`).
+
 **Values in plan.json** (witness `value` cells, mixture value entries, literal registry): a JSON
 integer for integer columns (a decimal string beyond ±2^53), else the text above, unquoted. A
 generator writes them through the same quoting rule.
 
 ## 7. Known-answer vectors
 
-Frozen vectors for the primitives (section 2) and for cells and chunks of small plans are checked in
-with the reference generator (`packages/workload-planner/tests/vectors/`). Every generator must
-reproduce them exactly.
+The reference implementation is `workload_planner.generate.reference.ReferenceGenerator`
+(plain Python; verification uses it). Frozen vectors in `packages/workload-planner/tests/vectors/`,
+written once by `scripts/build_vectors.py`:
+
+- `primitives.json`: `mix`, `sm`, stream keys, draws, `bounded` (including the wide form),
+  `chance`, `string_at`, float and decimal texts;
+- `small_plan.json`: a plan using every generator kind, with the full CSV of every table and the
+  SHA-256 of every chunk;
+- `tpch_2mb.json`: the TPC-H plan at 2 MB, with the SHA-256 of every chunk.
+
+Every generator must reproduce them exactly. They change only with a new generator version.

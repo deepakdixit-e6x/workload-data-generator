@@ -1,0 +1,1623 @@
+{
+ "plan": {
+  "plan_format": "workload-data-generator.plan/1.0",
+  "generator_version": "0.1.0-proto",
+  "planner": {
+   "sqlglot_version": "30.40.0",
+   "name_rules": "names/0.1"
+  },
+  "config_fingerprint": "c4665a6668d76e54d77e741a74dd88993bff791a52fb581e95141e77acf092e0",
+  "seed": "7",
+  "inputs": {
+   "dialect": "duckdb",
+   "ddl_files": [
+    {
+     "name": "vectors.sql",
+     "sha256": "765d536b8164bca53072ff8a5e65fd83c09cd760a8ab22be9ce330bc969be1ef"
+    }
+   ],
+   "workload_files": [
+    {
+     "name": "q.sql",
+     "sha256": "ca65b226324c8a4a02a9c511b557bac2a09aa4ee28b5269dd02e35ecc6839a07"
+    }
+   ],
+   "row_counts": {
+    "code": {
+     "rows": 12,
+     "mode": "fixed"
+    },
+    "date_dim": {
+     "rows": 400,
+     "mode": "reference"
+    },
+    "item": {
+     "rows": 40,
+     "mode": "fixed"
+    },
+    "region": {
+     "rows": 5,
+     "mode": "fixed"
+    },
+    "sales": {
+     "rows": 120,
+     "mode": "fixed"
+    },
+    "sales_ext": {
+     "rows": 50,
+     "mode": "fixed"
+    },
+    "token": {
+     "rows": 10,
+     "mode": "fixed"
+    }
+   },
+   "overrides": {},
+   "name_rules": true
+  },
+  "sizing": {
+   "unit": "canonical CSV bytes",
+   "canonical_csv": {
+    "delimiter": "|",
+    "line_terminator": "\\n",
+    "header": false,
+    "null": "",
+    "quote": "\"",
+    "quote_when": "field is empty (an empty string, not null) or contains delimiter, quote, CR or LF",
+    "integer": "base-10, leading '-' for negatives",
+    "decimal": "plain notation with exactly `scale` fractional digits",
+    "float": "shortest round-trip representation",
+    "boolean": "true|false",
+    "date": "YYYY-MM-DD",
+    "timestamp": "YYYY-MM-DD HH:MM:SS[.ffffff], UTC for zoned types",
+    "time": "HH:MM:SS[.ffffff]",
+    "binary": "lowercase hex",
+    "uuid": "8-4-4-4-12 lowercase hex",
+    "complex": "compact JSON"
+   },
+   "target_bytes": null,
+   "scale_factor": null,
+   "planned_bytes": 31225,
+   "planned_bytes_exact": "20298390559520280159824034324220143/650065650065000006500656500650",
+   "difference_bytes": null,
+   "growth_factor": "1",
+   "row_formula": "rows = R for fixed/calendar tables, else max(1, floor(R * g ** alpha))",
+   "date_domain": {
+    "min": "2001-01-01",
+    "max": "2001-12-31",
+    "source": "workload date literals, widened to whole years"
+   },
+   "defaults": {
+    "int_domain": {
+     "8": [
+      0,
+      100
+     ],
+     "16": [
+      0,
+      10000
+     ],
+     "32": [
+      0,
+      1000000
+     ],
+     "64": [
+      0,
+      1000000
+     ]
+    },
+    "decimal_integer_digits_max": 6,
+    "numeric_literal_domain": "[0 or -B, B], B = smallest power of ten >= 2 * max |literal|",
+    "float_domain": [
+     0,
+     1000000
+    ],
+    "date_domain": [
+     "1960-01-01",
+     "2040-12-31"
+    ],
+    "string_length": [
+     0,
+     64
+    ],
+    "char_length": "uniform [ceil(n/2), n] for CHAR(n)",
+    "varchar_length": "uniform [1, min(n, 64)] for VARCHAR(n)",
+    "list_length": [
+     0,
+     8
+    ],
+    "null_fraction_nullable": "1/20",
+    "null_fraction_witness_rows": "0: witness rows are never nulled, except cells a witness pins to null",
+    "literal_weight_total": "1/2",
+    "dimension_reference_rows": 10000,
+    "fixed_reference_rows": 100,
+    "time_calendar_rows": 86400
+   },
+   "chunk_target_bytes": 2000
+  },
+  "tables": [
+   {
+    "name": "region",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 5 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 5,
+    "reference_rows_source": "given",
+    "rows": 5,
+    "row_width": "75",
+    "planned_bytes": 375,
+    "primary_key": {
+     "columns": [
+      "r_regionkey"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 26,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "r_regionkey",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "1",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "r_name",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "ASIA",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 4,
+         "max": 25
+        },
+        "alphabet": "alnum",
+        "semantic": "name"
+       }
+      },
+      "expected_width": "37/4",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "name rule: name",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "r_comment",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/3",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text"
+      },
+      "expected_width": "247/4",
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "item",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 40 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 40,
+    "reference_rows_source": "given",
+    "rows": 40,
+    "row_width": "327749876711988547732922098098761/1040105040104000010401050401040",
+    "planned_bytes": 12604,
+    "primary_key": {
+     "columns": [
+      "i_item_sk"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 6,
+     "count": 7
+    },
+    "columns": [
+     {
+      "name": "i_item_sk",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": [
+        5
+       ]
+      },
+      "expected_width": "71/40",
+      "usage": [
+       "eq",
+       "filtered"
+      ]
+     },
+     {
+      "name": "i_item_id",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 0,
+        "max": 64
+       },
+       "alphabet": "alnum"
+      },
+      "expected_width": "19779/650"
+     },
+     {
+      "name": "i_price",
+      "type": "decimal(7,2)",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_decimal",
+       "min": "0",
+       "max": "9999/100",
+       "scale": 2
+      },
+      "expected_width": "931/200",
+      "usage": [
+       "filtered",
+       "range"
+      ],
+      "rules": [
+       "domain sized from workload literal magnitudes"
+      ]
+     },
+     {
+      "name": "i_weight",
+      "type": "float64",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_float",
+       "min": 0,
+       "max": 1000000
+      },
+      "expected_width": "57/5",
+      "width_estimated": true
+     },
+     {
+      "name": "i_ratio",
+      "type": "float32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_float",
+       "min": 0,
+       "max": 1000000
+      },
+      "expected_width": "57/5",
+      "width_estimated": true
+     },
+     {
+      "name": "i_flag",
+      "type": "bool",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "bool",
+       "p_true": "1/3"
+      },
+      "expected_width": "171/40"
+     },
+     {
+      "name": "i_added",
+      "type": "date",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "2001-02-03",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "uniform_date",
+        "min": "2001-01-01",
+        "max": "2001-12-31"
+       }
+      },
+      "expected_width": "19/2",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "i_ts",
+      "type": "timestamp",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_timestamp",
+       "min": "2001-01-01 00:00:00",
+       "max": "2001-12-31 23:59:59",
+       "unit": "second",
+       "distinct": 3
+      },
+      "expected_width": "361/20"
+     },
+     {
+      "name": "i_t",
+      "type": "time",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_time",
+       "min": "00:00:00",
+       "max": "23:59:59"
+      },
+      "expected_width": "38/5"
+     },
+     {
+      "name": "i_guid",
+      "type": "uuid",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uuid"
+      },
+      "expected_width": "171/5"
+     },
+     {
+      "name": "i_blob",
+      "type": "binary",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "binary",
+       "length": {
+        "min": 0,
+        "max": 9
+       }
+      },
+      "expected_width": "39539/650"
+     },
+     {
+      "name": "i_tags",
+      "type": "list<string>",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "default_complex",
+       "type": "list",
+       "list_length": [
+        0,
+        8
+       ]
+      },
+      "expected_width": "152/5",
+      "width_estimated": true
+     },
+     {
+      "name": "i_note",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/7",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "",
+         "weight": "1/4"
+        },
+        {
+         "pattern": "ab_%z",
+         "weight": "1/4"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 10,
+         "max": 120
+        },
+        "alphabet": "alnum",
+        "semantic": "text"
+       }
+      },
+      "expected_width": "3819/80",
+      "usage": [
+       "eq",
+       "filtered",
+       "like"
+      ],
+      "rules": [
+       "name rule: text",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "i_big",
+      "type": "int64",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "9007199254740993",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "uniform_int",
+        "min": 0,
+        "max": "100000000000000000"
+       }
+      },
+      "expected_width": "15622222222222222389/1000000000000000010",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "domain sized from workload literal magnitudes",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     },
+     {
+      "name": "i_ubig",
+      "type": "uint64",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_int",
+       "min": 0,
+       "max": 1000000
+      },
+      "expected_width": "111889043/20000020"
+     },
+     {
+      "name": "i_small",
+      "type": "int16",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_int",
+       "min": 0,
+       "max": 10000,
+       "distinct": 2
+      },
+      "expected_width": "147801/40004"
+     },
+     {
+      "name": "i_region",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "item(i_region)->region(r_regionkey)",
+       "parent": "region",
+       "parent_column": "r_regionkey",
+       "component": 0,
+       "distribution": "uniform",
+       "orphan_rate": "0"
+      },
+      "expected_width": "19/20",
+      "usage": [
+       "joined"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "code",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 12 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 12,
+    "reference_rows_source": "given",
+    "rows": 12,
+    "row_width": "319/4",
+    "planned_bytes": 957,
+    "primary_key": {
+     "columns": [
+      "c_code"
+     ],
+     "source": "ddl",
+     "construction": "key_string"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 25,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "c_code",
+      "type": "string",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_string",
+       "width": 16,
+       "format": "zero-padded decimal row key",
+       "literals": [
+        "X1"
+       ]
+      },
+      "expected_width": "16",
+      "usage": [
+       "eq",
+       "filtered"
+      ]
+     },
+     {
+      "name": "c_desc",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 10,
+        "max": 120
+       },
+       "alphabet": "alnum",
+       "semantic": "text",
+       "distinct": 4
+      },
+      "expected_width": "247/4",
+      "rules": [
+       "name rule: text"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "token",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 10 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 10,
+    "reference_rows_source": "given",
+    "rows": 10,
+    "row_width": "2147/55",
+    "planned_bytes": 390,
+    "primary_key": {
+     "columns": [
+      "t_id"
+     ],
+     "source": "ddl",
+     "construction": "key_uuid"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 50,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "t_id",
+      "type": "uuid",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_uuid"
+      },
+      "expected_width": "36"
+     },
+     {
+      "name": "t_v",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_int",
+       "min": 0,
+       "max": 10,
+       "distinct": 3
+      },
+      "expected_width": "57/55",
+      "usage": [
+       "filtered",
+       "range"
+      ],
+      "rules": [
+       "domain sized from workload literal magnitudes"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "date_dim",
+    "class": "calendar",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "name rule: calendar table"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 400,
+    "reference_rows_source": "given",
+    "rows": 400,
+    "row_width": "13887/400",
+    "planned_bytes": 13887,
+    "primary_key": {
+     "columns": [
+      "d_date_sk"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 57,
+     "count": 8
+    },
+    "columns": [
+     {
+      "name": "d_date_sk",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "273/100",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "d_date",
+      "type": "date",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "calendar_sequence",
+       "start": "1999-01-01",
+       "end": "2001-12-31",
+       "step": "1 day"
+      },
+      "expected_width": "19/2",
+      "rules": [
+       "calendar table: one row per day; range covers workload dates and calendar literals"
+      ]
+     },
+     {
+      "name": "d_year",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "calendar_part",
+       "source": "d_date",
+       "part": "year"
+      },
+      "expected_width": "19/5",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "name rule: calendar year"
+      ]
+     },
+     {
+      "name": "d_moy",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "calendar_part",
+       "source": "d_date",
+       "part": "month"
+      },
+      "expected_width": "19/16",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "name rule: calendar month"
+      ]
+     },
+     {
+      "name": "d_dow",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "calendar_part",
+       "source": "d_date",
+       "part": "day_of_week"
+      },
+      "expected_width": "19/20",
+      "rules": [
+       "name rule: calendar day_of_week"
+      ]
+     },
+     {
+      "name": "d_month_seq",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "calendar_part",
+       "source": "d_date",
+       "part": "month_seq"
+      },
+      "expected_width": "19/5",
+      "rules": [
+       "name rule: calendar month_seq"
+      ]
+     },
+     {
+      "name": "d_week_seq",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "calendar_part",
+       "source": "d_date",
+       "part": "week_seq"
+      },
+      "expected_width": "19/5",
+      "rules": [
+       "name rule: calendar week_seq"
+      ]
+     },
+     {
+      "name": "d_qoy",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "calendar_part",
+       "source": "d_date",
+       "part": "quarter"
+      },
+      "expected_width": "19/20",
+      "rules": [
+       "name rule: calendar quarter"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "sales",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 120 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 120,
+    "reference_rows_source": "given",
+    "rows": 120,
+    "row_width": "29925923037/2000002000",
+    "planned_bytes": 1795,
+    "primary_key": {
+     "columns": [
+      "s_item",
+      "s_ticket"
+     ],
+     "source": "ddl",
+     "construction": "composite",
+     "group_size": 3
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 133,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "s_item",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 0,
+       "relationship": "sales(s_item)->item(i_item_sk)",
+       "parent": "item",
+       "parent_column": "i_item_sk"
+      },
+      "expected_width": "71/40",
+      "usage": [
+       "eq",
+       "filtered",
+       "joined"
+      ]
+     },
+     {
+      "name": "s_ticket",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 1
+      },
+      "expected_width": "1",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_date",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "sales(s_date)->date_dim(d_date_sk)",
+       "parent": "date_dim",
+       "parent_column": "d_date_sk",
+       "component": 0,
+       "distribution": "uniform",
+       "orphan_rate": "0"
+      },
+      "expected_width": "5187/2000",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_qty",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_int",
+       "min": 0,
+       "max": 1000000
+      },
+      "expected_width": "111889043/20000020"
+     }
+    ]
+   },
+   {
+    "name": "sales_ext",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 50 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 50,
+    "reference_rows_source": "given",
+    "rows": 50,
+    "row_width": "31609/1300",
+    "planned_bytes": 1215,
+    "primary_key": {
+     "columns": [
+      "se_item",
+      "se_ticket"
+     ],
+     "source": "ddl",
+     "construction": "composite",
+     "group_size": 1
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 80,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "se_item",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 0,
+       "relationship": "sales_ext(se_item,se_ticket)->sales(s_item,s_ticket)",
+       "parent": "sales",
+       "parent_column": "s_item"
+      },
+      "expected_width": "71/40",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "se_ticket",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 1,
+       "relationship": "sales_ext(se_item,se_ticket)->sales(s_item,s_ticket)",
+       "parent": "sales",
+       "parent_column": "s_ticket"
+      },
+      "expected_width": "1",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "se_extra",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "q|\"x",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 0,
+         "max": 64
+        },
+        "alphabet": "alnum"
+       }
+      },
+      "expected_width": "48203/2600",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     }
+    ]
+   }
+  ],
+  "relationships": [
+   {
+    "id": "sales_ext(se_item,se_ticket)->sales(s_item,s_ticket)",
+    "child": "sales_ext",
+    "child_columns": [
+     "se_item",
+     "se_ticket"
+    ],
+    "parent": "sales",
+    "parent_columns": [
+     "s_item",
+     "s_ticket"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 1
+   },
+   {
+    "id": "item(i_region)->region(r_regionkey)",
+    "child": "item",
+    "child_columns": [
+     "i_region"
+    ],
+    "parent": "region",
+    "parent_columns": [
+     "r_regionkey"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 1
+   },
+   {
+    "id": "sales(s_date)->date_dim(d_date_sk)",
+    "child": "sales",
+    "child_columns": [
+     "s_date"
+    ],
+    "parent": "date_dim",
+    "parent_columns": [
+     "d_date_sk"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 1
+   },
+   {
+    "id": "sales(s_item)->item(i_item_sk)",
+    "child": "sales",
+    "child_columns": [
+     "s_item"
+    ],
+    "parent": "item",
+    "parent_columns": [
+     "i_item_sk"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 0
+   }
+  ],
+  "domain_groups": [],
+  "literal_registry": {
+   "values": {
+    "code.c_code": [
+     {
+      "value": "X1",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "date_dim.d_moy": [
+     {
+      "value": 3,
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "date_dim.d_year": [
+     {
+      "value": 1999,
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "item.i_added": [
+     {
+      "value": "2001-02-03",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "item.i_big": [
+     {
+      "value": "9007199254740993",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "item.i_item_sk": [
+     {
+      "value": 5,
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "item.i_note": [
+     {
+      "value": "",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "region.r_name": [
+     {
+      "value": "ASIA",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "sales.s_item": [
+     {
+      "value": 3,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     },
+     {
+      "value": 7,
+      "queries": 1,
+      "ops": [
+       "in"
+      ]
+     }
+    ],
+    "sales_ext.se_extra": [
+     {
+      "value": "q|\"x",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ]
+   },
+   "patterns": {
+    "item.i_note": [
+     {
+      "pattern": "ab_%z",
+      "queries": 1
+     }
+    ]
+   }
+  },
+  "queries": {
+   "summary": {
+    "guaranteed": 6,
+    "at_risk": 1
+   },
+   "items": [
+    {
+     "id": "q.sql#1",
+     "template": "00d4778d82a2c381",
+     "tables": [
+      "item",
+      "region"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q.sql#2",
+     "template": "5a0df8362a92aa7b",
+     "tables": [
+      "date_dim",
+      "sales"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q.sql#3",
+     "template": "670edd4618d3a428",
+     "tables": [
+      "code"
+     ],
+     "l0": "at_risk",
+     "witness_rows": 1,
+     "risks": [
+      "key 'X1' of code cannot be placed at this size"
+     ]
+    },
+    {
+     "id": "q.sql#4",
+     "template": "3dcc9c3fadb3947a",
+     "tables": [
+      "item"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q.sql#5",
+     "template": "d0fb61e92ec70615",
+     "tables": [
+      "sales",
+      "sales_ext"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q.sql#6",
+     "template": "f60a64ce443469ca",
+     "tables": [
+      "item"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q.sql#7",
+     "template": "66f72f437784934c",
+     "tables": [
+      "token"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    }
+   ]
+  },
+  "witnesses": {
+   "region": [
+    {
+     "row": 2,
+     "queries": [
+      "q.sql#1"
+     ],
+     "cells": {
+      "r_name": {
+       "value": "ASIA"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "item": [
+    {
+     "row": 0,
+     "queries": [
+      "q.sql#4"
+     ],
+     "cells": {
+      "i_big": {
+       "value": "9007199254740993"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 10,
+     "queries": [
+      "q.sql#1"
+     ],
+     "cells": {
+      "i_note": {
+       "value": "abxz"
+      },
+      "i_price": {
+       "value": "10.51"
+      }
+     },
+     "fk_rows": {
+      "item(i_region)->region(r_regionkey)": 2
+     }
+    },
+    {
+     "row": 30,
+     "queries": [
+      "q.sql#6"
+     ],
+     "cells": {
+      "i_added": {
+       "value": "2001-02-03"
+      },
+      "i_note": {
+       "value": ""
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "code": [
+    {
+     "row": 6,
+     "queries": [
+      "q.sql#3"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    }
+   ],
+   "token": [
+    {
+     "row": 5,
+     "queries": [
+      "q.sql#7"
+     ],
+     "cells": {
+      "t_v": {
+       "value": 6
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "date_dim": [
+    {
+     "row": 59,
+     "queries": [
+      "q.sql#2"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    }
+   ],
+   "sales": [
+    {
+     "row": 30,
+     "queries": [
+      "q.sql#2"
+     ],
+     "cells": {
+      "s_item": {
+       "value": 3
+      }
+     },
+     "fk_rows": {
+      "sales(s_date)->date_dim(d_date_sk)": 59
+     }
+    },
+    {
+     "row": 91,
+     "queries": [
+      "q.sql#5"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    }
+   ],
+   "sales_ext": [
+    {
+     "row": 38,
+     "queries": [
+      "q.sql#5"
+     ],
+     "cells": {
+      "se_extra": {
+       "value": "q|\"x"
+      }
+     },
+     "fk_rows": {
+      "sales_ext(se_item,se_ticket)->sales(s_item,s_ticket)": 91
+     }
+    }
+   ]
+  },
+  "diagnostics": []
+ },
+ "tables": {
+  "region": {
+   "rows": 5,
+   "sha256": "f3a2ca262b6129d3481c18ec3d8edc2a3ec7dcfa534a055649b30b496546ad6a",
+   "bytes": 385,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      5
+     ],
+     "sha256": "f3a2ca262b6129d3481c18ec3d8edc2a3ec7dcfa534a055649b30b496546ad6a"
+    }
+   ],
+   "csv": "1|ASIA|5CIOOGrjfmYlQ9zTD0TTxhkgiakeHhIQJN4lsvOvSBYtWQdCo3eyN289o5n7VGvtTjgTKhqSHOWGiDDJR548nnCPtDdhU9cpDzvabFCELJRol0wj1Cz\n2|ASIA|\n3|ASIA|WHXtdDdqjgWtUaaH86teO6xzfX11iOQVOVU5pqG9urlLxvyGO4QSXhYhwvAKHS9uW5WEqyTFF2S1pA7q2CQSPu\n4|NcdrGDnSwCBBoOCfTKEYxneNU|djBBpHruP8rztLE9O0hOhCwCHPSOq0KQbTur6xpHgGLXK6IInIXAmjGBmex1x4mx4Mf7UN8P99yIBlpipwWUXzXqGinc5J7InrGAA1kIhu4t4h\n5|muFFu2nXzWhrnzJpt|\n"
+  },
+  "item": {
+   "rows": 40,
+   "sha256": "7b6b91eaf29327108aa31f582f5175884c8576ce443da9fda3a70b2b71e793e0",
+   "bytes": 9090,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      6
+     ],
+     "sha256": "c10f9ae851df8a1101f8e42c7a1eccb8d5469f28e2cca06e2dce34f5d4bb6dec"
+    },
+    {
+     "rows": [
+      6,
+      12
+     ],
+     "sha256": "7797256917d4990c9b40cc3b6fe67f7060524692dbe92e5b9e0a06b48327deb2"
+    },
+    {
+     "rows": [
+      12,
+      18
+     ],
+     "sha256": "96edebc1a9f1834a4afc96a7bf81ddb336cd3147ca6ff929c293fbcd166428fc"
+    },
+    {
+     "rows": [
+      18,
+      24
+     ],
+     "sha256": "d5c2dcffe844fd9f1dec933a0c1a99b4883177b7d58f93f67607b7c071b172a2"
+    },
+    {
+     "rows": [
+      24,
+      30
+     ],
+     "sha256": "3b0712d0b4604015bdedb641c19f934f717dbe3fa60f63facb0025b498fd8959"
+    },
+    {
+     "rows": [
+      30,
+      36
+     ],
+     "sha256": "a8534aa38b3fff3d12da3d98d77a6bc5b8fbe71a0eca561237e717d0b2b69edb"
+    },
+    {
+     "rows": [
+      36,
+      40
+     ],
+     "sha256": "e7b380103c5f812add97d9fef36c657a47c9760c3497825c4874b28d5e2416aa"
+    }
+   ],
+   "csv": "5|7Y5fLeXWcxbHkTQIu8GWvY74wNGAwttV27zxIOMGWArHNmN4didsc65fAhv3J0s|8.26|876934.6301057539|109592.51|false|2001-02-03|2001-12-31 23:59:59|13:21:34|bf5e9b16-89bb-2b02-8c72-3b68bec9684f|3a|[]|CG9H61xEIjz7ibK2A9E5wq5qx96uGRr0R99pDms9eq4S7r0D3egfX2HaKWu0FR8E|9007199254740993|929539|10000|5\n1|LfJyQAdUiNXf714z7ssL1tseUIdaXHmIW5THJA3JW|67.07|791343.9624168929|13594.871|false|2001-01-08|2001-12-31 23:59:59|08:40:29|5769d507-c976-81d7-590b-636b892a0c3c|11|[]|BzCnrDLKq8M9fujdJCots8jF9icHbct8sv40oKgmdpgQlsL1VhrjylJCAkQ4eDfIDcdlW3nrZIQSoGwbYyCXAhMvvkB1qdT0BFsSmnvSZJjoQKLWHUY|9007199254740993|440696|0|4\n2|pn0SoCHYg0NbB0b|43.62|839735.6519587502|519666.7|true|2001-02-03|2001-07-02 11:59:59|05:26:27|1dae857a-a35a-4748-56fe-3fbb33f938f6|61017595703d60|[]|uotCjNXOBNXnu43cXVlLGxLuZXciEG174goM|21886517852698445|83979|10000|3\n3|K04o93nhQK4GGvp61gPMqFNSjM6xj|11.89|953438.5596772874|936441.25|false|2001-04-03|2001-07-02 11:59:59||b5ba7152-59d6-94fd-0f2c-d47dc09e842c|4ddb6fb5f8|[]|\"\"|9007199254740993|352340|0|4\n4|0x06MRsGIShCyxJYyVkV86ZWDmfNa1bPo1A5|36.77|930897.2949588031|210243.97|false|2001-02-03|2001-01-01 00:00:00|05:27:30|2d3cec51-ba04-2abd-a99d-98c8164e47ee|23221d40f44d704870|[]|\"\"|9007199254740993|245813|0|2\n6|MXacRb6s2wrfhguOQ7uFoYQ7hxg2a3LOF|59.98|465216.7357585929|921517.94|false|2001-10-07|2001-07-02 11:59:59|12:13:54|4fa9cbef-d1a7-369f-9d56-cbc0476bd67f|\"\"|[]|abQCLULZRzMrAEIZdUxA9gOubQwkXFuzzH0W7ZGXqqBHaRSvSqYNItIBj7oUqn5vowL9JP7wz|9236835421063730|973763|10000|5\n7|cqqYNBBc31aXZXA5ic73OyPQ8fUeAvQCdIHiy|||200500.8|false|2001-07-03|2001-01-01 00:00:00|13:49:34|51a7aa40-3529-6959-f15d-24dd774483df|c5de173870c9b699|[]|\"\"|9007199254740993|444328|10000|5\n8||14.21|927439.6867325305|531711.7|false|2001-02-03|2001-07-02 11:59:59|17:00:50|f3c504ad-4d29-03db-658d-797a38d7600b|\"\"|[]|abdtqLaDVZyrjR1mrbVK8fV9xVHLr9UmaGXoz|78690357653762875|473711|0|1\n9|YtXGDma9mc0vORyKz7G81ratPqk|58.04|398410.7043833973|402196.12|false|2001-02-03|2001-01-01 00:00:00|05:12:20|1f2c1375-45e0-fd83-e056-ffe9276c73e4|98||abj2eiL6azQFNYJe60HGBVYhz57wbfWW7ixHoFA2cadRjqg7Wu9hBwfAdZfyxEkCEe0Sz|5287229318087772|874276|10000|3\n10|R13A2Whp5GquLkTpSz2NU02WfZIzgBeDCfR6td|53.74||421520.47|false|2001-12-21|2001-12-31 23:59:59|17:57:20|c5520146-58ca-89ce-2d6a-531cb5896ca4|15235217d634|[]||66698745211333685|408638|0|1\n11|WnXXXfs1WavvMt0KxbiUsa3YDdfQjhj03q1myfbVB19yGLeqL9GxEkVkpTOo9|10.51|633019.5579275327|160585.86|true|2001-02-03|2001-07-02 11:59:59|05:09:57|63110e69-4195-8b41-6ea2-5352ecd3c20f|5d6e73deb5498e|[]|abxz|69441515767670471|920067|0|3\n12|eW6MTdGWiHshMl4DaTn3eLKM0rfLUs2SFsJYYAkuE8Q1N|67.62|354361.5855103631|975246.4|false|2001-09-10|2001-12-31 23:59:59|17:58:17|570634cf-16e4-f931-5d8e-7492e1a23945|f2141b67cd|[]|8U2jZTVb4NuYD1PjQt7fmVTJ5a3PXc3ebNGEkRbVni07al6MAndnHUOcFRsHn4NMqfR|1021514954260239|306044|10000|\n13|2mCwYsUtsI0mOQRiOWCIkvEjt7DeV4LtebzepAtCtdLwfNQZDCKJvHn4mdJj|26.43|934418.9525900561|67776.82|false|2001-02-03|2001-01-01 00:00:00|00:33:39|7ddbfc36-aa90-2257-5f4a-69a991b127a7|\"\"|[]|MBJURSoNJZKypEFjD0z2ZR9CZcBVDwcticzy5rm3wVArB9imcUIFjy4mbJJAtuHF20|9007199254740993|605933|0|2\n14|Llkk45L9ko6Cnmzm6A|90.95|965580.1928090431|944719.5|true|2001-06-02|2001-07-02 11:59:59|18:04:07|64823bed-b21f-2b55-9f73-097af8f6b9a3|49ce606529|[]|abN061ywOEI7OLMcCopu4yv2fJ1bNai1FR8BsjiaJii4dcjp2AIBUmtl6eHcGl5jr1uU8y4CpMQ0CEwoxNpAJqgwT7OY75rP4qViTA2aTk8yo9vz|9007199254740993|73882|10000|4\n15|Tvhg3mA|31.38|318861.2626629104|489185.78|false||2001-12-31 23:59:59|16:46:27|b28aabd8-3cc0-f8a8-4986-c8df29b4b7f1|\"\"|[]|\"\"|87295186638574184|960964|0|5\n16|arbVfTQvGfwhraSrcx|94.70||246548.52|false|2001-09-01||06:34:31|ae8ffd62-ce35-db80-0614-16abb5cdce82|76d9|[]|oraWb3uYEbCIZ5M5Lg55CjwIB8dfBxY4pjbaosXw6ylAzFNJEuHFHZ2UspTaiy|1791672865770486|274552|10000|1\n17|PfP12SIlTR0aM1kuVp7h5IJ9hHs|38.22|399435.5172601015|405419.34|true|2001-03-28|2001-01-01 00:00:00|00:54:30|||[]|\"\"|9007199254740993|266341|10000|1\n18|WsMNDML97Au1rxxHsjivxLJ8Q|2.44|252557.52455966795||false|2001-02-03|2001-01-01 00:00:00|12:33:23|c7f69ff3-dfcd-700d-e9aa-c8fa78338b9e|b7|[]|\"\"|9007199254740993|778894||4\n19|VHVy5lEaxta2iPmcNR2JaDaKACZNL1ktkHpBOqD|38.74||166741.06|false|2001-05-03|2001-12-31 23:59:59||f89b2b9c-27f9-a662-1f57-c021d983677d|dbf0943d|[]|ab0s0IZAESuc0wLznpVVsepmhMrQDVVwEx2SXsFXz|9007199254740993|120062||2\n20|3NzLVJzE|97.91|576495.9315681838|60330.746|true|2001-09-18|2001-12-31 23:59:59|08:18:24|64aac567-e010-3f52-8957-61d5cae9f302|ebcc07c669|[]|YhUkHckLNSQTSuHJOK0ABtTnIt1ZtU4JpSyq30pbT|89664950521870881|632510|10000|2\n21|oczSookpn3EbOlNIO|37.17|491800.8699859108|678643.9||2001-02-03|2001-07-02 11:59:59|09:24:48|d1c872f3-0057-c833-ea4f-ff920295f4df||[]|abRqekw5pGzONMgAVijuVaGA0hvLfzIMMrzq1emlEf3t6vJ807egYbHsH9pnelotxZGqlAmrnrvaLVzNVCtKaRRGyk8d6sdiF53QiqMlZm5J7hz|9007199254740993|211254|0|1\n22|ZgX7vDdzNT2GK5YqH9w9CDo8yBI7tcEB9fwab0HsBuOrRd6Hax8q|84.95|662400.8803412298|326484.66|true|2001-06-03|2001-01-01 00:00:00|17:49:46|d6459196-366a-058a-b6c1-6f97d608ae8b|632b|[]|abBTtyVUMwg070KCsM9AQ84tCi78hUcMz1Mz|86631071762345792|226675|0|5\n23|iu6VlzmG5HZ|70.26|235110.75633666545|710472.4|false|2001-02-03|2001-12-31 23:59:59||38d1836e-ee48-c3bf-338a-09ee0b40f24f|2faf6ccdc8b1|[]||9007199254740993|826953||3\n24|5PzqBjBwS29BULfkI2HLY6vfjcvrshVSdjDASKJxR3bGz|67.66|952106.3562463486|3289.52|false||2001-07-02 11:59:59|10:50:54|724be7e2-29a3-2bcc-a9ad-fe2e419f5430|1e09e2fc548eb45a|[]|||132217|10000|5\n25|64RG|91.25|974314.7833941064|141744.37|false|2001-07-03|2001-07-02 11:59:59|01:35:58|ef0f3dea-d4a3-0fb8-84d1-7068dffff337|2992885a3509|[]|\"\"|81392385767370883|869023|10000|3\n26|vbxXLJfdEv1VShtyBkrrtLKHKVb|0.90|401123.9215291845|413295.44|false|2001-04-23|2001-01-01 00:00:00|23:58:04|e844e7eb-983a-e636-33f9-b66ddb5cc41f|43ea|[]|oT0p0baHeu9dApyy0jJxV3RRmOKYnmvftGKAUlLewePqxjtTDgTpTKTX2XM8bCpQH9hOeWyNGM1Xa2amCes29O5q5VrD68UYewClzDZTEnPF7ITyN2|9007199254740993||0|\n27|GNCcVVjesbT3bAvltJCtVDDzOXNC9NiXH5myG2xoqbi59pQMEFghUQ|46.11|208842.42738161964|179026.58|true|2001-10-01|2001-01-01 00:00:00|21:36:20|4146eb0a-cf42-58c6-9527-de6a53d25461|fc|[]|\"\"|4452060131458984|522123|10000|4\n28|ExIyOBCxZVAqY6i3X6JHetRYOxUdt||293363.556726692|867565.6|true|2001-06-29|2001-07-02 11:59:59|05:34:11|39480d13-a389-3490-feeb-94290e93cc3f|48424fb91a005a46bb|[]|v97NL4cxXq|9007199254740993|5431|10000|2\n29|fK|72.98|651862.1843927191|110366.38|true|2001-02-03|2001-01-01 00:00:00|15:26:08|11518bf3-8624-bb97-b8f1-215cc63051d2|af4172|[]|abpl9QC9n8aWF4h65mekItnAdRM82MFRfKOawgqoME9ibaXo1mtMoBhPwKkpIlzKUiOgPJz|9007199254740993|392804|0|1\n30|H3V1SNiSFF4bH6RDOv113RY1RQNRRlwzxRg0QqKUy1TLe3lEj74K7|34.68|21395.459074173727|132795.73|true|2001-09-07|2001-12-31 23:59:59|06:03:55|8ccb2a5f-b3aa-0ef0-61c4-7fbf1fca8d11|69a363|[]|Yq4eJWpkI5O3LhiusICNjjLWYhBFfT7jzrqBNShP7lkbImo2jorT0w7W7Jpsx65ZCyZa4V4ezOitbVhe7Sm5vdrmfBsbqFywRjCt3jf|9007199254740993|218895|10000|3\n31|4ELpeoMr1Q3zQzChXlc4Wdb5XLSuZd3HFeVluGy8YFII7pSxhf0X5NHvpwS|18.00|375341.73997964535|646584.8|false|2001-02-03|2001-01-01 00:00:00|08:07:55|1002086a-7476-ee33-8145-a2611c1dfa2b|dc429ede55824da922|[]|\"\"|57030486145583040|103633|0|2\n32|4hBe2VczzfqZ|55.76|948743.6384396458|44513.207|false||2001-07-02 11:59:59|18:46:02|f8274267-f037-09aa-fea6-d622da0d1bd4|2702566394a83d|[]|\"\"|9007199254740993|843189|0|2\n33|6yTRHvt5hEB4Bb|8.65|946956.2155692033|170255.95|true|2001-05-28|2001-12-31 23:59:59|08:59:15||8b3b907b2d|[]|\"\"|26014026588748896|279243|0|4\n34|j|90.61|465452.2055753982|236013.47|true|2001-08-02|2001-07-02 11:59:59|01:39:59|938a0b74-b191-dcfd-49f8-e0051d72c317|1d0cb8|[]|abu74dmnMtEohEQXI4K52LGOdHsZ4pNZz|3959712856383234|240477|10000|2\n35|R72Uk2wu8xFCoX|66.24|595608.0832724466|275987.03|false|2001-05-07|2001-07-02 11:59:59|22:58:28|db8e0ff9-91b7-ddc6-ba47-d341b44c4b99|dfe9b846|[]|vuQJliT5iAPBiwKxcuW32EBKgcAz8MOWWzaohWdE8BVD23|9007199254740993|589273||4\n36|noBIq3R55WoUwyNZXhmyPx9yaajvr|0.08|829700.4208419516|383286.12|false|2001-02-03|2001-01-01 00:00:00|23:02:41|d0956bfe-f96f-cd2f-5db1-15155ba3e7e1|5d|[]|6f5a4oeRDyK0ao4hKwTiqRzrkH7dRie1bDneoQvbNr8QTnQwhyWzpJRL4Bg|33917707451356348|829498|0|2\n37|mTjffngTryyiBrUi7gNSniRBCE|60.71|126723.75765551624|336.44464|true|2001-02-03|2001-12-31 23:59:59|06:14:52|dd2435b2-42b6-e45a-8373-178d4c004546|7b0e7f2a|[]|abtOLCYfoNW12eTGRNiTm1MKZbYUXxSLottP1PUhiafOJ4ehxZEsKONGgVuU1DKcZPBS9Bc2hQyBwS4uvEw2Vjd5jUjki35GXujqexQGxY2rLovz|9007199254740993|774649||4\n38|LvNn01jc3g7VPcDQ|35.16|850206.6762690203|686136.2|true|2001-01-24|2001-12-31 23:59:59|14:13:48|791c53b4-bdc7-8143-ba8e-66e12bc130e3|f884|[]|abFXHJomZn73eFg9vXc98iWgAa22GoOTFtqnPA1j6dZnuNtrO725sILcjiPhVS2Ax|41047249838454435|460670|0|5\n39|46jn3jFRYneV8Yt9Y|81.51|833158.8040612004|242878.83||2001-02-03|2001-12-31 23:59:59|08:55:53|26aeb901-7949-7d1b-4b2e-5eda294bb6d0|f3||\"\"|39474997500422383|740197|0|2\n40|brIBRM2fX4w91Bmtugn2XIR8Ra6Ry21PYllv3WSFKqAe8YnxAea0Ri|96.70|798643.2913802181|180574.55|false|2001-02-03|2001-12-31 23:59:59|12:56:54|f6f177be-efb9-4c7c-3ff6-41475b21faaa|b1194b8f0534465b|[]|NCP2RNYFA4tScaMjY3baJfIE1Z037O5cIwXQZieCrOeKVAymRlFxKMwBfOgyvhwwsR8VYumba8qjLtdISAgeUbBgQSerclemRaz4i7ROOKf1tCS2ESQm2ja|72276825766446556|911280|10000|4\n"
+  },
+  "code": {
+   "rows": 12,
+   "sha256": "92cf7dc014f7195af3490f21342b8015a181cf8e9fa73867706ae673eae40376",
+   "bytes": 1046,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      12
+     ],
+     "sha256": "92cf7dc014f7195af3490f21342b8015a181cf8e9fa73867706ae673eae40376"
+    }
+   ],
+   "csv": "0000000000000001|jG4aUpYMMr5SD26mnP2PQWGDsZD4MtlCF9z9x5jHJSV39M\n0000000000000002|jG4aUpYMMr5SD26mnP2PQWGDsZD4MtlCF9z9x5jHJSV39M\n0000000000000003|FuqwTQJOibJUylr5WVWmtmxIVkgBzRkNC1OqVEYjO5ub5dbNsQK0KvAsrdD0UD4J1dJVacMvsmVUYxToubGxHPcTmA4HTFBjg3uzTcZVGlO\n0000000000000004|jG4aUpYMMr5SD26mnP2PQWGDsZD4MtlCF9z9x5jHJSV39M\n0000000000000005|rufgHdoWUTBxTIazd7PcGQmdtwybUSkC3fUuIH1sDXwinriZlKvDnl6xEZedjOeXkiWeEYf8F0u66\n0000000000000006|FuqwTQJOibJUylr5WVWmtmxIVkgBzRkNC1OqVEYjO5ub5dbNsQK0KvAsrdD0UD4J1dJVacMvsmVUYxToubGxHPcTmA4HTFBjg3uzTcZVGlO\n0000000000000007|rufgHdoWUTBxTIazd7PcGQmdtwybUSkC3fUuIH1sDXwinriZlKvDnl6xEZedjOeXkiWeEYf8F0u66\n0000000000000008|rufgHdoWUTBxTIazd7PcGQmdtwybUSkC3fUuIH1sDXwinriZlKvDnl6xEZedjOeXkiWeEYf8F0u66\n0000000000000009|rufgHdoWUTBxTIazd7PcGQmdtwybUSkC3fUuIH1sDXwinriZlKvDnl6xEZedjOeXkiWeEYf8F0u66\n0000000000000010|FuqwTQJOibJUylr5WVWmtmxIVkgBzRkNC1OqVEYjO5ub5dbNsQK0KvAsrdD0UD4J1dJVacMvsmVUYxToubGxHPcTmA4HTFBjg3uzTcZVGlO\n0000000000000011|d9AQE12LvecsDeu3dryd0oH7SWMv97cTKpkVdVrHWn0ade7sgN5RctDGgYHnnPV\n0000000000000012|\n"
+  },
+  "token": {
+   "rows": 10,
+   "sha256": "7fb05a8d21f7262b253258b5eac22e4a1e29c114e32074ca6724540196a800f6",
+   "bytes": 392,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      10
+     ],
+     "sha256": "7fb05a8d21f7262b253258b5eac22e4a1e29c114e32074ca6724540196a800f6"
+    }
+   ],
+   "csv": "710c1749-0832-84ae-8fe3-af0adbd223c1|5\n15016bd1-05d4-a236-fa5c-9671cc06a6ed|0\n94102a93-b9ef-28be-2be7-598dc40a469b|5\nbfd0a720-e345-9af9-3bf8-8cd5719c55c5|\nf955a454-defe-7b5d-624d-fd9d603519e5|10\n6b126dc2-89b7-1d53-77ea-c7600343a513|6\ne70d0b8f-f148-0b7e-27ef-7a2a43e0f551|5\n114e3829-bf9f-e87b-f7fa-f53c6c21f96f|10\naa78db9f-a9ed-4b6f-32b4-b20425c0db8c|10\n0472a814-fc6c-a8ed-b679-aa670119333f|5\n"
+  },
+  "date_dim": {
+   "rows": 400,
+   "sha256": "98cf337d7e10633759ae93c220c6886f7d7c5c21e0f328bd4e27f2463b416813",
+   "bytes": 13838,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      57
+     ],
+     "sha256": "45fa1303cb5f6bf24e261a9f878ad625722b96100d6da6235440d716b59ca4fd"
+    },
+    {
+     "rows": [
+      57,
+      114
+     ],
+     "sha256": "b34c218ed605656ea74a9a07d7a1e47f04d94cb9694b64a9be06098482f5e306"
+    },
+    {
+     "rows": [
+      114,
+      171
+     ],
+     "sha256": "c7f3f044476e93f183e67e0540f768ba52f9c22456f9814da1fbdbe3cf8a6182"
+    },
+    {
+     "rows": [
+      171,
+      228
+     ],
+     "sha256": "d3f8c66f19f956331f42a59a0d15356fad64a57770607672a4f45fe36d7fb002"
+    },
+    {
+     "rows": [
+      228,
+      285
+     ],
+     "sha256": "7f3060c098e18a79a59a49ab941ad4531ae1088232c040e1ae69b11b49a9ff58"
+    },
+    {
+     "rows": [
+      285,
+      342
+     ],
+     "sha256": "23be26896a5bb02dca3390dd676b3ecbd9d8e41286055b5d1febbd17697c2357"
+    },
+    {
+     "rows": [
+      342,
+      399
+     ],
+     "sha256": "0fdf7549f0a474ba17adf5d746943b81e27020e829a3c3a97cd320cf54dc4886"
+    },
+    {
+     "rows": [
+      399,
+      400
+     ],
+     "sha256": "0a9efa66074d7dba19f95fb5520749925dc6478aa6847adcbd674abf49f8ec34"
+    }
+   ],
+   "csv": "1|1999-01-01|1999|1|5|1188|5166|1\n2||1999|1|6|1188|5166|1\n3|1999-01-03|1999|1|0|1188|5166|1\n4|1999-01-04|1999|1|1|1188|5167|1\n5|1999-01-05|1999|1|2|1188||1\n6|1999-01-06|1999|1|3|1188|5167|1\n7|1999-01-07|1999|1|4|1188|5167|1\n8|1999-01-08|1999|1|5|1188|5167|1\n9|1999-01-09|1999|1|6|1188|5167|1\n10||1999|1|0|1188|5167|1\n11|1999-01-11|1999|1|1|1188|5168|1\n12|1999-01-12|1999|1|2|1188|5168|1\n13|1999-01-13|1999|1|3|1188|5168|1\n14|1999-01-14|1999|1|4|1188|5168|1\n15|1999-01-15|1999|1|5|1188|5168|1\n16|1999-01-16|1999|1|6|1188|5168|1\n17|1999-01-17|1999|1|0|1188|5168|1\n18|1999-01-18|1999|1|1|1188|5169|1\n19|1999-01-19|1999|1|2|1188|5169|1\n20|1999-01-20|1999|1|3|1188|5169|1\n21|1999-01-21|1999|1|4|1188|5169|1\n22|1999-01-22|1999|1|5|1188||1\n23|1999-01-23|1999|1|6|1188|5169|1\n24|1999-01-24|1999|1|0|1188|5169|1\n25|1999-01-25|1999|1|1|1188||1\n26|1999-01-26|1999|1|2|1188|5170|1\n27|1999-01-27|1999|1|3|1188|5170|1\n28|1999-01-28|1999|1|4|1188|5170|\n29|1999-01-29|1999|1|5|1188|5170|1\n30|1999-01-30|1999|1|6|1188|5170|1\n31|1999-01-31|1999|1|0|1188|5170|1\n32|1999-02-01|1999|2|1|1189|5171|1\n33|1999-02-02|1999|2|2|1189|5171|1\n34|1999-02-03|1999|2|3|1189||1\n35|1999-02-04|1999|2|4|1189|5171|1\n36|1999-02-05|1999|2|5|1189|5171|1\n37|1999-02-06|1999|2|6|1189|5171|1\n38|1999-02-07|1999|2|0|1189|5171|1\n39|1999-02-08|1999|2|1|1189|5172|1\n40|1999-02-09|1999|2|2|1189|5172|1\n41|1999-02-10|1999|2|3|1189|5172|1\n42|1999-02-11|1999|2|4|1189|5172|1\n43|1999-02-12|1999|2|5|1189|5172|1\n44|1999-02-13|1999|2|6|1189||1\n45|1999-02-14|1999|2|0|1189|5172|1\n46|1999-02-15|1999||1|1189|5173|1\n47|1999-02-16|1999|2|2|1189|5173|1\n48|1999-02-17|1999|2|3|1189|5173|1\n49|1999-02-18|1999|2|4|1189|5173|1\n50|1999-02-19|1999|2|5|1189|5173|1\n51|1999-02-20|1999|2|6|1189|5173|1\n52|1999-02-21|1999|2|0|1189|5173|1\n53|1999-02-22|1999|2|1|1189|5174|1\n54|1999-02-23|1999|2|2|1189|5174|1\n55|1999-02-24|1999|2|3|1189|5174|1\n56|1999-02-25|1999|2|4|1189|5174|1\n57|1999-02-26|1999|2|5|1189|5174|1\n58|1999-02-27||2|6|1189|5174|1\n59|1999-02-28|1999|2||1189|5174|1\n60|1999-03-01|1999|3|1|1190|5175|1\n61|1999-03-02|1999|3|2|1190|5175|1\n62|1999-03-03|1999|3|3|1190|5175|1\n63|1999-03-04|1999|3|4|1190|5175|1\n64|1999-03-05|1999|3|5|1190|5175|1\n65|1999-03-06|1999|3|6|1190|5175|1\n66|1999-03-07|1999||0|1190|5175|\n67|1999-03-08|1999|3|1|1190|5176|1\n68|1999-03-09|1999|3|2|1190|5176|1\n69|1999-03-10|1999|3|3|1190|5176|1\n70|1999-03-11|1999|3|4|1190|5176|1\n71|1999-03-12|1999|3|5|1190|5176|1\n72||1999|3|6|1190||1\n73|1999-03-14|1999|3||1190|5176|\n74|1999-03-15|1999|3|1|1190|5177|1\n75|1999-03-16|1999|3|2|1190|5177|1\n76|1999-03-17|1999|3|3||5177|1\n77|1999-03-18|1999|3|4|1190|5177|1\n78|1999-03-19||3|5|1190|5177|1\n79|1999-03-20|1999|3|6||5177|1\n80|1999-03-21|1999|3|0|1190|5177|1\n81|1999-03-22|1999|3|1|1190|5178|1\n82|1999-03-23|1999|3|2|1190|5178|1\n83||1999|3|3|1190|5178|1\n84|1999-03-25|1999|3|4|1190|5178|1\n85|1999-03-26|1999|3|5|1190|5178|1\n86|1999-03-27||3|6|1190|5178|1\n87|1999-03-28|1999|3|0|1190|5178|1\n88|1999-03-29|1999|3|1|1190|5179|1\n89|1999-03-30||3|2|1190|5179|1\n90|1999-03-31|1999||3|1190|5179|1\n91|1999-04-01|1999|4|4|1191|5179|2\n92|1999-04-02|1999|4|5|1191|5179|2\n93|1999-04-03|1999|4|6|1191|5179|2\n94|1999-04-04|1999|4|0|1191|5179|2\n95|1999-04-05|1999|4|1|1191|5180|2\n96|1999-04-06|1999|4|2|1191|5180|2\n97|1999-04-07|1999|4|3|1191|5180|\n98|1999-04-08|1999|4|4|1191|5180|2\n99|1999-04-09|1999|4|5|1191|5180|2\n100|1999-04-10|1999|4|6|1191|5180|2\n101|1999-04-11|1999|4|0|1191|5180|\n102||1999||1|1191|5181|2\n103|1999-04-13|1999|4|2|1191||2\n104|1999-04-14|1999|4|3|1191|5181|\n105|1999-04-15|1999|4|4|1191|5181|2\n106|1999-04-16|1999|4|5||5181|2\n107|1999-04-17|1999|4|6|1191|5181|2\n108|1999-04-18|1999|4|0|1191|5181|2\n109||1999|4|1|1191|5182|2\n110|1999-04-20|1999|4|2||5182|2\n111|1999-04-21|1999|4|3|1191|5182|2\n112|1999-04-22|1999|4|4|1191|5182|2\n113|1999-04-23||4|5|1191|5182|2\n114|1999-04-24|1999|4|6|1191|5182|2\n115|1999-04-25|1999|4||1191|5182|2\n116|1999-04-26|1999|4|1||5183|2\n117|1999-04-27|1999|4||1191|5183|2\n118|1999-04-28|1999|4|3|1191|5183|2\n119|1999-04-29|1999|4|4|1191|5183|2\n120|1999-04-30|1999|4|5|1191|5183|2\n121|1999-05-01|1999|5|6|1192|5183|2\n122|1999-05-02|1999|5|0|1192|5183|2\n123|1999-05-03|1999|5|1|1192|5184|2\n124|1999-05-04|1999|5|2|1192|5184|2\n125|1999-05-05|1999|5|3|1192|5184|2\n126|1999-05-06|1999|5|4|1192|5184|2\n127|1999-05-07|1999|5|5|1192|5184|2\n128|1999-05-08|1999|5|6|1192|5184|2\n129|1999-05-09|1999|5|0|1192|5184|2\n130|1999-05-10|1999|5|1|1192|5185|2\n131|1999-05-11|1999|5|2|1192|5185|\n132|1999-05-12|1999|5|3|1192|5185|2\n133|1999-05-13|1999|5|4|1192|5185|2\n134|1999-05-14|1999|5|5|1192|5185|2\n135|1999-05-15|1999|5|6|1192|5185|\n136|1999-05-16|1999|5|0|1192|5185|2\n137|1999-05-17|1999|5|1|1192|5186|2\n138|1999-05-18|1999|5|2|1192|5186|2\n139||1999|5|||5186|2\n140|1999-05-20|1999|5|4|1192|5186|2\n141|1999-05-21|1999|5|5|1192|5186|2\n142|1999-05-22|1999|5|6|1192|5186|\n143|1999-05-23|1999|5|0|1192|5186|2\n144|1999-05-24|1999||1|1192|5187|2\n145|1999-05-25|1999|5|2|1192|5187|2\n146|1999-05-26|1999|5|3|1192||2\n147|1999-05-27|1999|5|4|1192|5187|2\n148|1999-05-28|1999|5|5|1192|5187|2\n149|1999-05-29|1999|5|6|1192|5187|2\n150|1999-05-30|1999|5|0|1192|5187|\n151|1999-05-31|1999|5|1|1192|5188|2\n152|1999-06-01|1999|6|2|1193|5188|2\n153|1999-06-02|1999|6|3|1193|5188|2\n154|1999-06-03|1999|6|4|1193|5188|2\n155|1999-06-04|1999|6|5||5188|2\n156|1999-06-05|1999|6|6|1193|5188|2\n157|1999-06-06|1999|6|0|1193|5188|2\n158|1999-06-07||6|1|1193|5189|2\n159|1999-06-08|1999|6|2|1193|5189|2\n160|1999-06-09|1999|6||1193|5189|2\n161|1999-06-10|1999|6|4|1193|5189|2\n162|1999-06-11|1999|6|5|1193|5189|2\n163|1999-06-12|1999|6|6|1193|5189|2\n164|1999-06-13|1999|6|0|1193|5189|2\n165|1999-06-14|1999|6|1|1193|5190|2\n166|1999-06-15|1999|6|2|1193|5190|2\n167|1999-06-16|1999|6|3|1193|5190|\n168|1999-06-17|1999|6|4|1193|5190|2\n169||1999|6|5|1193|5190|2\n170|1999-06-19|1999|6|6|1193|5190|2\n171|1999-06-20|1999|6|0|1193|5190|2\n172|1999-06-21|1999|6|1|1193|5191|2\n173||1999|6|2||5191|2\n174|1999-06-23||6|3|1193|5191|2\n175|1999-06-24|1999|6|4|1193|5191|2\n176|1999-06-25|1999|6|5|1193|5191|2\n177|1999-06-26|1999|6|6|1193|5191|2\n178|1999-06-27|1999|6|0|1193|5191|2\n179|1999-06-28|1999|6|1|1193|5192|\n180|1999-06-29|1999|6|2|1193|5192|2\n181|1999-06-30|1999|6|3|1193|5192|2\n182|1999-07-01|1999|7|4|1194|5192|3\n183|1999-07-02|1999|7|5|1194|5192|3\n184|1999-07-03||7|6||5192|3\n185|1999-07-04|1999|7|0|1194|5192|3\n186|1999-07-05|1999|7|1|1194|5193|3\n187|1999-07-06|1999|7|2|1194||3\n188|1999-07-07|1999|7|3|1194|5193|3\n189|1999-07-08|1999|7|4|1194|5193|3\n190|1999-07-09|1999|7|5|1194|5193|3\n191|1999-07-10|1999|7|6|1194|5193|3\n192|1999-07-11||7|0|1194||3\n193|1999-07-12|1999|7|1|1194|5194|\n194|1999-07-13|1999|7|2|1194|5194|3\n195|1999-07-14|1999|7|3|1194|5194|3\n196|1999-07-15|1999|7|4|1194||3\n197|1999-07-16|1999|7|5|1194||3\n198|1999-07-17|1999|7|6|1194|5194|3\n199|1999-07-18|1999|7|0|1194|5194|3\n200|1999-07-19|1999|7|1|1194|5195|3\n201|1999-07-20|1999|7|2|1194|5195|3\n202|1999-07-21|1999|7||1194|5195|3\n203|1999-07-22|1999|7|4|1194|5195|3\n204|1999-07-23|1999|7|5|1194|5195|3\n205|1999-07-24|1999|7|6|1194|5195|3\n206|1999-07-25|1999|7|0|1194|5195|3\n207|1999-07-26|1999|7|1||5196|3\n208|1999-07-27|1999|7|2|1194|5196|3\n209|1999-07-28|1999|7|3|1194|5196|3\n210|1999-07-29|1999|7|4|1194|5196|3\n211||1999|7|5|1194|5196|3\n212|1999-07-31|1999|7|6||5196|3\n213|1999-08-01|1999|8|0|1195|5196|3\n214|1999-08-02|1999|8|1|1195|5197|3\n215|1999-08-03||8|2|1195|5197|3\n216|1999-08-04|1999|8|3|1195||3\n217|1999-08-05|1999|8|4|1195|5197|3\n218|1999-08-06|1999|8|5||5197|3\n219|1999-08-07||8|6|1195|5197|3\n220||1999|8|0|1195|5197|3\n221|1999-08-09|1999|8|1|1195|5198|3\n222|1999-08-10|1999|8|2|1195|5198|3\n223|1999-08-11|1999|8|3|1195|5198|3\n224|1999-08-12|1999|8|4|1195|5198|3\n225||1999|8|5|1195|5198|3\n226|1999-08-14|1999|8|6|1195|5198|3\n227|1999-08-15|1999|8|0|1195|5198|3\n228|1999-08-16|1999||1|1195|5199|3\n229|1999-08-17|1999|8|2|1195|5199|3\n230|1999-08-18|1999|8|3||5199|3\n231|1999-08-19|1999|8|4|1195|5199|3\n232|1999-08-20|1999|8|5|1195|5199|3\n233|1999-08-21||8|6||5199|3\n234|1999-08-22|1999|8|0|1195|5199|3\n235|1999-08-23|1999|8|1||5200|3\n236|1999-08-24|1999|8|2|1195|5200|3\n237|1999-08-25|1999|8|3|1195|5200|3\n238|1999-08-26|1999|8|4|1195|5200|3\n239|1999-08-27|1999|8|5|1195|5200|3\n240|1999-08-28|1999|8|6|1195|5200|3\n241|1999-08-29|1999|8|0|1195|5200|3\n242|1999-08-30||8|1|1195||3\n243|1999-08-31|1999|8|2|1195|5201|3\n244|1999-09-01|1999|9|3|1196|5201|3\n245|1999-09-02|1999|9|4|1196|5201|\n246|1999-09-03|1999|9|5|1196|5201|3\n247|1999-09-04|1999|9|6|1196|5201|3\n248|1999-09-05|1999|9|0||5201|3\n249|1999-09-06|1999|9|1|1196|5202|3\n250|1999-09-07|1999|9|2|1196|5202|3\n251|1999-09-08|1999|9|3|1196|5202|\n252|1999-09-09|1999|9||1196|5202|3\n253|1999-09-10|1999|9||1196|5202|3\n254|1999-09-11|1999|9|6|1196|5202|3\n255|1999-09-12|1999|9|0|1196|5202|3\n256|1999-09-13|1999|9|1|1196|5203|3\n257|1999-09-14|1999|9||1196|5203|3\n258|1999-09-15|1999|9|3|1196|5203|3\n259|1999-09-16|1999|9|4|1196|5203|\n260|1999-09-17|1999|9|5|1196|5203|3\n261|1999-09-18|1999|9|6|1196|5203|\n262|1999-09-19|1999||0|1196|5203|3\n263|1999-09-20|1999|9|1|1196|5204|3\n264|1999-09-21|1999|9|2|1196|5204|3\n265|1999-09-22|1999|9|3|1196|5204|3\n266|1999-09-23|1999|9|4|1196|5204|3\n267|1999-09-24|1999|9||1196||\n268|1999-09-25|1999||6|1196|5204|3\n269|1999-09-26|1999|9|0|1196|5204|3\n270|1999-09-27|1999|9|1|1196|5205|3\n271|1999-09-28|1999|9|2|1196|5205|3\n272|1999-09-29|1999||3|1196|5205|3\n273|1999-09-30|1999|9|4|1196|5205|3\n274|1999-10-01|1999|10|5|1197|5205|4\n275|1999-10-02|1999|10|6|1197|5205|4\n276|1999-10-03|1999||0|1197|5205|4\n277|1999-10-04|1999|10|1|1197|5206|4\n278|1999-10-05|1999|10|2||5206|4\n279|1999-10-06|1999|10|3||5206|4\n280|1999-10-07|1999|10|4|1197|5206|4\n281|1999-10-08|1999|10|5|1197|5206|4\n282|1999-10-09||10|6|1197||4\n283|1999-10-10|1999|10|0|1197|5206|4\n284|1999-10-11||10|1|1197|5207|\n285|1999-10-12|1999|10|2|1197|5207|4\n286||1999|10|3|1197|5207|4\n287|1999-10-14|1999|10|4|1197|5207|4\n288|1999-10-15|1999|10|5|1197|5207|4\n289|1999-10-16|1999|10|6|1197|5207|4\n290|1999-10-17|1999|10|0|1197|5207|4\n291|1999-10-18|1999|10|1||5208|4\n292|1999-10-19|1999|10|2|1197||4\n293|1999-10-20|1999|10|3|1197|5208|4\n294|1999-10-21|1999||4|1197||4\n295|1999-10-22|1999|10|5|1197|5208|4\n296||1999|10|6|1197||4\n297|1999-10-24|1999|10|0||5208|4\n298|1999-10-25|1999|10|1|1197|5209|4\n299|1999-10-26|1999|10|2|1197|5209|4\n300|1999-10-27|1999|10|3|1197|5209|4\n301|1999-10-28|1999|10|4|1197|5209|4\n302|1999-10-29|1999|10|5|1197|5209|4\n303|1999-10-30|1999|10|6|1197|5209|4\n304|1999-10-31|1999|10|0|1197|5209|4\n305|1999-11-01|1999|11|1|1198|5210|4\n306|1999-11-02|1999|11|2||5210|4\n307|1999-11-03|1999|11|3|1198|5210|4\n308||1999|11|4|1198|5210|4\n309|1999-11-05|1999|11|5|1198|5210|4\n310|1999-11-06|1999|11|6||5210|4\n311|1999-11-07|1999||0|1198|5210|4\n312|1999-11-08|1999|11|1|1198|5211|4\n313|1999-11-09|1999|11|2|1198|5211|\n314|1999-11-10|1999|11|3|1198|5211|4\n315|1999-11-11|1999|11|4|1198|5211|4\n316|1999-11-12|1999|11|5|1198|5211|4\n317|1999-11-13|1999|11|6|1198|5211|4\n318|1999-11-14|1999|11|0|1198|5211|4\n319||1999|11|1|1198|5212|4\n320|1999-11-16|1999|11|2|1198|5212|4\n321|1999-11-17|1999|11|3|1198|5212|4\n322|1999-11-18|1999|11|4|1198|5212|4\n323|1999-11-19|1999|11|5|1198||4\n324|1999-11-20|1999|11|6|1198|5212|\n325|1999-11-21|1999|11|0|1198|5212|4\n326|1999-11-22|1999|11|1|1198|5213|4\n327|1999-11-23|1999|11|2||5213|4\n328|1999-11-24|1999|11|3|1198|5213|4\n329|1999-11-25|1999|11|4|1198|5213|4\n330||1999|11|5|1198|5213|4\n331|1999-11-27|1999|11|6|1198|5213|4\n332|1999-11-28|1999|11|0|1198|5213|\n333|1999-11-29|1999|11|1|1198|5214|\n334|1999-11-30|1999|11|2|1198|5214|4\n335|1999-12-01|1999|12|3|1199|5214|4\n336||1999|12|4|1199|5214|\n337|1999-12-03||12|5|1199|5214|4\n338|1999-12-04||12|6|1199|5214|4\n339|1999-12-05|1999|12|0|1199|5214|4\n340|1999-12-06|1999|12|1|1199|5215|4\n341|1999-12-07|1999|12|2|1199|5215|4\n342|1999-12-08|1999|12|3|1199|5215|4\n343|1999-12-09|1999|12|4|1199|5215|4\n344|1999-12-10|1999|12|5|1199|5215|4\n345|1999-12-11|1999|12|6|1199|5215|4\n346|1999-12-12|1999|12|0|1199|5215|4\n347|1999-12-13|1999|12|1|1199|5216|4\n348|1999-12-14|1999|12|2|1199|5216|4\n349||1999|12|3|1199|5216|4\n350|1999-12-16|1999|12|4|1199|5216|4\n351|1999-12-17|1999|12|5|1199|5216|4\n352|1999-12-18|1999|12|6|1199|5216|4\n353|1999-12-19|1999|12|0|1199|5216|4\n354|1999-12-20|1999|12|1|1199|5217|4\n355|1999-12-21|1999|12|2|1199||4\n356|1999-12-22|1999|12|3|1199|5217|4\n357|1999-12-23|1999|12|4|1199|5217|4\n358|1999-12-24||12|5|1199|5217|4\n359|1999-12-25|1999|12|6|1199|5217|4\n360|1999-12-26|1999|12|0|1199|5217|4\n361|1999-12-27|1999|12|1|1199|5218|4\n362|1999-12-28|1999|12|2|1199|5218|\n363|1999-12-29|1999|12|3||5218|4\n364|1999-12-30||12|4|1199|5218|4\n365|1999-12-31|1999|12|5|1199|5218|4\n366|2000-01-01|2000|1|6|1200|5218|\n367|2000-01-02|2000|1|0|1200|5218|1\n368|2000-01-03|2000|1|1|1200|5219|\n369|2000-01-04|2000|1|2|1200|5219|\n370|2000-01-05|2000|1|3|1200||1\n371|2000-01-06|2000|1|4|1200|5219|\n372|2000-01-07|2000|1|5|1200|5219|1\n373|2000-01-08||1|6|1200|5219|1\n374|2000-01-09|2000|1|0|1200|5219|1\n375|2000-01-10|2000|1|1|1200|5220|1\n376|2000-01-11|2000||2|1200|5220|1\n377|2000-01-12|2000|1|3|1200|5220|1\n378|2000-01-13|2000|1|4|1200|5220|1\n379|2000-01-14|2000|1|5|1200|5220|1\n380|2000-01-15||1|6|1200|5220|1\n381|2000-01-16|2000|1|0||5220|1\n382|2000-01-17|2000|1|1|1200|5221|1\n383|2000-01-18|2000|1|2|1200|5221|1\n384|2000-01-19|2000|1|3|1200|5221|1\n385|2000-01-20|2000|1|4|1200|5221|1\n386|2000-01-21|2000|1|5|1200|5221|1\n387|2000-01-22||1|6|1200|5221|1\n388|2000-01-23|2000|1|0|1200|5221|1\n389|2000-01-24|2000|1|1|1200|5222|1\n390|2000-01-25|2000|1|2|1200|5222|1\n391|2000-01-26|2000|1|3|1200|5222|1\n392||2000|1|4|1200|5222|1\n393|2000-01-28|2000|1|5|1200|5222|1\n394|2000-01-29|2000|1|6|1200|5222|1\n395|2000-01-30|2000|1|0|1200|5222|1\n396||2000|1|1|1200|5223|1\n397|2000-02-01|2000|2|2|1201|5223|1\n398|2000-02-02|2000|2|3|1201|5223|1\n399|2000-02-03|2000|2|4|1201|5223|1\n400|2000-02-04|2000|2|5|1201||1\n"
+  },
+  "sales": {
+   "rows": 120,
+   "sha256": "2d0687eb0b877f8c80abcbc910b1051697a379478a414728e8c499b23894c709",
+   "bytes": 1789,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      120
+     ],
+     "sha256": "2d0687eb0b877f8c80abcbc910b1051697a379478a414728e8c499b23894c709"
+    }
+   ],
+   "csv": "5|1|33|660800\n5|2|301|996881\n5|3|398|424749\n1|1|111|154289\n1|2|312|518366\n1|3|327|449559\n2|1|56|674905\n2|2|367|390601\n2|3||205947\n3|1|10|402763\n3|2|71|\n3|3|72|756842\n4|1|356|471136\n4|2|12|722286\n4|3|194|828980\n6|1|24|758478\n6|2|293|261162\n6|3|385|897711\n7|1|23|94103\n7|2|37|53673\n7|3|268|288898\n8|1|390|18380\n8|2|376|372268\n8|3|162|5187\n9|1|22|413149\n9|2|280|932130\n9|3||488335\n10|1|263|287687\n10|2|1|811169\n10|3|374|531468\n3|1|60|866512\n11|2|167|643011\n11|3|333|605958\n12|1|97|883469\n12|2|350|611792\n12|3|307|192298\n13|1|389|121933\n13|2|156|163551\n13|3|138|901241\n14|1|119|143315\n14|2|122|108898\n14|3|366|792567\n15|1|121|858026\n15|2|119|527650\n15|3|90|87514\n16|1|208|665335\n16|2|286|252307\n16|3|82|519492\n17|1|116|849765\n17|2|389|393856\n17|3|185|209175\n18|1|257|872257\n18|2|278|410298\n18|3|249|48926\n19|1|127|978506\n19|2|361|\n19|3|78|\n20|1|27|373684\n20|2|86|230162\n20|3|152|385003\n21|1|358|38512\n21|2|345|10411\n21|3|111|828612\n22|1|196|716032\n22|2|94|\n22|3|151|557676\n23|1|197|904896\n23|2|379|705680\n23|3|21|595319\n24|1|283|348206\n24|2|94|764034\n24|3|198|530897\n25|1|50|186287\n25|2|213|875075\n25|3|340|\n26|1|248|893956\n26|2|31|396790\n26|3||852112\n27|1|71|853499\n27|2|301|203936\n27|3|122|838748\n28|1|147|734925\n28|2|12|815215\n28|3|181|77027\n29|1|84|711971\n29|2|380|294364\n29|3||925653\n30|1|127|924572\n30|2|81|367712\n30|3|170|\n31|1|369|658539\n31|2|229|452301\n31|3|232|668588\n32|1|248|263591\n32|2|51|308861\n32|3|161|934657\n33|1|47|394383\n33|2|341|624497\n33|3|102|345603\n34|1|297|693213\n34|2|13|318942\n34|3|326|342600\n35|1|54|422262\n35|2|179|\n35|3|356|237200\n36|1|54|662952\n36|2|75|937126\n36|3|21|699730\n37|1||834122\n37|2|312|416661\n37|3|381|670149\n38|1|119|762934\n38|2|225|560699\n38|3|71|771030\n39|1|388|408408\n39|2|379|795464\n39|3|390|902215\n40|1|208|979130\n40|2|302|738106\n40|3|295|967867\n"
+  },
+  "sales_ext": {
+   "rows": 50,
+   "sha256": "1d7c9d39687a9fa162c76a5bddf933f9e61b4629641bf6dc7e32342bef5da7df",
+   "bytes": 1186,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      50
+     ],
+     "sha256": "1d7c9d39687a9fa162c76a5bddf933f9e61b4629641bf6dc7e32342bef5da7df"
+    }
+   ],
+   "csv": "5|1|eFfAMeBuYS9z\n5|3|\"q|\"\"x\"\n1|2|\"q|\"\"x\"\n2|2|bczlnw7EAIDQR2vpzaq4awg\n3|1|4MZf3KOEvemq\n4|1|\"q|\"\"x\"\n4|3|tiH4TNOfRP4fnIzgandpQRcpWpcqCkKGszeR7w\n6|2|\"\"\n7|2|\"q|\"\"x\"\n8|1|\"q|\"\"x\"\n9|1|qHM07EQ5IX3Ib8XDc6YD\n9|3|2n17jOlJNh5vx7GkWLMLvBlIzyqRrAZSRV\n10|2|\"q|\"\"x\"\n11|2|2\n12|1|\"q|\"\"x\"\n13|1|\"q|\"\"x\"\n13|3|CR2KWECPDFGIVRu137TjrqavnlNTxZwXC8KmEgoDvwHY7jLtjYL6T4vc8buhK\n14|2|\"q|\"\"x\"\n15|2|\"q|\"\"x\"\n16|1|WrHRqudsQp02KFrYrg164NFCnk7WjvdVzNi6ajQ3UvJB02dNZ\n17|1|Bn7Xysz3P0Ay0MFwDHj4GMXr3r4vrgEMFaTLwSvNH4U1MgFKaU6du82f1f348v\n17|3|\"q|\"\"x\"\n18|2|\"q|\"\"x\"\n19|2|\"q|\"\"x\"\n20|1|\"q|\"\"x\"\n21|1|\"q|\"\"x\"\n21|3|LPy8akimpWtUMQbcy4qiNPjBLmpbix\n22|2|j1\n23|2|\"q|\"\"x\"\n24|1|wkwDYHdtkqYMTtqdPZu3NtRmXWNKfTXkKL5no632012XHyTwTaqX\n25|1|\"q|\"\"x\"\n25|3|\"q|\"\"x\"\n26|2|p3B7UuxWFElKi6gPQevn8YPk8gvppKCwynIS2S\n27|2|NC7KubRIRozbKI1EKbzcSxWM\n28|1|M5MOMxRwyfreXWFu8ll\n29|1|SDR6\n29|3|rOBXzF9IB7SW8hsYqDVkSJHTOV8rHoEcczD77lGetejpPHakhQdhX\n30|2|\"q|\"\"x\"\n31|2|\"q|\"\"x\"\n32|1|L2s6toHOiRU5AsPr73eqd08RKC2EQejaVyFoiGlXpD9\n33|1|\"q|\"\"x\"\n33|3|oIBO4VkzSF8nbtAqHbdyWAUMhI6X354esTdObsXcVF5lAnGKoNTfoKupq\n34|2|NhhEqQ5evn6oT\n35|2|\"q|\"\"x\"\n36|1|\"q|\"\"x\"\n37|1|\n37|3|jo3ZwkY2ym1VnQHzKoXTRAwM784y7dRPv3T3RE4npPdMeun2\n38|2|\n39|2|GfmGxMZQyJ6eozsXXa3Y5TVZ39JkqzBcQ\n40|1|\"q|\"\"x\"\n"
+  }
+ }
+}

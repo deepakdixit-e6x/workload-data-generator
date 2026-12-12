@@ -21,6 +21,7 @@ from typing import Any
 from ..analyze.model import Schema
 from ..analyze.relationships import Relationship
 from ..analyze.workload import Cell, Pred, QueryAnalysis
+from ..generate.reference import calendar_part
 from ..normalize.constfold import NotConst, coerce
 from .canonical import text as value_text
 from .domains import ColumnPlan
@@ -38,26 +39,6 @@ _ROW_DETERMINED = {
 
 
 _EPOCH_1900 = dt.date(1900, 1, 1)
-
-
-def calendar_part(d: dt.date, part: str) -> int:
-    if part == "year":
-        return d.year
-    if part == "month":
-        return d.month
-    if part == "day":
-        return d.day
-    if part == "quarter":
-        return (d.month - 1) // 3 + 1
-    if part == "day_of_week":
-        return d.isoweekday() % 7  # 0 = Sunday
-    if part == "month_seq":
-        return (d.year - 1900) * 12 + d.month - 1
-    if part == "quarter_seq":
-        return (d.year - 1900) * 4 + (d.month - 1) // 3
-    if part == "week_seq":
-        return (d - _EPOCH_1900).days // 7 + 1
-    raise ValueError(part)
 
 
 def _num_ok(x: int, op: str, v: Any) -> bool:
