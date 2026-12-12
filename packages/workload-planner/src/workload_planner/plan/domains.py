@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -34,6 +35,7 @@ DEFAULTS = {
     "time_calendar_rows": 86400,
 }
 LITERAL_WEIGHT = Fraction(1, 2)
+_KEYS = ("key_int", "key_string", "key_uuid", "key_from_parent", "composite_key_component")
 NULL_FRACTION = Fraction(1, 20)
 
 
@@ -47,6 +49,7 @@ class ColumnPlan:
     generator: dict[str, Any]
     usage: list[str] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)
+    stats_sources: dict[str, str] = field(default_factory=dict)  # what came from column statistics
 
 
 @dataclass
@@ -213,6 +216,94 @@ def _base_generator(
     return {"kind": "default_complex", "type": k, "list_length": DEFAULTS["list_length"]}
 
 
+def _stat_value(text: str, t: dict[str, Any]) -> Any:
+    """A value-bearing statistic as a typed value of the column, or None if it does not parse."""
+    try:
+        k = t["kind"]
+        if k == "int":
+            return int(text)
+        if k == "decimal":
+            return Fraction(text)
+        if k == "date":
+            return dt.date.fromisoformat(text[:10])
+        if k == "timestamp":
+            return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=None)
+        if k == "string":
+            return text
+    except (ValueError, TypeError, ZeroDivisionError):
+        return None
+    return None
+
+
+def _ratio(text: str | None) -> Fraction | None:
+    try:
+        return Fraction(text) if text is not None else None
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def _apply_column_stats(
+    col,
+    gen: dict[str, Any],
+    st: dict[str, str],
+    allow_values: bool,
+    use_frequent: bool,
+    rules: list[str],
+    src: dict[str, str],
+) -> dict[str, Any]:
+    """Shape a column's generated values by its statistics: string lengths, number of distinct
+    values and, with value-bearing statistics allowed, the value range and frequent values. The
+    workload's literals keep their place: frequent values are used only for columns without any."""
+    t = col.type
+    examined = _ratio(st.get("rows_examined"))
+    if gen["kind"] == "string":
+        avg, mx = _ratio(st.get("avg_length")), _ratio(st.get("max_length"))
+        if mx is not None and mx >= 0 and mx.denominator == 1:
+            hi = int(mx) if not t.get("max_length") else min(int(mx), t["max_length"])
+            lo = hi
+            if avg is not None and 0 <= avg <= hi:
+                lo = max(0, -(-(2 * avg - hi).numerator // (2 * avg - hi).denominator))
+            gen["length"] = {"min": min(lo, hi), "max": hi}
+            rules.append("string lengths from column statistics (average and maximum)")
+            src["length"] = "column_stats"
+    if allow_values and gen["kind"] in ("uniform_int", "uniform_decimal", "uniform_date", "uniform_timestamp"):
+        lo, hi = _stat_value(st.get("min", ""), t), _stat_value(st.get("max", ""), t)
+        if lo is not None and hi is not None and lo <= hi:
+            if gen["kind"] == "uniform_decimal":
+                unit = Fraction(1, 10 ** t["scale"])
+                lo, hi = Fraction(lo) - Fraction(lo) % unit, Fraction(hi) - Fraction(hi) % unit
+            gen["min"], gen["max"] = lo, hi
+            rules.append("value range from column statistics (min, max)")
+            src["range"] = "column_stats"
+    ndv = _ratio(st.get("distinct_count"))
+    if (
+        ndv is not None
+        and examined
+        and 1 <= ndv
+        and 2 * ndv <= examined
+        and gen["kind"] in ("uniform_int", "uniform_decimal", "uniform_date", "uniform_timestamp", "string")
+    ):
+        gen["distinct"] = int(ndv)
+        rules.append(f"{int(ndv)} distinct values, from column statistics")
+        src["distinct"] = "column_stats"
+    if allow_values and use_frequent and examined and st.get("top_values"):
+        try:
+            top = json.loads(st["top_values"])
+        except ValueError:
+            top = []
+        entries = []
+        for e in top if isinstance(top, list) else []:
+            v = _stat_value(str(e.get("value", "")), t) if isinstance(e, dict) else None
+            n = e.get("count") if isinstance(e, dict) else None
+            if v is not None and isinstance(n, int) and n > 0:
+                entries.append({"value": v, "weight": Fraction(n) / examined})
+        if entries and sum(e["weight"] for e in entries) <= 1:
+            gen = {"kind": "mixture", "entries": entries, "background": gen}
+            rules.append("frequent values from column statistics, at their observed share")
+            src["frequent_values"] = "column_stats"
+    return gen
+
+
 def build_column_plans(
     schema: Schema,
     rels: list[Relationship],
@@ -221,7 +312,12 @@ def build_column_plans(
     usage: set[tuple[str, str, str]],
     shared_groups: list,
     name_rules: bool,
+    column_stats: dict[tuple[str, str], dict[str, str]] | None = None,
+    stats_values: bool = False,
 ) -> tuple[dict[str, list[ColumnPlan]], dict[str, Any]]:
+    """`column_stats`: metric -> value text per (table key, column), from the bundle. Value-bearing
+    metrics (min, max, top_values) are used only with `stats_values`."""
+    column_stats = column_stats or {}
     gdom_lo, gdom_hi, gdom_reason = global_date_domain(reg)
     use = defaultdict(set)
     for t, c, u in usage:
@@ -252,6 +348,13 @@ def build_column_plans(
             # nullable columns keep nulls, joined or IS NOT NULL filtered ones too: witness rows,
             # which are never nulled, give each query the non-null values it needs
             nf = NULL_FRACTION if nullable else Fraction(0)
+            st = column_stats.get(key, {})
+            src: dict[str, str] = {}
+            examined, nulls = _ratio(st.get("rows_examined")), _ratio(st.get("null_count"))
+            if nullable and examined and nulls is not None and 0 <= nulls <= examined:
+                nf = nulls / examined
+                rules.append("null fraction from column statistics")
+                src["null_fraction"] = "column_stats"
             if len(pk) == 1 and col.name == pk[0]:
                 gen = _key_generator(col, reg.literal_list(key), fk_of.get(key))
                 nf = Fraction(0)
@@ -282,6 +385,11 @@ def build_column_plans(
             else:
                 gen = _base_generator(table, col, reg, (gdom_lo, gdom_hi), name_rules, rules)
                 lits = [(v, n) for v, n in reg.literal_list(key)]
+                pats = reg.patterns.get(key, {}) if col.type["kind"] == "string" else {}
+                if st and key not in group_of:
+                    gen = _apply_column_stats(col, gen, st, stats_values, not lits and not pats, rules, src)
+                    if gen["kind"] == "mixture":  # frequent values: no workload literals to add
+                        lits = []
                 pats = sorted(reg.patterns.get(key, {}).items(), key=lambda kv: (-kv[1], kv[0]))
                 if col.type["kind"] != "string":
                     pats = []
@@ -295,7 +403,10 @@ def build_column_plans(
             if key in group_of:
                 gen = dict(gen)
                 gen["domain_group"] = group_of[key]
-            out.append(ColumnPlan(table.name, col.name, col.type, nullable, nf, gen, u, rules))
+            if src.get("null_fraction") and not (nullable and (gen["kind"] not in _KEYS)):
+                nf, src = Fraction(0), {k: v for k, v in src.items() if k != "null_fraction"}
+                rules.remove("null fraction from column statistics")
+            out.append(ColumnPlan(table.name, col.name, col.type, nullable, nf, gen, u, rules, src))
         plans[table.name] = out
     _unify_groups(plans, shared_groups)
     info = {"date_domain": {"min": gdom_lo, "max": gdom_hi, "source": gdom_reason}}

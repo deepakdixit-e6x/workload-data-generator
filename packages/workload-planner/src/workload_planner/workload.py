@@ -88,6 +88,9 @@ class Workload:
     ddl_locations: tuple[tuple[str, str | None, str | None], ...] = field(default=())
     # row counts from the bundle's table statistics (absent unless statistics were extracted)
     table_counts: tuple[TableCount, ...] = field(default=())
+    # column statistics from the bundle: (catalog, schema, table, column, metric, value text)
+    column_stats: tuple[tuple[str | None, str | None, str, str, str, str], ...] = field(default=())
+    stats_values: bool = False  # the bundle holds value-bearing statistics (literal_policy "values")
 
     def sessions(self) -> dict[str, tuple[str | None, str | None]]:
         """(session catalog, session schema) per query id, for queries that recorded one."""
@@ -125,8 +128,18 @@ class Workload:
             for t in bundle.table_stats()
             if t.metric == "row_count" and _int(t.value) is not None and int(t.value) >= 0
         )
+        column_stats = tuple(
+            (c.catalog, c.schema_name, c.table, c.column, c.metric, c.value) for c in bundle.column_stats()
+        )
         return cls(
-            bundle.dialect, ddl, tuple(queries) + tuple(_sql_queries(extra_queries)), tuple(notes), where, counts
+            bundle.dialect,
+            ddl,
+            tuple(queries) + tuple(_sql_queries(extra_queries)),
+            tuple(notes),
+            where,
+            counts,
+            column_stats,
+            bundle.manifest.literal_policy == "values",
         )
 
 

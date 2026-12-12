@@ -27,8 +27,9 @@ from .witness import WitnessPlanner
 
 GENERATOR_VERSION = "0.1.0-proto"
 # 0.2: tables[].location; 0.3: queries runs, observed, templates; 0.4: null_fraction applies to
-# joined and IS NOT NULL columns too, never to witness rows; 0.5: tables[].reference_rows_source
-PLAN_FORMAT = "workload-data-generator.plan/0.5"
+# joined and IS NOT NULL columns too, never to witness rows; 0.5: tables[].reference_rows_source;
+# 0.6: columns[].stats_sources, generator "distinct"
+PLAN_FORMAT = "workload-data-generator.plan/0.6"
 DEFAULT_CHUNK_BYTES = 128 * 2**20
 DEFAULT_WITNESS_VARIANTS = 3
 
@@ -61,6 +62,9 @@ class PlanInputs:
     witness_variants: int = DEFAULT_WITNESS_VARIANTS  # history queries given witness rows per template
     # (catalog, schema, table, rows) from the engine's table statistics, resolved against the DDL
     table_counts: list[tuple[str | None, str | None, str, int]] = field(default_factory=list)
+    # (catalog, schema, table, column, metric, value text) from the engine's column statistics
+    column_stats: list[tuple[str | None, str | None, str, str, str, str]] = field(default_factory=list)
+    stats_values: bool = False  # value-bearing statistics (min, max, top_values) may be used
 
 
 class PlanningError(Exception):
@@ -240,6 +244,29 @@ def _reference_counts(
     return counts, sources
 
 
+def _column_stats(schema, inp: PlanInputs, diags: Diagnostics) -> dict[tuple[str, str], dict[str, str]]:
+    """Column statistics by (table key, column): tables resolved like query names, columns by
+    exact name, then without case."""
+    out: dict[tuple[str, str], dict[str, str]] = {}
+    skipped: set[str] = set()
+    for cat, sch, name, column, metric, value in sorted(inp.column_stats):
+        table, _ = schema.resolve(name, sch, cat)
+        col = None
+        if table is not None:
+            col = table.column(column) or next((c for c in table.columns if c.name.lower() == column.lower()), None)
+        if col is None:
+            skipped.add(".".join(p for p in (cat, sch, name, column) if p))
+            continue
+        out.setdefault((table.name, col.name), {})[metric] = value
+    if skipped:
+        diags.info(
+            "stats.column_skipped",
+            f"statistics for {len(skipped)} columns not in the DDL (or in several tables) not used",
+            columns=sorted(skipped)[:20],
+        )
+    return out
+
+
 def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, Any]]:
     diags = Diagnostics()
     for code, message in inp.notes:
@@ -265,7 +292,9 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     usage = set().union(*(qa.usage for qa in analyses)) if analyses else set()
     classes = classify_tables(schema, rels, usage, counts, inp.fixed_tables, inp.overrides, inp.name_rules)
     reg = LiteralRegistry.build(analyses)
-    plans, info = build_column_plans(schema, rels, classes, reg, usage, groups, inp.name_rules)
+    plans, info = build_column_plans(
+        schema, rels, classes, reg, usage, groups, inp.name_rules, _column_stats(schema, inp, diags), inp.stats_values
+    )
     sizer = Sizer(schema, plans)
     R = default_reference_rows(schema, classes, counts, info, sizer, diags)
     alpha = {t: (Fraction(0) if t in inp.fixed_tables else c.alpha) for t, c in classes.items()}
@@ -350,6 +379,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         **({"sessions": dict(sorted(inp.sessions.items()))} if inp.sessions else {}),
         **({"runs": dict(sorted(inp.runs.items()))} if inp.runs else {}),
         **({"witness_variants": inp.witness_variants} if inp.history else {}),
+        **({"column_stats": sorted(inp.column_stats), "stats_values": inp.stats_values} if inp.column_stats else {}),
     }
     config_fp = hashlib.sha256(canonical_json(fingerprint_input).encode()).hexdigest()
 
@@ -382,6 +412,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
                     **({"usage": p.usage} if p.usage else {}),
                     **({"rules": p.rules} if p.rules else {}),
                     **({"width_estimated": True} if (t, p.name) in sizer.estimated else {}),
+                    **({"stats_sources": p.stats_sources} if p.stats_sources else {}),
                 }
             )
         location = {"catalog": table.catalog, "schema": table.schema, "table": table.bare or t}
