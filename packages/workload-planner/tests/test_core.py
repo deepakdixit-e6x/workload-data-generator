@@ -240,3 +240,35 @@ def test_witness_pins_keep_composite_keys_unique(tmp_path):
     for t, cols in (("sale", ("s_item", "s_order")), ("web", ("w_item", "w_order"))):
         keys = Counter(tuple(g.value(t, r, c) for c in cols) for r in range(g.n_rows[t]))
         assert [k for k, c in keys.items() if c > 1] == [], t
+
+
+def test_calendar_columns_are_never_null(tmp_path):
+    """Calendar dates and their derived parts get no nulls, even when nullable: a null month_seq
+    makes "SELECT DISTINCT d_month_seq ... WHERE d_year = 2001 AND d_moy = 1" return two rows
+    (TPC-DS 06.sql fails on that as a scalar subquery)."""
+    from workload_planner.generate.reference import ReferenceGenerator
+
+    ddl = tmp_path / "ddl.sql"
+    ddl.write_text(
+        "CREATE TABLE date_dim (d_date_sk INTEGER PRIMARY KEY, d_date DATE, d_year INTEGER, "
+        "d_moy INTEGER, d_month_seq INTEGER);"
+        "CREATE TABLE sales (s_date_sk INTEGER REFERENCES date_dim (d_date_sk), s_amount INTEGER);"
+    )
+    q = tmp_path / "q.sql"
+    q.write_text(
+        "SELECT count(*) FROM sales, date_dim WHERE s_date_sk = d_date_sk AND d_month_seq = "
+        "(SELECT DISTINCT d_month_seq FROM date_dim WHERE d_year = 2001 AND d_moy = 1);\n"
+    )
+    w = Workload.from_sql("duckdb", [ddl], [q])
+    p = plan(w, seed=3, row_counts={"sales": 100}).plan
+    cols = {c["name"]: c for t in p["tables"] if t["name"] == "date_dim" for c in t["columns"]}
+    assert cols["d_date"]["generator"]["kind"] == "calendar_sequence"
+    assert {cols[c]["generator"]["kind"] for c in ("d_year", "d_moy", "d_month_seq")} == {"calendar_part"}
+    assert all(cols[c]["null_fraction"] == "0" for c in ("d_date", "d_year", "d_moy", "d_month_seq"))
+    g = ReferenceGenerator(p)
+    seqs = {
+        g.value("date_dim", r, "d_month_seq")
+        for r in range(g.n_rows["date_dim"])
+        if g.value("date_dim", r, "d_year") == 2001 and g.value("date_dim", r, "d_moy") == 1
+    }
+    assert len(seqs) == 1

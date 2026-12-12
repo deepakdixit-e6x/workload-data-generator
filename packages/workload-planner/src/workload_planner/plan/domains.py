@@ -37,6 +37,7 @@ DEFAULTS = {
 LITERAL_WEIGHT = Fraction(1, 2)
 _KEYS = ("key_int", "key_string", "key_uuid", "key_from_parent", "composite_key_component")
 NULL_FRACTION = Fraction(1, 20)
+_NEVER_NULL = (*_KEYS, "calendar_sequence", "calendar_part")
 
 
 @dataclass
@@ -379,9 +380,11 @@ def build_column_plans(
                 lo, hi = _calendar_range(table, reg, gdom_lo, gdom_hi, name_rules)
                 gen = {"kind": "calendar_sequence", "start": lo, "end": hi, "step": "1 day"}
                 rules.append("calendar table: one row per day; range covers workload dates and calendar literals")
+                nf = Fraction(0)  # every day exists once; a null day would break lookups on it
             elif cal_date and name_rules and col.type["kind"] == "int" and namerules.calendar_part(col.name):
                 gen = {"kind": "calendar_part", "source": cal_date, "part": namerules.calendar_part(col.name)}
                 rules.append(f"name rule: calendar {gen['part']}")
+                nf = Fraction(0)  # a null part would add a NULL to "SELECT DISTINCT d_month_seq ... WHERE ..."
             else:
                 gen = _base_generator(table, col, reg, (gdom_lo, gdom_hi), name_rules, rules)
                 lits = [(v, n) for v, n in reg.literal_list(key)]
@@ -403,7 +406,7 @@ def build_column_plans(
             if key in group_of:
                 gen = dict(gen)
                 gen["domain_group"] = group_of[key]
-            if src.get("null_fraction") and not (nullable and (gen["kind"] not in _KEYS)):
+            if src.get("null_fraction") and not (nullable and (gen["kind"] not in _NEVER_NULL)):
                 nf, src = Fraction(0), {k: v for k, v in src.items() if k != "null_fraction"}
                 rules.remove("null fraction from column statistics")
             out.append(ColumnPlan(table.name, col.name, col.type, nullable, nf, gen, u, rules, src))
