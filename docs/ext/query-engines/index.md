@@ -7,7 +7,7 @@
 | [Databricks](databricks.md) | yes (Unity Catalog) | yes (`system.query.history`) | yes | implemented (draft, not checked on a live workspace) |
 | [Starburst Galaxy](starburst-galaxy.md) | yes | yes, last 30 days (`galaxy_telemetry` catalog) | yes | implemented (draft: checked on open-source Trino) |
 | [Trino](trino.md) | yes | recent queries only (`system.runtime.queries`, held in coordinator memory) | yes | implemented (checked on Trino 484 in Docker) |
-| [Spark](spark.md) | planned | planned | planned | not implemented |
+| [Spark](spark.md) | yes (Hive metastore or built-in catalog) | yes (Spark History Server: Thrift Server and `spark-sql` queries) | yes | implemented (draft: checked on Spark 4.3.0 in Docker) |
 | [ClickHouse](clickhouse.md) | yes | yes (`system.query_log`) | yes | implemented (draft: not yet checked against ClickHouse Cloud) |
 
 Each engine page has the same sections: what we collect, prerequisites and permissions, schema,

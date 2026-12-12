@@ -126,7 +126,7 @@ where one exists.
   | Rule | Engines | Unquoted name | Quoted name | include/exclude patterns |
   |---|---|---|---|---|
   | `upper` | Snowflake | upper-cased | kept as typed | ignore case |
-  | `lower` | Databricks, Starburst Galaxy, Trino | lower-cased | lower-cased | ignore case |
+  | `lower` | Databricks, Starburst Galaxy, Trino, Spark | lower-cased | lower-cased | ignore case |
   | `exact` | ClickHouse | kept as typed | kept as typed | match case |
   | `ignore` | DuckDB | compared ignoring case | compared ignoring case | ignore case |
 
@@ -306,6 +306,8 @@ src/workload_extractor/
     starburst_galaxy.py  Starburst Galaxy: Trino plus galaxy_telemetry history
     clickhouse.py     ClickHouse: system tables, query_log history, clickhouse-client script,
                       a small DB-API wrapper over clickhouse-connect
+    spark.py          Spark: SHOW TABLES/VIEWS and DESCRIBE TABLE, SHOW CREATE TABLE, History
+                      Server REST API history, PySpark script, a SparkSession adapter
   sql/<engine>/       the templates (*.sql.j2); sql/trino/ is shared by Starburst Galaxy
 ```
 
