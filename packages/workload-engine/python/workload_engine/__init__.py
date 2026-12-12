@@ -33,6 +33,7 @@ from . import _engine
 
 __all__ = [
     "ENGINE_VERSION",
+    "__version__",
     "GenerationManifest",
     "chunk_path",
     "csv_rows",
@@ -43,7 +44,8 @@ __all__ = [
     "shard_chunks",
 ]
 
-ENGINE_VERSION = _engine.VERSION
+ENGINE_VERSION = _engine.VERSION  # the Rust crates' version, recorded in every manifest
+__version__ = ENGINE_VERSION  # the package and the engine share one version (checked by the tests)
 MANIFEST_FILE = "manifest.json"
 
 

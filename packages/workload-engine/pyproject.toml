@@ -3,20 +3,33 @@ name = "workload-engine"
 version = "0.1.0"
 description = "Generates the data of a plan.json (Rust engine with a Python API)"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12"  # one abi3 wheel per platform serves every CPython from 3.12
 dependencies = [
     "workload-models",  # the plan contract it reads, the manifest contract it writes
+]
+keywords = ["synthetic data", "data generation", "csv"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Database",
 ]
 
 [build-system]
 requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"
 
+# Wheels: one per platform, tagged cp312-abi3 (pyo3 "abi3-py312" in engine/Cargo.toml). The version
+# must equal the Rust workspace version (engine/Cargo.toml); tests/test_engine.py checks it.
+# Building them: README.md, "Wheels".
 [tool.maturin]
 manifest-path = "../../engine/wdg-py/Cargo.toml"
 module-name = "workload_engine._engine"
 python-source = "python"
 features = ["pyo3/extension-module"]
+strip = true  # no debug symbols in the extension
 
 [tool.uv]
 # rebuild the extension when the Rust sources change
