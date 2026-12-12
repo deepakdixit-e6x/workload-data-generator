@@ -7,3 +7,6 @@ uv run ruff format --check packages
 uv run pytest -q
 uv run python scripts/build_engine_docs.py --check
 uv run python scripts/build_schemas.py --check
+cargo fmt --manifest-path engine/Cargo.toml --all --check
+cargo clippy --manifest-path engine/Cargo.toml --all-targets --quiet -- -D warnings
+cargo test --manifest-path engine/Cargo.toml --release --quiet

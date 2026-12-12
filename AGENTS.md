@@ -17,7 +17,8 @@ Start with `docs/design/architecture.md`. Details are in `docs/design/spec-v2.md
 | `packages/workload-extractor/` | Gets DDL, history and stats from customer engines: SQL templates + `render()` / `run()` |
 | `packages/workload-planner/` | Adapters → normalize → analyze → plan → verify. `src/workload_planner/<layer>/` |
 | `packages/workload-models/` | Shared Pydantic contracts (bundle, profile, plan, manifest) |
-| `engine/` | Rust generator (not started) |
+| `engine/` | Rust generator: `wdg-core` (plan.json → canonical CSV chunks), `wdg-py` (PyO3 module) |
+| `packages/workload-engine/` | Python API of the engine: `generate(plan, out_dir)` → manifest |
 | `docs/ext/` | Customer-facing docs. Plain language; no internal terms |
 | `docs/design/` | Specs, architecture, decisions (`decisions/NNNN-title.md`) |
 | `benchmarks/` | Public TPC-H, TPC-DS, ClickBench DDL and queries (test inputs) |
@@ -27,8 +28,8 @@ Start with `docs/design/architecture.md`. Details are in `docs/design/spec-v2.md
 ## Commands
 
 ```sh
-uv sync                       # install all packages + dev tools (one workspace, one lock file)
-scripts/check.sh              # lint + format check + tests: run before every commit
+uv sync                       # install all packages + dev tools (one workspace, one lock file; builds the Rust engine)
+scripts/check.sh              # lint + format check + tests (Python and Rust): run before every commit
 uv run python scripts/run_benchmarks.py   # plan + verify the three benchmarks into out/benchmarks/
 ```
 

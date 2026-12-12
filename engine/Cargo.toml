@@ -1,0 +1,21 @@
+[workspace]
+members = ["wdg-core", "wdg-py"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+serde_json = "1"
+sha2 = "0.10"
+rayon = "1"
+itoa = "1"
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

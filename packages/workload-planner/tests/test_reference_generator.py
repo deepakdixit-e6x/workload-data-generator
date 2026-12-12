@@ -48,6 +48,11 @@ def test_primitives_match_vectors():
     assert all(text_of(Fraction(x), col_type(f"decimal(38,{s})")) == out for x, s, out in v["decimal_text"])
 
 
+def test_float_ties_take_the_even_digit():
+    assert float32_text(141744.375) == "141744.38"  # 141744.37 and .38 read back and are equally close
+    assert float32_text(402196.125) == "402196.12"
+
+
 def test_known_values_of_the_mixing_function():
     # SplitMix64 reference outputs (seed 0, first two outputs), independent of the vector files
     assert sm(0) == 0xE220A8397B1DCDAF

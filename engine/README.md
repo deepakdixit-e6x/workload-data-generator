@@ -1,5 +1,18 @@
 # engine
 
-Rust generator: reads `plan.json` (contract in `packages/workload-models`), generates every chunk
-independently and in parallel, and writes Parquet, CSV, Avro, Arrow, Iceberg or Delta to local
-disk or object storage. Not started.
+Rust generator. Reads `plan.json` (contract: `packages/workload-models`, semantics:
+`docs/design/generator-semantics.md`) and writes canonical CSV chunk files to local disk, every
+chunk independently and in parallel (rayon). Python calls it through `packages/workload-engine`
+(`workload_engine.generate`); there is no command line.
+
+| Crate | What |
+|---|---|
+| `wdg-core` | plan loading (`plan.rs`), draws (`prng.rs`), key constructions (`keys.rs`), cell values (`gen.rs`), canonical text (`render.rs`), chunk files (`write.rs`) |
+| `wdg-py` | PyO3 module `workload_engine._engine` (built by maturin through `uv sync`) |
+
+Output: `<out>/<table>/part-<chunk:05>.csv`, byte-identical to the Python reference generator for
+any thread count. Tests: `cargo test --release` (unit tests and the frozen vectors in
+`packages/workload-planner/tests/vectors`); `scripts/check.sh` also runs `cargo fmt` and `clippy`.
+
+Planned: sharding and resume, Hive partition folders and sort order, nested types, then Parquet,
+Avro/Arrow, object stores and Iceberg/Delta.
