@@ -171,6 +171,7 @@ def plan(
             if q.observed
         },
         witness_variants=witness_variants,
+        table_counts=[(c.catalog, c.schema, c.table, c.rows) for c in workload.table_counts],
     )
     result, diags, _ = build_plan(inputs)
     return PlanResult(jsonable(result), diags.items)

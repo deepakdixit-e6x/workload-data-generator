@@ -27,8 +27,8 @@ from .witness import WitnessPlanner
 
 GENERATOR_VERSION = "0.1.0-proto"
 # 0.2: tables[].location; 0.3: queries runs, observed, templates; 0.4: null_fraction applies to
-# joined and IS NOT NULL columns too, never to witness rows
-PLAN_FORMAT = "workload-data-generator.plan/0.4"
+# joined and IS NOT NULL columns too, never to witness rows; 0.5: tables[].reference_rows_source
+PLAN_FORMAT = "workload-data-generator.plan/0.5"
 DEFAULT_CHUNK_BYTES = 128 * 2**20
 DEFAULT_WITNESS_VARIANTS = 3
 
@@ -59,6 +59,8 @@ class PlanInputs:
     runs: dict[str, int] = field(default_factory=dict)
     observed: dict[str, dict[str, tuple[int, int, int, int]]] = field(default_factory=dict)
     witness_variants: int = DEFAULT_WITNESS_VARIANTS  # history queries given witness rows per template
+    # (catalog, schema, table, rows) from the engine's table statistics, resolved against the DDL
+    table_counts: list[tuple[str | None, str | None, str, int]] = field(default_factory=list)
 
 
 class PlanningError(Exception):
@@ -189,6 +191,55 @@ def _templates(analyses: list, inp: PlanInputs, diags: Diagnostics) -> tuple[lis
     return witnessed, out, skipped
 
 
+def _reference_counts(
+    schema, analyses: list, inp: PlanInputs, diags: Diagnostics
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Reference row counts and where each came from, by precedence: given row_counts, then table
+    statistics, then estimates from the history (the most rows a full scan of the table read).
+    Tables in none of them are left to the sizing defaults."""
+    counts = dict(inp.counts)
+    sources = {t: "given" for t in counts}
+    for cat, sch, name, rows in sorted(inp.table_counts, key=lambda x: (x[0] or "", x[1] or "", x[2], x[3])):
+        table, several = schema.resolve(name, sch, cat)
+        label = ".".join(p for p in (cat, sch, name) if p)
+        if table is None:
+            why = f"could mean {', '.join(t.name for t in several)}" if several else "is not in the DDL"
+            diags.info("sizing.table_stats_skipped", f"row count for {label} {why}; not used")
+            continue
+        if table.name in sources:
+            continue
+        if rows < 1:
+            diags.info("sizing.table_stats_empty", f"{table.name}: table statistics report {rows} rows; using 1")
+        counts[table.name], sources[table.name] = max(1, rows), "table_stats"
+    estimates: dict[str, int] = {}
+    for qa in analyses:
+        scanned = inp.observed.get(qa.source, {}).get("rows_scanned")
+        if qa.full_scan and len(qa.instances) == 1 and scanned is not None:
+            t = qa.instances[0].table
+            estimates[t] = max(estimates.get(t, 0), scanned[2])
+    for t, n in sorted(estimates.items()):
+        if t not in sources and n >= 1:
+            counts[t], sources[t] = n, "history_estimate"
+    for t in schema.tables:
+        sources.setdefault(t, "default")
+    by_source = {
+        s: sorted(t for t in schema.tables if sources[t] == s)
+        for s in ("given", "table_stats", "history_estimate", "default")
+    }
+    if inp.table_counts or estimates:
+        diags.info(
+            "sizing.reference_sources",
+            "reference rows: " + ", ".join(f"{len(v)} {k}" for k, v in by_source.items() if v),
+        )
+    if by_source["default"] and len(by_source["default"]) < len(schema.tables):
+        diags.warn(
+            "sizing.default_reference_rows",
+            "some tables have real row counts and these use default sizes, so their ratios are guesses",
+            tables=by_source["default"],
+        )
+    return counts, sources
+
+
 def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, Any]]:
     diags = Diagnostics()
     for code, message in inp.notes:
@@ -209,13 +260,14 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     analyses = _history_reading_schema(analyses, inp.history, diags)
     for qa in analyses:
         qa.runs = inp.runs.get(qa.source, 1)
-    rels, groups = build_relationships(schema, analyses, inp.name_rules, diags, inp.counts)
+    counts, count_sources = _reference_counts(schema, analyses, inp, diags)
+    rels, groups = build_relationships(schema, analyses, inp.name_rules, diags, counts)
     usage = set().union(*(qa.usage for qa in analyses)) if analyses else set()
-    classes = classify_tables(schema, rels, usage, inp.counts, inp.fixed_tables, inp.overrides, inp.name_rules)
+    classes = classify_tables(schema, rels, usage, counts, inp.fixed_tables, inp.overrides, inp.name_rules)
     reg = LiteralRegistry.build(analyses)
     plans, info = build_column_plans(schema, rels, classes, reg, usage, groups, inp.name_rules)
     sizer = Sizer(schema, plans)
-    R = default_reference_rows(schema, classes, inp.counts, info, sizer, diags)
+    R = default_reference_rows(schema, classes, counts, info, sizer, diags)
     alpha = {t: (Fraction(0) if t in inp.fixed_tables else c.alpha) for t, c in classes.items()}
 
     if inp.target_bytes is not None:
@@ -289,8 +341,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         "ddl": ddl_norm,
         "workload": [qa.sql for qa in analyses],
         "row_counts": {
-            t: {"rows": n, "mode": "fixed" if t in inp.fixed_tables else "reference"}
-            for t, n in sorted(inp.counts.items())
+            t: {"rows": n, "mode": "fixed" if t in inp.fixed_tables else "reference"} for t, n in sorted(counts.items())
         },
         "overrides": inp.overrides,
         "options": {"name_rules": inp.name_rules},
@@ -342,6 +393,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
                 "alpha": alpha[t],
                 "classification": {"reasons": c.reasons, "ambiguous": c.ambiguous},
                 "reference_rows": R[t],
+                "reference_rows_source": count_sources[t],
                 "rows": rows[t],
                 "row_width": width,
                 "planned_bytes": int(rows[t] * width),
