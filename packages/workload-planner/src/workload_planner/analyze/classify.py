@@ -62,13 +62,14 @@ def classify_tables(
     out: dict[str, Classification] = {}
 
     def decide(t: str) -> Classification | None:
+        bare = schema.tables[t].bare or t  # name rules read the table's own name, not its schema
         o = overrides.get(t, {})
         if "class" in o:
             cls = o["class"]
             return Classification(cls, Fraction(o.get("alpha", ALPHA[cls])), ["override"])
         if t in fixed_counts:
             return Classification("fixed", ALPHA["fixed"], [f"fixed row count {counts[t]} supplied"])
-        if name_rules and namerules.CALENDAR_TABLE.match(t):
+        if name_rules and namerules.CALENDAR_TABLE.match(bare):
             return Classification("calendar", ALPHA["calendar"], ["name rule: calendar table"])
         if t in counts and counts[t] < FIXED_ROW_THRESHOLD:
             return Classification("fixed", ALPHA["fixed"], [f"reference row count {counts[t]} < {FIXED_ROW_THRESHOLD}"])
@@ -76,7 +77,7 @@ def classify_tables(
         if not p and not c:
             if len(schema.tables) == 1:
                 return Classification("fact", ALPHA["fact"], ["only table in the schema"])
-            if name_rules and namerules.FACT_TABLE.search(t):
+            if name_rules and namerules.FACT_TABLE.search(bare):
                 return Classification("fact", ALPHA["fact"], ["no relationships; name rule: fact table"])
             if t in measures:
                 return Classification(
@@ -90,7 +91,7 @@ def classify_tables(
         if p and not c:
             return Classification("fact", ALPHA["fact"], [f"references {len(p)} table(s), referenced by none"])
         if c and not p:
-            if name_rules and namerules.FIXED_TABLE.match(t) and t not in counts:
+            if name_rules and namerules.FIXED_TABLE.match(bare) and t not in counts:
                 return Classification("fixed", ALPHA["fixed"], ["referenced only; name rule: fixed lookup table"])
             return Classification(
                 "dimension", ALPHA["dimension"], [f"referenced by {len(c)} table(s), references none"]

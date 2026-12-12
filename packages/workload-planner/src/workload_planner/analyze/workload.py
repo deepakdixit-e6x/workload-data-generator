@@ -21,7 +21,7 @@ from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from ..normalize.constfold import NULL, NotConst, coerce, evaluate
-from .model import Diagnostics, Schema
+from .model import Diagnostics, Location, Schema
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,7 @@ class QueryAnalysis:
     literals: list[tuple[str, str, str, Any]] = field(default_factory=list)
     usage: set[tuple[str, str, str]] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
+    ambiguous: bool = False  # a table reference fits several tables
 
     def note(self, text: str) -> None:
         if text not in self.notes:
@@ -563,10 +564,46 @@ class _Analyzer:
         self.drop_anti_joins(nullable_insts)
 
 
+def bind_tables(stmt: exp.Expression, schema: Schema, session: Location, qa: QueryAnalysis) -> exp.Expression:
+    """Rename every table reference to the key of the table it means, resolved with the session
+    catalog and schema; a reference that was renamed keeps its written name as alias. References
+    that fit no table, or several, are left as written (and noted)."""
+    ctes = {c.alias_or_name for c in stmt.find_all(exp.CTE)}
+    renamed = False
+    for t in list(stmt.find_all(exp.Table)):
+        if not isinstance(t.this, exp.Identifier) or (not t.args.get("db") and t.name in ctes):
+            continue
+        table, several = schema.resolve(t.name, t.db or None, t.catalog or None, session)
+        if several:
+            qa.note(f"ambiguous table {t.sql()}: could be {', '.join(x.name for x in several)}")
+            qa.ambiguous = True
+            continue
+        if table is None or (table.name == t.name and not t.args.get("db") and not t.args.get("catalog")):
+            continue
+        if not t.alias:
+            t.set("alias", exp.TableAlias(this=exp.to_identifier(t.name)))
+        t.set("this", exp.to_identifier(table.name, quoted=True))
+        t.set("db", None)
+        t.set("catalog", None)
+        renamed = True
+    if renamed:  # columns written as schema.table.column
+        for c in stmt.find_all(exp.Column):
+            if c.args.get("db"):
+                c.set("db", None)
+                c.set("catalog", None)
+    return stmt
+
+
 def analyze_workload(
-    statements: list[tuple[str, str, exp.Expression]], schema: Schema, dialect: str, diags: Diagnostics
+    statements: list[tuple[str, str, exp.Expression]],
+    schema: Schema,
+    dialect: str,
+    diags: Diagnostics,
+    sessions: dict[str, Location] | None = None,
 ) -> list[QueryAnalysis]:
+    """`sessions`: the (catalog, schema) a statement's source ran in, used to resolve its tables."""
     mapping = {t.name: {c.name: c.sql_type for c in t.columns} for t in schema.tables.values()}
+    sessions = sessions or {}
     out = []
     for qid, source, stmt in statements:
         stmt = normalize_identifiers(stmt, dialect=dialect)
@@ -577,9 +614,10 @@ def analyze_workload(
             qa.note(f"{type(stmt).__name__} statement is not a query")
             continue
         try:
-            q = qualify(
-                inline_ctes(stmt), schema=mapping, dialect=dialect, validate_qualify_columns=False, identify=False
-            )
+            bound = bind_tables(inline_ctes(stmt).copy(), schema, sessions.get(source, (None, None)), qa)
+            if qa.ambiguous:
+                diags.warn("workload.ambiguous_table", f"{qid}: a table name fits several tables", notes=qa.notes)
+            q = qualify(bound, schema=mapping, dialect=dialect, validate_qualify_columns=False, identify=False)
             scopes = list(traverse_scope(q))
         except Exception as e:  # qualify raises several error types
             qa.ok = False

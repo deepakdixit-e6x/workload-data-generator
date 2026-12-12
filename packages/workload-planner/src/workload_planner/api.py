@@ -150,6 +150,8 @@ def plan(
         chunk_bytes=parse_size(chunk_size),
         history=frozenset(q.id for q in workload.queries if q.from_history),
         notes=workload.notes,
+        ddl_locations={src: (cat, sch) for src, cat, sch in workload.ddl_locations},
+        sessions=workload.sessions(),
     )
     result, diags, _ = build_plan(inputs)
     return PlanResult(jsonable(result), diags.items)
@@ -184,5 +186,5 @@ def verify(result: PlanResult | Mapping[str, Any], workload: Workload) -> Verify
     diags = Diagnostics()
     statements = split_workload([(q.id, q.sql) for q in workload.queries], workload.dialect, diags)
     statements = [s for s in history_queries_only(statements, history, diags) if s[1] not in history or s[0] in planned]
-    res = run_verify(p, statements, workload.dialect)
+    res = run_verify(p, statements, workload.dialect, workload.sessions())
     return VerifyResult(res["materialized_rows"], res["summary"], res["guaranteed_failures"], res["results"])

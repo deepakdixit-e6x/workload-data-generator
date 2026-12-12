@@ -26,7 +26,7 @@ from .sizing import SF_UNIT, Sizer, default_reference_rows, solve_growth
 from .witness import WitnessPlanner
 
 GENERATOR_VERSION = "0.1.0-proto"
-PLAN_FORMAT = "workload-data-generator.plan/0.1"
+PLAN_FORMAT = "workload-data-generator.plan/0.2"  # 0.2: optional tables[].location
 DEFAULT_CHUNK_BYTES = 128 * 2**20
 
 
@@ -47,6 +47,10 @@ class PlanInputs:
     # or read no table of the schema, are left out (counted in the diagnostics)
     history: frozenset[str] = frozenset()
     notes: tuple[tuple[str, str], ...] = ()  # (code, message) from reading the sources
+    # (catalog, schema) per ddl_files entry whose tables' location is known apart from the text
+    ddl_locations: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
+    # (catalog, schema) a workload_files entry ran in (query history session), to resolve its tables
+    sessions: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
 
 
 class PlanningError(Exception):
@@ -110,8 +114,9 @@ def history_queries_only(
 
 def _history_reading_schema(analyses: list, history: frozenset[str], diags: Diagnostics) -> list:
     """Leave out history queries that read no table of the schema (system catalogs, SELECT 1). A query
-    whose analysis failed stays, marked, so the failure is visible in the plan."""
-    kept = [qa for qa in analyses if qa.source not in history or qa.instances or not qa.ok]
+    whose analysis failed, or whose table names fit several tables, stays, marked, so the problem is
+    visible in the plan."""
+    kept = [qa for qa in analyses if qa.source not in history or qa.instances or not qa.ok or qa.ambiguous]
     if len(kept) < len(analyses):
         diags.info(
             "workload.history_no_table",
@@ -124,7 +129,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     diags = Diagnostics()
     for code, message in inp.notes:
         diags.info(code, message)
-    schema, ddl_norm = load_schema(inp.ddl_files, inp.dialect, diags)
+    schema, ddl_norm = load_schema(inp.ddl_files, inp.dialect, diags, inp.ddl_locations)
     if not schema.tables:
         diags.error("ddl.empty", "no tables found in the DDL")
     if diags.has_errors:
@@ -136,7 +141,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         raise PlanningError(diags)
 
     statements = history_queries_only(split_workload(inp.workload_files, inp.dialect, diags), inp.history, diags)
-    analyses = analyze_workload(statements, schema, inp.dialect, diags)
+    analyses = analyze_workload(statements, schema, inp.dialect, diags, inp.sessions)
     analyses = _history_reading_schema(analyses, inp.history, diags)
     rels, groups = build_relationships(schema, analyses, inp.name_rules, diags, inp.counts)
     usage = set().union(*(qa.usage for qa in analyses)) if analyses else set()
@@ -222,6 +227,9 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         },
         "overrides": inp.overrides,
         "options": {"name_rules": inp.name_rules},
+        # where tables live and where history queries ran change resolution; absent for plain SQL
+        **({"ddl_locations": dict(sorted(inp.ddl_locations.items()))} if inp.ddl_locations else {}),
+        **({"sessions": dict(sorted(inp.sessions.items()))} if inp.sessions else {}),
     }
     config_fp = hashlib.sha256(canonical_json(fingerprint_input).encode()).hexdigest()
 
@@ -256,9 +264,11 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
                     **({"width_estimated": True} if (t, p.name) in sizer.estimated else {}),
                 }
             )
+        location = {"catalog": table.catalog, "schema": table.schema, "table": table.bare or t}
         tables_json.append(
             {
                 "name": t,
+                **({"location": location} if table.catalog or table.schema else {}),
                 "class": c.cls,
                 "alpha": alpha[t],
                 "classification": {"reasons": c.reasons, "ambiguous": c.ambiguous},

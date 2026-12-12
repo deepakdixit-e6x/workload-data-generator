@@ -41,8 +41,25 @@ Bad arguments raise `ValueError`; a workload no plan can be made for raises `Pla
   does not parse (for example cut off by the engine) is reported and skipped. Each is counted in
   `diagnostics`.
 - A bundle without history plans from the DDL alone; `diagnostics` says why there was none.
-- Not used yet: run counts, result row counts, session catalog and schema (tables are still keyed
-  by bare name, so the same table name in two schemas is an error).
+- Not used yet: run counts and result row counts.
+
+### Table names
+
+- A table is keyed by its bare name (`orders`), or, when tables of that name exist in several
+  schemas, by the shortest end of `catalog.schema.name` that tells them apart (`sales.orders`,
+  `archive.orders`). Plans, `row_counts` and `overrides` use these keys.
+- Where a table lives comes from the bundle (each DDL record's catalog and schema) or, for plain
+  SQL, from the name written in `CREATE TABLE`. `plan.json` gives it as `tables[].location`
+  (`catalog`, `schema`, `table`) when it is known (plan format 0.2).
+- A table reference in a query resolves by the qualifiers written in it, then by the query's
+  session catalog and schema (from the history), comparing names exactly and then without case.
+  A reference that still fits several tables is reported (`workload.ambiguous_table`) and the
+  query is not guaranteed. Foreign keys and `ALTER TABLE` resolve the same way, from the location
+  of the table that declares them.
+- Name rules (calendar tables, `<entity>_id` keys) read the bare name, and prefer a parent in the
+  child's own schema.
+- `verify` creates each located table in its catalog and schema in DuckDB and runs each query in
+  its session's schema.
 
 ## Layout (`src/workload_planner/`)
 
@@ -57,5 +74,5 @@ Bad arguments raise `ValueError`; a workload no plan can be made for raises `Pla
 
 ## Not yet
 
-Weighing by run counts, result row counts, schema-qualified table names, per-template instances,
+Weighing by run counts, result row counts, per-template instances,
 views, separate profile, Pydantic models for the plan, L1/L2 solver, phase-2 statistics.
