@@ -26,7 +26,6 @@ import sqlglot
 from sqlglot import exp
 
 from workload_extractor import extract
-from workload_extractor.bundle_io import read_rows
 from workload_extractor.engines import get_engine
 from workload_extractor.engines.trino import MARKER, Trino
 from workload_extractor.engines.trino_common import _heredoc, like_pattern
@@ -34,6 +33,7 @@ from workload_extractor.scope import TableRef
 from workload_extractor.sqlrender import NotReadOnly, check_read_only, check_show_create
 from workload_extractor.steps import Step
 from workload_models.bundle import ColumnStat, QueryRecord, TableEntry, TableStat
+from workload_models.bundle_io import read_rows
 
 ENGINE = "trino"
 INJECTION = "x'); DROP TABLE customer; --"

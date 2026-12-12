@@ -26,8 +26,8 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from workload_models.bundle import Context
+from workload_models.bundle_io import read_rows
 
-from ..bundle_io import read_rows
 from ..scope import SchemaRef, Scope, ScopeError, matches
 from ..sqlrender import Sql, check_metadata_command
 from ..steps import DEFAULT_HISTORY_DAYS, External, Options, PerTable, SkipStep, Step

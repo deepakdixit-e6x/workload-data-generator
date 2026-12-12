@@ -10,10 +10,18 @@ import sqlglot
 from sqlglot import exp
 
 from workload_extractor import extract
-from workload_extractor.bundle_io import read_rows, write_rows
 from workload_extractor.scope import ScopeError
 from workload_extractor.sqlrender import NotReadOnly, Quoter, UnsafeTemplateValue, check_read_only, environment
-from workload_models.bundle import BundleManifest, ColumnStat, TableEntry, TableStat
+from workload_extractor.steps import STEP_SPECS
+from workload_models.bundle import (
+    STEP_FILES,
+    BundleManifest,
+    ColumnStat,
+    ExtractedWorkloadBundle,
+    TableEntry,
+    TableStat,
+)
+from workload_models.bundle_io import read_rows, write_rows
 
 duckdb = pytest.importorskip("duckdb")
 
@@ -83,6 +91,23 @@ def test_run_and_script_write_identical_files(shop, tmp_path, kw):
             assert a.read_bytes() == b.read_bytes(), name
     assert [s.status for s in m1.steps] == [s.status for s in m2.steps]
     assert not [s for s in m1.steps if s.status in ("failed", "missing")]
+
+
+@pytest.mark.parametrize("make", [_run, _script])
+def test_bundle_opens_with_the_reader(shop, tmp_path, make):
+    """Both ways of making a bundle give one the reader accepts, with every ok step readable."""
+    make(shop, tmp_path / "b", **SCOPE, stats=True)
+    b = ExtractedWorkloadBundle.open(tmp_path / "b")
+    assert b.dialect == "duckdb"
+    assert {t.name for t in b.tables()} >= {"customer", "orders", "big_orders"}
+    assert {d.name for d in b.ddl()} == {t.name for t in b.tables()}
+    assert {c.table for c in b.columns()} == {t.name for t in b.tables()}
+    assert b.table_stats() and b.column_stats() and b.context() is not None
+    assert b.step("query_history").status == "unavailable" and b.queries() == []
+
+
+def test_extractor_steps_match_the_reader():
+    assert {s.output: s.model for s in STEP_SPECS} == STEP_FILES
 
 
 def test_bundle_content(shop, tmp_path):

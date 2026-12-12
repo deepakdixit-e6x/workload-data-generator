@@ -7,8 +7,10 @@ import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from workload_models.bundle import Record
+if TYPE_CHECKING:  # bundle.py imports this module
+    from .bundle import Record
 
 
 class ContractError(ValueError):
