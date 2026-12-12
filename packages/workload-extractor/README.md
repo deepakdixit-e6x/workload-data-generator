@@ -7,8 +7,10 @@ with statistics off (the default) no table is read at all; with statistics on, o
 
 Engines: DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark, ClickHouse.
 
-Status: **DuckDB implemented** (all three options; query history is not available in DuckDB).
-The other engines are not implemented yet.
+Status: **DuckDB, Snowflake, Databricks, Starburst Galaxy and ClickHouse implemented** (all three
+options). Trino and Spark are planned. Checked against a live engine so far: DuckDB, ClickHouse
+(26.11 and 24.8 in Docker) and open-source Trino 484 for the Starburst Galaxy SQL. Snowflake,
+Databricks and Galaxy itself are not yet checked against a live account; their pages are drafts.
 
 ## Three ways to extract
 
@@ -207,7 +209,7 @@ one each value came from.
 5. The customer page `docs/ext/query-engines/<engine>.md` with a `<!-- generated:script -->`
    block, filled by `scripts/build_engine_docs.py`.
 
-## API (planned)
+## API
 
 ```python
 from workload_extractor import extract
@@ -269,10 +271,32 @@ src/workload_extractor/
   engines/
     base.py           engine interface, generic script form
     duckdb.py         DuckDB: scope filters, statistics columns, COPY script, read-only connection
-  sql/<engine>/       the templates (*.sql.j2)
+    snowflake.py      Snowflake: per-database INFORMATION_SCHEMA, GET_DDL, ACCOUNT_USAGE history
+    databricks.py     Databricks: system.information_schema, SHOW CREATE TABLE, system.query.history
+    trino_common.py   Trino SQL shared by Trino-based engines; shell script for the Trino CLI
+    starburst_galaxy.py  Starburst Galaxy: Trino plus galaxy_telemetry history
+    clickhouse.py     ClickHouse: system tables, query_log history, clickhouse-client script,
+                      a small DB-API wrapper over clickhouse-connect
+  sql/<engine>/       the templates (*.sql.j2); sql/trino/ is shared by Starburst Galaxy
 ```
 
-## DuckDB notes
+## Engine notes
+
+| | DuckDB | Snowflake | Databricks | Starburst Galaxy | ClickHouse |
+|---|---|---|---|---|---|
+| Names (`name_case`) | ignore case | `upper` | `lower` | `lower` | `exact` |
+| DDL | one query (catalog functions) | `GET_DDL` per table (one query in the script) | `SHOW CREATE TABLE` per table | `SHOW CREATE TABLE/VIEW/MATERIALIZED VIEW` per table | one query (`system.tables`) |
+| Query history | not available | `ACCOUNT_USAGE.QUERY_HISTORY`, read queries, databases in scope | `system.query.history`, `SELECT` statements | `galaxy_telemetry.public.query_history` (30 days), time window only | `system.query_log`, `Select` queries that read a table in scope |
+| Table statistics | exact count | metadata row count and bytes | `count(*)` | `count(*)` | metadata rows, bytes, partitions |
+| Sampling | `TABLESAMPLE … REPEATABLE (42)` | `SAMPLE BERNOULLI … SEED (42)` | `TABLESAMPLE … REPEATABLE (42)` | `TABLESAMPLE BERNOULLI`, no seed: changes per run | hash of the row: same rows every run |
+| Script form | DuckDB SQL with `COPY` | SQL to run and save by hand | SQL to run and save by hand | `sh` script for the Trino CLI | `sh` script for `clickhouse-client` |
+| Secrets for `url=` | none (file) | `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_TOKEN`, `SNOWFLAKE_PRIVATE_KEY_FILE` | `DATABRICKS_TOKEN` | `STARBURST_PASSWORD` | `CLICKHOUSE_PASSWORD` |
+
+Each engine's page in `docs/ext/query-engines/` lists the privileges, the manual steps and the
+known limits. Scripts that run in a shell keep every statement in a here-document with a quoted
+delimiter, so names in the SQL are never expanded by the shell.
+
+### DuckDB
 
 - Names keep the case they were created with (`CREATE TABLE LINEITEM` is extracted as
   `LINEITEM`).
