@@ -177,7 +177,9 @@ the coordinator still holds in memory:
 The script exports, for the last 30 days (or the period you ask for) of what is still held: query
 ID, query text, status (succeeded, failed, cancelled; queries still running are marked unknown),
 start time and duration. This table has no session catalog and schema, result rows, or rows and
-bytes read, so these stay empty. Statements that do not read data (`INSERT`, `CREATE`, `DROP`,
+bytes read, so these stay empty. Without the session catalog and schema, a query that names a
+table without its schema (`FROM orders`) is matched by name alone: if more than one of the schemas
+you export has a table with that name, that query is planned less precisely. Statements that do not read data (`INSERT`, `CREATE`, `DROP`,
 `SHOW`, `DESCRIBE`, `EXPLAIN`, `SET` and similar) are left out. History is filtered by time only,
 not by table: we drop queries on other tables when we read it.
 
