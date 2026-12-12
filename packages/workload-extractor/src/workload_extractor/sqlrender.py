@@ -126,6 +126,39 @@ def check_show_create(sql: str, dialect: str) -> None:
         raise NotReadOnly(f"SHOW CREATE target is not a quoted name: {m.group(2)[:80]!r}")
 
 
+# metadata commands an engine may run when it has no queryable catalog (Spark): the statement
+# shape, and how many name parts its target may have (schema: 1-2, table: 1-3)
+_COMMANDS = {
+    "SHOW TABLES IN": (1, 2),
+    "SHOW VIEWS IN": (1, 2),
+    "DESCRIBE TABLE": (1, 3),
+}
+_COMMAND = re.compile(r"(SHOW TABLES IN|SHOW VIEWS IN|DESCRIBE TABLE) (\S.*)", re.S)
+
+
+def check_metadata_command(sql: str, dialect: str) -> None:
+    """Raise unless `sql` is exactly one of the read-only metadata commands
+    SHOW TABLES IN <quoted schema>, SHOW VIEWS IN <quoted schema>, DESCRIBE TABLE <quoted name>.
+
+    Like check_show_create: no options, clauses or patterns, and the name must re-render to exactly
+    the same text, every part a quoted identifier."""
+    m = _COMMAND.fullmatch(sql)
+    if not m:
+        raise NotReadOnly(f"not an allowed metadata command: {sql[:80]!r}")
+    lo, hi = _COMMANDS[m.group(1)]
+    try:
+        target = exp.to_table(m.group(2), dialect=dialect)
+    except sqlglot.errors.ParseError as e:
+        raise NotReadOnly(f"{m.group(1)} target does not parse: {m.group(2)[:80]!r}") from e
+    parts = target.parts
+    if (
+        not lo <= len(parts) <= hi
+        or not all(isinstance(p, exp.Identifier) and p.quoted for p in parts)
+        or target.sql(dialect) != m.group(2)
+    ):
+        raise NotReadOnly(f"{m.group(1)} target is not a quoted name: {m.group(2)[:80]!r}")
+
+
 def template_version(dirs: str | tuple[str, ...]) -> str:
     """Hash of the templates an engine uses (the first of each name across its folders),
     recorded in every manifest."""

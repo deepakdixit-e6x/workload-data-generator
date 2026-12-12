@@ -1,0 +1,34 @@
+{#-
+query_history (open-source Trino): system.runtime.queries, the queries the coordinator still
+holds in memory (see query.max-history and query.min-expire-age; lost on restart). It has no
+session catalog/schema or row/byte counts: those are NULL. A user sees only their own queries
+unless access control lets them view other users' queries. Window: start inclusive, end
+exclusive, on created (UTC). Left out: the extractor's own queries (they start with the marker
+comment below) and statements that clearly do not read data (by their first keyword).
+Starburst Galaxy has its own query_history template, which shadows this one.
+-#}
+/* workload-extractor */
+SELECT
+    CAST(query_id AS VARCHAR) AS "query_id",
+    CAST(query AS VARCHAR) AS "sql",
+    CAST(NULL AS VARCHAR) AS "session_catalog",
+    CAST(NULL AS VARCHAR) AS "session_schema",
+    CASE
+        WHEN state = 'FINISHED' THEN 'succeeded'
+        WHEN state = 'FAILED' AND error_code = 'USER_CANCELED' THEN 'cancelled'
+        WHEN state = 'FAILED' THEN 'failed'
+        ELSE 'unknown'
+    END AS "status",
+    to_iso8601(CAST(at_timezone(created, 'UTC') AS TIMESTAMP(3))) || 'Z' AS "started_at",
+    CAST(date_diff('millisecond', created, "end") AS VARCHAR) AS "duration_ms",
+    CAST(NULL AS VARCHAR) AS "result_rows",
+    CAST(NULL AS VARCHAR) AS "rows_scanned",
+    CAST(NULL AS VARCHAR) AS "bytes_scanned"
+FROM "system"."runtime"."queries"
+WHERE CAST(at_timezone(created, 'UTC') AS TIMESTAMP(3)) >= {{ start }}
+{% if end is not none %}
+    AND CAST(at_timezone(created, 'UTC') AS TIMESTAMP(3)) < {{ end }}
+{% endif %}
+    AND NOT starts_with(query, {{ marker }})
+    AND NOT regexp_like(query, {{ not_read }})
+ORDER BY created, query_id

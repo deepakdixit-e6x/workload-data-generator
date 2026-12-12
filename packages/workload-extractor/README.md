@@ -7,10 +7,11 @@ with statistics off (the default) no table is read at all; with statistics on, o
 
 Engines: DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark, ClickHouse.
 
-Status: **DuckDB, Snowflake, Databricks, Starburst Galaxy and ClickHouse implemented** (all three
-options). Trino and Spark are planned. Checked against a live engine so far: DuckDB, ClickHouse
-(26.11 and 24.8 in Docker) and open-source Trino 484 for the Starburst Galaxy SQL. Snowflake,
-Databricks and Galaxy itself are not yet checked against a live account; their pages are drafts.
+Status: **all seven engines implemented** (all three options). Checked against a live engine so
+far: DuckDB, ClickHouse (26.11 and 24.8 in Docker), Trino 484 in Docker (also the SQL Starburst
+Galaxy shares) and Spark 4.3.0 in Docker (Thrift Server, History Server, local PySpark).
+Snowflake, Databricks and Galaxy itself are not yet checked against a live account; their pages
+are drafts.
 
 ## Three ways to extract
 
@@ -85,10 +86,30 @@ where one exists.
   step, one statement per table. `run` executes each, and a table that fails (no privilege,
   dropped meanwhile) is counted in the step's note instead of failing the step. The script form
   lists each statement with a numbered file to save its result text as (`ddl/0001.sql`, …), and
-  `finalize` builds `ddl.jsonl` from those files.
-- `SHOW` statements do not parse as queries in sqlglot, so they get a narrower check: exactly
-  `SHOW CREATE TABLE|VIEW|MATERIALIZED VIEW <quoted name>`, with the name re-rendering identically.
-- Spark history comes from the Spark History Server REST API, not SQL.
+  `finalize` builds `ddl.jsonl` from those files. The text is stripped of leading and trailing
+  white space in both forms.
+- An engine with no queryable catalog (Spark) lists tables and columns with metadata commands, one
+  per schema (`SHOW TABLES IN s`, `SHOW VIEWS IN s`) or per table (`DESCRIBE TABLE t`). That is a
+  `PerTable` step with `result="rows"`: every result row of every item, as `{column: value}`, goes
+  to the engine's `per_table_rows` in one call, which returns the step's rows (it can merge items,
+  filter by name patterns, sort). The script form saves each result as JSON Lines
+  (`tables/0001.jsonl`, one object per row, keys = the result's column names) and `finalize` makes
+  the same call. An item that fails is counted in the note, as for DDL.
+- When `list_columns` itself needs the table list (`needs["list_columns"] = "tables"`), discovery
+  takes rounds: `run` executes steps as soon as what they need is known (tables, then columns). In
+  the script form each round is a script; `finalize` on the customer's folder builds `tables.csv`
+  (then `columns.csv`) from the saved results, and `render(discovered=<folder>)` gives the next
+  round. `finalize` rebuilds a per-table step's file from its folder every time it runs.
+- `SHOW` and `DESCRIBE` statements do not parse as queries in sqlglot, so they get narrower checks:
+  exactly `SHOW CREATE TABLE|VIEW|MATERIALIZED VIEW <quoted name>` (`check_show_create`), or
+  exactly `SHOW TABLES IN <quoted schema>`, `SHOW VIEWS IN <quoted schema>`,
+  `DESCRIBE TABLE <quoted name>` (`check_metadata_command`); the name must re-render identically,
+  every part quoted, with no clause, pattern or option after it. Nothing else runs.
+- A step that is not SQL at all (Spark history, from the Spark History Server REST API) is
+  `External`: `run` calls the engine's `run_external` (it may raise `SkipStep`, recorded as
+  skipped, for example when no server URL was given), the script form shows the engine's note,
+  and `finalize` calls `assemble_external` on what the customer saved in the step's folder
+  (`query_history/`).
 - DuckDB keeps no query history: the step is marked unavailable, and plain SQL files or a query log
   are used instead.
 
@@ -106,7 +127,7 @@ where one exists.
   | Rule | Engines | Unquoted name | Quoted name | include/exclude patterns |
   |---|---|---|---|---|
   | `upper` | Snowflake | upper-cased | kept as typed | ignore case |
-  | `lower` | Databricks, Starburst Galaxy, Trino | lower-cased | lower-cased | ignore case |
+  | `lower` | Databricks, Starburst Galaxy, Trino, Spark | lower-cased | lower-cased | ignore case |
   | `exact` | ClickHouse | kept as typed | kept as typed | match case |
   | `ignore` | DuckDB | compared ignoring case | compared ignoring case | ignore case |
 
@@ -187,7 +208,11 @@ one each value came from.
   (`url=`). URLs never carry secrets: passwords and tokens come from environment variables named
   on each engine page. `target` in the manifest is the URL without user info or query string.
 - Steps run through the DB-API cursor (`execute`, `description`, `fetchall`); an engine whose
-  driver differs wraps it.
+  driver differs wraps it (`Engine.adapt_connection` for what callers pass as `connection=`: Spark
+  accepts a `SparkSession`).
+- Options only one engine needs go in `engine_options=` (`Engine.options` lists the names, for
+  example Spark's `{"history_url": ...}`); `run` rejects names the engine does not take. Never
+  secrets.
 - One dependency extra per engine: `workload-extractor[snowflake]`, `[databricks]`, `[trino]`,
   `[starburst-galaxy]`, `[clickhouse]`, `[duckdb]`, `[spark]`.
 - Read-only access is enough. Each engine guide lists the exact privileges.
@@ -202,7 +227,11 @@ one each value came from.
 3. `name_case`, `template_dirs` (to share templates with another engine: own folder first),
    `needs` (what each step needs first), `unavailable` (steps the engine cannot provide, with the
    reason shown to customers), `doc_example`, and `script` if the engine has a better script form
-   than the generic one.
+   than the generic one. An engine without a queryable catalog returns `PerTable(..., result="rows")`
+   for `list_tables` / `list_columns` and implements `per_table_rows`; one with a step that is not
+   SQL returns `External` and implements `run_external` / `assemble_external` (plus `options` if
+   that step needs one); one whose callers pass something other than a DB-API connection
+   implements `adapt_connection`.
 4. Tests in `tests/test_<engine>.py`: rendering, the read-only checks, hostile names, the script
    form. Tests against a live engine are marked `@pytest.mark.engine` and skip unless the
    engine's connection variable is set.
@@ -264,9 +293,10 @@ extract.run(
 ```
 src/workload_extractor/
   extract.py          render(), script(), run(), finalize(), request_for()
-  steps.py            step specs and output contracts, Step, Options
+  steps.py            step specs and output contracts, Step, Options, PerTable, External
   scope.py            table / schema names, include and exclude patterns
-  sqlrender.py        quoting helpers, safe Jinja environment, read-only check, template version
+  sqlrender.py        quoting helpers, safe Jinja environment, read-only, SHOW CREATE and metadata
+                      command checks, template version
   bundle_io.py        CSV / JSON Lines writing and reading, hashes
   engines/
     base.py           engine interface, generic script form
@@ -274,23 +304,26 @@ src/workload_extractor/
     snowflake.py      Snowflake: per-database INFORMATION_SCHEMA, GET_DDL, ACCOUNT_USAGE history
     databricks.py     Databricks: system.information_schema, SHOW CREATE TABLE, system.query.history
     trino_common.py   Trino SQL shared by Trino-based engines; shell script for the Trino CLI
+    trino.py          Trino: TrinoBase plus system.runtime.queries history
     starburst_galaxy.py  Starburst Galaxy: Trino plus galaxy_telemetry history
     clickhouse.py     ClickHouse: system tables, query_log history, clickhouse-client script,
                       a small DB-API wrapper over clickhouse-connect
+    spark.py          Spark: SHOW TABLES/VIEWS and DESCRIBE TABLE, SHOW CREATE TABLE, History
+                      Server REST API history, PySpark script, a SparkSession adapter
   sql/<engine>/       the templates (*.sql.j2); sql/trino/ is shared by Starburst Galaxy
 ```
 
 ## Engine notes
 
-| | DuckDB | Snowflake | Databricks | Starburst Galaxy | ClickHouse |
-|---|---|---|---|---|---|
-| Names (`name_case`) | ignore case | `upper` | `lower` | `lower` | `exact` |
-| DDL | one query (catalog functions) | `GET_DDL` per table (one query in the script) | `SHOW CREATE TABLE` per table | `SHOW CREATE TABLE/VIEW/MATERIALIZED VIEW` per table | one query (`system.tables`) |
-| Query history | not available | `ACCOUNT_USAGE.QUERY_HISTORY`, read queries, databases in scope | `system.query.history`, `SELECT` statements | `galaxy_telemetry.public.query_history` (30 days), time window only | `system.query_log`, `Select` queries that read a table in scope |
-| Table statistics | exact count | metadata row count and bytes | `count(*)` | `count(*)` | metadata rows, bytes, partitions |
-| Sampling | `TABLESAMPLE … REPEATABLE (42)` | `SAMPLE BERNOULLI … SEED (42)` | `TABLESAMPLE … REPEATABLE (42)` | `TABLESAMPLE BERNOULLI`, no seed: changes per run | hash of the row: same rows every run |
-| Script form | DuckDB SQL with `COPY` | SQL to run and save by hand | SQL to run and save by hand | `sh` script for the Trino CLI | `sh` script for `clickhouse-client` |
-| Secrets for `url=` | none (file) | `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_TOKEN`, `SNOWFLAKE_PRIVATE_KEY_FILE` | `DATABRICKS_TOKEN` | `STARBURST_PASSWORD` | `CLICKHOUSE_PASSWORD` |
+| | DuckDB | Snowflake | Databricks | Starburst Galaxy | ClickHouse | Trino | Spark |
+|---|---|---|---|---|---|---|---|
+| Names (`name_case`) | ignore case | `upper` | `lower` | `lower` | `exact` | `lower` | `lower` |
+| DDL | one query (catalog functions) | `GET_DDL` per table (one query in the script) | `SHOW CREATE TABLE` per table | `SHOW CREATE TABLE/VIEW/MATERIALIZED VIEW` per table | one query (`system.tables`) | `SHOW CREATE TABLE/VIEW/MATERIALIZED VIEW` per table | `SHOW CREATE TABLE` per table |
+| Query history | not available | `ACCOUNT_USAGE.QUERY_HISTORY`, read queries, databases in scope | `system.query.history`, `SELECT` statements | `galaxy_telemetry.public.query_history` (30 days), time window only | `system.query_log`, `Select` queries that read a table in scope | `system.runtime.queries`: recent queries in coordinator memory only | Spark History Server REST API: Thrift Server and `spark-sql` statements |
+| Table statistics | exact count | metadata row count and bytes | `count(*)` | `count(*)` | metadata rows, bytes, partitions | `count(*)` | `count(*)` |
+| Sampling | `TABLESAMPLE … REPEATABLE (42)` | `SAMPLE BERNOULLI … SEED (42)` | `TABLESAMPLE … REPEATABLE (42)` | `TABLESAMPLE BERNOULLI`, no seed: changes per run | hash of the row: same rows every run | `TABLESAMPLE BERNOULLI`, no seed: changes per run | `TABLESAMPLE … REPEATABLE (42)` |
+| Script form | DuckDB SQL with `COPY` | SQL to run and save by hand | SQL to run and save by hand | `sh` script for the Trino CLI | `sh` script for `clickhouse-client` | `sh` script for the Trino CLI | PySpark script that writes the files |
+| Secrets for `url=` | none (file) | `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_TOKEN`, `SNOWFLAKE_PRIVATE_KEY_FILE` | `DATABRICKS_TOKEN` | `STARBURST_PASSWORD` | `CLICKHOUSE_PASSWORD` | `TRINO_PASSWORD` (https only) | `SPARK_THRIFT_PASSWORD` |
 
 Each engine's page in `docs/ext/query-engines/` lists the privileges, the manual steps and the
 known limits. Scripts that run in a shell keep every statement in a here-document with a quoted

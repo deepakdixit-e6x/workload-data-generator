@@ -18,7 +18,7 @@ from workload_models.bundle import (
 )
 
 if TYPE_CHECKING:
-    from .scope import TableRef
+    from .scope import SchemaRef, TableRef
 
 
 @dataclass(frozen=True)
@@ -40,36 +40,68 @@ STEP_SPECS: tuple[StepSpec, ...] = (
 )
 SPEC_BY_NAME = {s.name: s for s in STEP_SPECS}
 
-StepStatus = Literal["ready", "unavailable", "needs_discovery", "skipped"]
+# external: the engine gets the step without SQL (see External)
+StepStatus = Literal["ready", "unavailable", "needs_discovery", "skipped", "external"]
+# how a per-table statement's result becomes step rows (see PerTable)
+PerTableResult = Literal["text", "rows"]
 
 DEFAULT_HISTORY_DAYS = 30  # query history window when none is given
 
 
 @dataclass(frozen=True)
 class PerTable:
-    """A step that is one statement per table (for example SHOW CREATE TABLE). The first cell of
-    each statement's result is the step's value for that table."""
+    """A step that is one statement per item: per table (SHOW CREATE TABLE, DESCRIBE TABLE) or, for
+    engines that list tables only with commands, per schema (SHOW TABLES IN <schema>).
 
-    items: tuple[tuple[TableRef, str], ...]
+    `result` says how the results become the step's rows:
+    - "text": the first cell of each result is the value for that table (Engine.per_table_row).
+    - "rows": every result row, as {column name: value}, of every item goes to
+      Engine.per_table_rows in one call, which returns the step's rows (any number per item).
+    """
+
+    items: tuple[tuple[TableRef | SchemaRef, str], ...]
+    result: PerTableResult = "text"
+
+
+@dataclass(frozen=True)
+class External:
+    """A step the engine gets without SQL (for example Spark history from the History Server REST
+    API). run() calls Engine.run_external; the script form shows `note`; finalize() calls
+    Engine.assemble_external on what the customer saved in the step's folder."""
+
+    note: str
+
+
+class SkipStep(Exception):
+    """Raised by Engine.run_external when the step cannot run with what was given (for example no
+    history server URL); the step is recorded as skipped with this message."""
 
 
 @dataclass(frozen=True)
 class Step:
     """One extraction step: SQL to run (status `ready`) or why it does not run.
 
-    A ready step has either `sql` (one query) or `per_table` (one statement per table)."""
+    A ready step has either `sql` (one query) or `per_table` (one statement per table or schema).
+    An external step has neither; `note` says how to get it by hand."""
 
     name: str
     output: str
     status: StepStatus
     sql: str | None = None
     note: str = ""
-    per_table: tuple[tuple[TableRef, str], ...] = ()
+    per_table: tuple[tuple[TableRef | SchemaRef, str], ...] = ()
+    per_table_result: PerTableResult = "text"
 
     @property
     def per_table_dir(self) -> str:
-        """Folder for per-table results in the script form: ddl.jsonl -> ddl/0001.sql, ..."""
+        """Folder for per-table results in the script form (ddl.jsonl -> ddl/0001.sql, ...), and for
+        what the customer saves for an external step."""
         return self.output.split(".", 1)[0]
+
+    def per_table_file(self, i: int) -> str:
+        """Script form: the file for the i-th statement (1-based), relative to the bundle folder:
+        its result text (.sql) or its result rows as JSON Lines (.jsonl)."""
+        return f"{self.per_table_dir}/{i:04d}.{'sql' if self.per_table_result == 'text' else 'jsonl'}"
 
 
 @dataclass(frozen=True)
