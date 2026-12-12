@@ -64,6 +64,7 @@ class QueryAnalysis:
     ambiguous: bool = False  # a table reference fits several tables
     runs: int = 1  # how often the query ran (query history); weighs its literals
     full_scan: bool = False  # reads every row of one table: no filter, join, limit or sample
+    views: list[str] = field(default_factory=list)  # views inlined, in order of first use
 
     def note(self, text: str) -> None:
         if text not in self.notes:
@@ -579,6 +580,52 @@ def is_full_scan(stmt: exp.Expression) -> bool:
     return not any(isinstance(s, exp.Select) and s is not stmt for s in stmt.find_all(exp.Select))
 
 
+MAX_VIEW_DEPTH = 32
+
+
+def inline_views(
+    stmt: exp.Expression, schema: Schema, session: Location, qa: QueryAnalysis, stack: tuple[str, ...] = ()
+) -> exp.Expression:
+    """Replace every reference to a view with the view's query as a derived table, like a CTE, so
+    each reference gets its own table instances and witness rows. Names in a view's query resolve
+    where the view lives; its tables are bound here, so later binding leaves them alone. Names
+    that fit a table are tables: a view is used only when no table fits."""
+    if not schema.views:
+        return stmt
+    ctes = {c.alias_or_name for c in stmt.find_all(exp.CTE)}
+    for t in list(stmt.find_all(exp.Table)):
+        if t.meta.get("bound") or not isinstance(t.this, exp.Identifier):
+            continue
+        if not t.args.get("db") and t.name in ctes:
+            continue
+        where = (t.catalog or None, t.db or None)
+        table, several = schema.resolve(t.name, where[1], where[0], session)
+        if table is not None or several:
+            continue
+        view, views = schema.resolve_view(t.name, where[1], where[0], session)
+        if views:
+            qa.note(f"ambiguous view {t.sql()}: could be {', '.join(v.name for v in views)}")
+            qa.ambiguous = True
+            continue
+        if view is None:
+            continue
+        if view.name in stack or len(stack) >= MAX_VIEW_DEPTH:
+            raise ValueError(f"view {view.name} refers to itself (through {' -> '.join(stack)})")
+        if view.name not in qa.views:
+            qa.views.append(view.name)
+        body = inline_ctes(view.body.copy())
+        body = inline_views(body, schema, (view.catalog, view.schema), qa, (*stack, view.name))
+        body = bind_tables(body, schema, (view.catalog, view.schema), qa)
+        alias = exp.TableAlias(this=exp.to_identifier(t.alias_or_name))
+        if view.columns:
+            alias.set("columns", [exp.to_identifier(c) for c in view.columns])
+        sub = exp.Subquery(this=body, alias=alias)
+        if t is stmt:
+            return sub
+        t.replace(sub)
+    return stmt
+
+
 def bind_tables(stmt: exp.Expression, schema: Schema, session: Location, qa: QueryAnalysis) -> exp.Expression:
     """Rename every table reference to the key of the table it means, resolved with the session
     catalog and schema; a reference that was renamed keeps its written name as alias. References
@@ -586,9 +633,12 @@ def bind_tables(stmt: exp.Expression, schema: Schema, session: Location, qa: Que
     ctes = {c.alias_or_name for c in stmt.find_all(exp.CTE)}
     renamed = False
     for t in list(stmt.find_all(exp.Table)):
+        if t.meta.get("bound"):
+            continue
         if not isinstance(t.this, exp.Identifier) or (not t.args.get("db") and t.name in ctes):
             continue
         table, several = schema.resolve(t.name, t.db or None, t.catalog or None, session)
+        t.meta["bound"] = True
         if several:
             qa.note(f"ambiguous table {t.sql()}: could be {', '.join(x.name for x in several)}")
             qa.ambiguous = True
@@ -628,9 +678,17 @@ def analyze_workload(
             qa.ok = False
             qa.note(f"{type(stmt).__name__} statement is not a query")
             continue
+        session = sessions.get(source, (None, None))
+        try:
+            stmt = inline_views(stmt.copy(), schema, session, qa)
+        except ValueError as e:
+            qa.ok = False
+            qa.note(str(e))
+            diags.warn("workload.view_cycle", f"{qid}: {e}")
+            continue
         qa.full_scan = is_full_scan(stmt)
         try:
-            bound = bind_tables(inline_ctes(stmt).copy(), schema, sessions.get(source, (None, None)), qa)
+            bound = bind_tables(inline_ctes(stmt).copy(), schema, session, qa)
             if qa.ambiguous:
                 diags.warn("workload.ambiguous_table", f"{qid}: a table name fits several tables", notes=qa.notes)
             q = qualify(bound, schema=mapping, dialect=dialect, validate_qualify_columns=False, identify=False)

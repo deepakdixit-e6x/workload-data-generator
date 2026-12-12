@@ -284,13 +284,46 @@ def _use(con: Any, session: tuple[str | None, str | None], schemas: list[tuple[s
     con.execute("SET search_path = " + "'" + ",".join(f"{_q(c)}.{_q(s)}" for c, s in path).replace("'", "''") + "'")
 
 
+def _create_views(con: Any, views: list, dialect: str, located: list[tuple[str, str]]) -> dict[str, str]:
+    """Create each view where it lives, its names resolved there (DuckDB binds a view's names in
+    its own schema). Views may use views defined after them: retry until nothing changes."""
+    default_catalog = con.execute("SELECT current_database()").fetchone()[0]
+    pending, errors = list(views), {}
+    while pending:
+        left = []
+        for cat, sch, name, cols, body in pending:
+            c, s = cat or default_catalog, sch or "main"
+            label = ".".join(p for p in (cat, sch, name) if p)
+            try:
+                if c not in {r[0] for r in con.execute("SELECT database_name FROM duckdb_databases()").fetchall()}:
+                    con.execute(f"ATTACH ':memory:' AS {_q(c)}")
+                con.execute(f"CREATE SCHEMA IF NOT EXISTS {_q(c)}.{_q(s)}")
+                _use(con, (c, s), located or [(c, s)])
+                query = sqlglot.transpile(body, read=dialect, write="duckdb")[0]
+                columns = f" ({', '.join(_q(x) for x in cols)})" if cols else ""
+                con.execute(f"CREATE VIEW {_q(c)}.{_q(s)}.{_q(name)}{columns} AS {query}")
+                errors.pop(label, None)
+            except Exception as e:  # report any engine error per view
+                errors[label] = str(e).splitlines()[0][:200]
+                left.append((cat, sch, name, cols, body))
+        if len(left) == len(pending):
+            break
+        pending = left
+    if views:
+        con.execute(f"USE {_q(default_catalog)}.main")
+        con.execute("RESET search_path")
+    return errors
+
+
 def verify(
     plan: dict[str, Any],
     statements: list[tuple[str, str, Any]],
     dialect: str,
     sessions: dict[str, tuple[str | None, str | None]] | None = None,
+    views: list[tuple[str | None, str | None, str, list[str] | None, str]] | None = None,
 ) -> dict[str, Any]:
-    """`sessions`: the (catalog, schema) a statement's source ran in, for tables with a location."""
+    """`sessions`: the (catalog, schema) a statement's source ran in, for tables with a location.
+    `views`: (catalog, schema, name, column names, query SQL), created over the witness tables."""
     import duckdb
 
     m = Materializer(plan)
@@ -309,6 +342,7 @@ def verify(
     )
     if located:
         located.append(("memory", "main"))
+    view_errors = _create_views(con, views or [], dialect, located)
     status = {q["id"]: q["l0"] for q in plan["queries"]["items"]}
     results = []
     for qid, source, stmt in statements:
@@ -333,4 +367,5 @@ def verify(
         "summary": dict(summary),
         "guaranteed_failures": failed,
         "results": results,
+        **({"view_errors": view_errors} if view_errors else {}),
     }

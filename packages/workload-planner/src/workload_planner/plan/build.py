@@ -28,8 +28,8 @@ from .witness import WitnessPlanner
 GENERATOR_VERSION = "0.1.0-proto"
 # 0.2: tables[].location; 0.3: queries runs, observed, templates; 0.4: null_fraction applies to
 # joined and IS NOT NULL columns too, never to witness rows; 0.5: tables[].reference_rows_source;
-# 0.6: columns[].stats_sources, generator "distinct"
-PLAN_FORMAT = "workload-data-generator.plan/0.6"
+# 0.6: columns[].stats_sources, generator "distinct"; 0.7: queries[].views
+PLAN_FORMAT = "workload-data-generator.plan/0.7"
 DEFAULT_CHUNK_BYTES = 128 * 2**20
 DEFAULT_WITNESS_VARIANTS = 3
 
@@ -461,6 +461,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         status_counts["not_witnessed"] = not_witnessed
 
     target = inp.target_bytes
+    views_of = {qa.id: qa.views for qa in analyses}
     plan: dict[str, Any] = {
         "plan_format": PLAN_FORMAT,
         "generator_version": GENERATOR_VERSION,
@@ -524,6 +525,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
                     "witness_rows": s.witness_rows,
                     **({"risks": s.risks} if s.risks else {}),
                     **({"notes": s.notes} if s.notes else {}),
+                    **({"views": views_of[s.id]} if views_of.get(s.id) else {}),
                     **({"runs": inp.runs.get(s.source, 1)} if s.source in inp.history else {}),
                     **({"observed": _observed_json(inp.observed[s.source])} if inp.observed.get(s.source) else {}),
                 }
