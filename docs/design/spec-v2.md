@@ -454,6 +454,10 @@ along the query's join path.
 - Conflicting witness requirements for the same row are resolved by assigning
   distinct rows; conflicts with declared constraints are reported.
 - Witnesses are ordinary rows; they count toward sizes and statistics.
+- A row whose key components come from a composite parent (a return's item
+  and ticket come from the sale it returns, the sale's item from the item) is
+  placed through that chain: the joined item row follows the return row, or
+  the return row is picked inside the key group of a sale of that item.
 - A witness that pins part of a composite primary key (an item taken from
   another sale, an order number shared by two rows) must not repeat another
   row's key. The key's last integer component that is not a foreign key is the

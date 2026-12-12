@@ -457,6 +457,19 @@ class WitnessPlanner:
                     a = next((x for x in anchors.get(uf.find(cell), []) if inst_of[x.inst].table == comp_parent), None)
                     if a is not None:
                         reqs[ppk.index(pc)] = canon(a.inst)
+                if reqs and self._is_lead_relationship(t, r):
+                    # the columns are this table's own key components: its row decides them (they
+                    # are not foreign key columns that fk_rows could set), so the row must sit in
+                    # the key group of a parent row that references the anchors
+                    covered[i] |= set(r.child_cols)
+                    ci = canon(i)
+                    if modes.get(ci) != ("free",):
+                        continue
+                    if list(reqs) == [0] and modes.get(reqs[0]) == ("free",):
+                        modes[reqs[0]] = ("from_vchild", ci, r.parent)  # the anchor follows this row
+                    else:
+                        modes[ci] = ("vgroup", r.parent, sorted(reqs.items()))
+                    continue
                 if reqs:
                     specs[canon(i)]["__fk__" + r.id] = ("vfk", r.id, r.parent, sorted(reqs.items()))
                     covered[i] |= set(r.child_cols)
@@ -637,6 +650,14 @@ class WitnessPlanner:
                 elif m[0] == "from_child":
                     child, pos = m[1], m[2]
                     row = self._component_row(tables[child], assigned[(qa.id, child)], pos)
+                elif m[0] == "from_vchild":
+                    child, ptable = m[1], m[2]
+                    crow = assigned[(qa.id, child)]
+                    prow = lead_row(crow, self.rows[tables[child]], self.rows[ptable])
+                    row = lead_row(prow, self.rows[ptable], self._lead_rows(ptable))
+                elif m[0] == "vgroup":
+                    reqs = {pos: assigned[(qa.id, a)] for pos, a in m[2]}
+                    row = self._child_row_via(t, m[1], reqs, used[t], st)
                 if row is None:
                     row = free_row(t)
                 if i in needs_child and m[0] in ("free", "group"):
@@ -795,10 +816,14 @@ class WitnessPlanner:
 
     @staticmethod
     def _dependency_order(modes: dict[int, tuple]) -> list[int]:
-        deps = {
-            i: ({m[1]} if m[0] in ("group", "from_child", "from_lead") and m[1] in modes else set())
-            for i, m in modes.items()
-        }
+        deps: dict[int, set[int]] = {}
+        for i, m in modes.items():
+            if m[0] in ("group", "from_child", "from_lead", "from_vchild"):
+                deps[i] = {m[1]} & set(modes)
+            elif m[0] == "vgroup":
+                deps[i] = {a for _, a in m[2]} & set(modes)
+            else:
+                deps[i] = set()
         order: list[int] = []
         done: set[int] = set()
         while len(order) < len(modes):
@@ -864,6 +889,36 @@ class WitnessPlanner:
         if spread:
             st.risks.append(f"composite key of {t} cannot reference all joined rows; key uniqueness at risk")
         return lo
+
+    def _is_lead_relationship(self, t: str, r: Relationship) -> bool:
+        """True if r's child columns are key components of t and the leading one comes from r."""
+        pk = self.schema.tables[t].primary_key or []
+        if len(pk) < 2 or not set(r.child_cols) <= set(pk):
+            return False
+        return self.cols[(t, pk[0])].generator.get("relationship") == r.id
+
+    def _child_row_via(self, t: str, parent: str, reqs: dict[int, int], used_rows: set[int], st: QueryStatus) -> int:
+        """A row of t (whose leading key component comes from composite table `parent`) whose
+        parent row's key components reference the required rows (position -> parent row)."""
+        n, nl = self.rows[t], self.rows[parent]
+        pn, pnl = self.rows[parent], self._lead_rows(parent)
+        p = reqs.get(0)
+        if p is None or not 0 <= p < pnl:
+            st.risks.append(f"no {parent} row with {t} rows references the joined rows at this size")
+            return 0
+        lo, hi = first_child(p, pn, pnl), min(pn, first_child(p + 1, pn, pnl))
+        fallback = None
+        for prow in range(lo, min(hi, lo + _MAX_GROUP_SEARCH)):
+            if not all(self._component_row(parent, prow, pos) == need for pos, need in reqs.items() if pos > 0):
+                continue
+            for row in range(first_child(prow, n, nl), min(n, first_child(prow + 1, n, nl))):
+                if row not in used_rows:
+                    return row
+                fallback = row if fallback is None else fallback
+        if fallback is not None:
+            return fallback
+        st.risks.append(f"no {parent} row with {t} rows references the joined rows at this size")
+        return min(first_child(lo, n, nl), n - 1)
 
     def _composite_row_for(self, parent: str, reqs: dict[int, int], st: QueryStatus) -> int:
         """A row of a composite-key table whose key components reference the required rows
