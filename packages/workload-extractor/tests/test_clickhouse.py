@@ -31,12 +31,12 @@ import sqlglot
 from sqlglot import exp
 
 from workload_extractor import extract
-from workload_extractor.bundle_io import read_rows, write_rows
 from workload_extractor.engines import get_engine
 from workload_extractor.engines.clickhouse import Connection, base_type, glob_regex, name_forms
 from workload_extractor.scope import ScopeError
 from workload_extractor.sqlrender import check_read_only
 from workload_models.bundle import ColumnEntry, ColumnStat, QueryRecord, TableEntry, TableStat
+from workload_models.bundle_io import read_rows, write_rows
 
 INJECTION = "x'); DROP TABLE customer; --"
 WEIRD = 'we"ird'

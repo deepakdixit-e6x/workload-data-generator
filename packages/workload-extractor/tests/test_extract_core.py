@@ -10,13 +10,13 @@ from pathlib import Path
 import pytest
 
 from workload_extractor import extract
-from workload_extractor.bundle_io import read_rows
 from workload_extractor.engines import ENGINES, get_engine, implemented
 from workload_extractor.engines.duckdb import DuckDB
 from workload_extractor.scope import SchemaRef, TableRef
 from workload_extractor.sqlrender import NotReadOnly, Sql, check_metadata_command, check_read_only, check_show_create
 from workload_extractor.steps import External, PerTable, SkipStep
 from workload_models.bundle import DdlRecord
+from workload_models.bundle_io import read_rows
 
 duckdb = pytest.importorskip("duckdb")
 
@@ -333,8 +333,8 @@ def rows_engine(monkeypatch):
 def _customer_runs(db: str, steps, out: Path) -> None:
     """What a customer does with a script round: every ready query saved as its step file, every
     per-table statement saved as its numbered file (text, or rows as JSON Lines)."""
-    from workload_extractor.bundle_io import write_rows
     from workload_extractor.steps import SPEC_BY_NAME
+    from workload_models.bundle_io import write_rows
 
     con = duckdb.connect(db, read_only=True)
     for st in steps:

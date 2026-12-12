@@ -45,7 +45,7 @@ where one exists.
    [table_stats.csv  column_stats.csv]
                  │
                  ▼
- workload-planner adapter (one per engine) -> common records -> analysis
+ ExtractedWorkloadBundle.open(out_dir) (workload-models) -> records -> workload-planner
 ```
 
 ### Templates
@@ -297,7 +297,6 @@ src/workload_extractor/
   scope.py            table / schema names, include and exclude patterns
   sqlrender.py        quoting helpers, safe Jinja environment, read-only, SHOW CREATE and metadata
                       command checks, template version
-  bundle_io.py        CSV / JSON Lines writing and reading, hashes
   engines/
     base.py           engine interface, generic script form
     duckdb.py         DuckDB: scope filters, statistics columns, COPY script, read-only connection

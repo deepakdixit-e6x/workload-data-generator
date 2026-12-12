@@ -21,7 +21,6 @@ import sqlglot
 from sqlglot import exp
 
 from workload_extractor import extract
-from workload_extractor.bundle_io import read_rows
 from workload_extractor.engines import get_engine, implemented
 from workload_extractor.engines import spark as spark_mod
 from workload_extractor.engines.spark import (
@@ -36,6 +35,7 @@ from workload_extractor.scope import SchemaRef, ScopeError, TableRef, make_scope
 from workload_extractor.sqlrender import NotReadOnly, check_metadata_command, check_read_only, check_show_create
 from workload_extractor.steps import SPEC_BY_NAME, Options
 from workload_models.bundle import ColumnEntry, QueryRecord, TableEntry
+from workload_models.bundle_io import read_rows
 
 INJECTION = "x'); DROP TABLE customer; --"
 WEIRD = 'we"ird col'
@@ -336,7 +336,7 @@ def test_every_statement_passes_its_check(scope, stats, tmp_path):
 
 
 def _discovered(folder: Path, columns: bool = True) -> Path:
-    from workload_extractor.bundle_io import write_rows
+    from workload_models.bundle_io import write_rows
 
     write_rows(folder / "tables.csv", TableEntry, [[None, s, n, k] for (s, n), (k, _, _) in sorted(TABLES.items())])
     if columns:
@@ -532,8 +532,8 @@ def test_history_rows_filter_map_and_sort():
 
 
 def test_history_window_defaults_to_30_days_before_the_engine_clock(tmp_path):
-    from workload_extractor.bundle_io import write_rows
     from workload_models.bundle import Context
+    from workload_models.bundle_io import write_rows
 
     now = datetime(2026, 12, 12, tzinfo=UTC)
     assert spark_mod.history_window(Options(), tmp_path, now) == (datetime(2026, 11, 12, tzinfo=UTC), now)

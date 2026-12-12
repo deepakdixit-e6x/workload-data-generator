@@ -12,12 +12,12 @@ import sqlglot
 from sqlglot import exp
 
 from workload_extractor import extract
-from workload_extractor.bundle_io import read_rows
 from workload_extractor.engines import get_engine, implemented
 from workload_extractor.engines.databricks import Databricks, like_pattern
 from workload_extractor.scope import TableRef
 from workload_extractor.sqlrender import NotReadOnly, check_read_only, check_show_create
 from workload_models.bundle import ColumnEntry, DdlRecord, QueryRecord, TableEntry
+from workload_models.bundle_io import read_rows
 
 INJECTION = "x'); DROP TABLE customer; --"
 WEIRD = 'we"ird'
@@ -82,7 +82,7 @@ COLUMNS = [
 @pytest.fixture
 def discovered(tmp_path: Path) -> Path:
     """tables.csv and columns.csv as the customer's first round would write them."""
-    from workload_extractor.bundle_io import write_rows
+    from workload_models.bundle_io import write_rows
 
     write_rows(tmp_path / "tables.csv", TableEntry, TABLES)
     write_rows(tmp_path / "columns.csv", ColumnEntry, [list(c.model_dump(by_alias=True).values()) for c in COLUMNS])
@@ -384,7 +384,7 @@ def test_script_and_finalize_assemble_ddl(tmp_path):
     first = extract.script("databricks", extract.render("databricks", schemas=["main.sales"]), str(out), req)
     assert "-- step query_history: save as" in first and "-- needs_discovery" in first
     # the customer saves the first round's results
-    from workload_extractor.bundle_io import write_rows
+    from workload_models.bundle_io import write_rows
 
     answers = _answers()
     write_rows(out / "tables.csv", TableEntry, answers["FROM `system`.`information_schema`.`tables`"][1])

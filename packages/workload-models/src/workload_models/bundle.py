@@ -11,10 +11,14 @@ decimal integers or "p/q" fractions, never floats.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .bundle_io import read_rows, sha256
 
 BUNDLE_FORMAT = "1.0"
 
@@ -168,3 +172,118 @@ class BundleManifest(Strict):
     steps: list[StepResult]
     literal_policy: Literal["no_values", "values"]
     files: dict[str, str]  # output file -> sha256
+
+
+# ---- reading a bundle -----------------------------------------------------------------------
+STEP_FILES: dict[str, type[Record]] = {
+    "context.json": Context,
+    "tables.csv": TableEntry,
+    "columns.csv": ColumnEntry,
+    "ddl.jsonl": DdlRecord,
+    "query_history.jsonl": QueryRecord,
+    "table_stats.csv": TableStat,
+    "column_stats.csv": ColumnStat,
+}
+
+# sqlglot dialect of the SQL text in a bundle, per engine
+DIALECTS: dict[str, str] = {
+    "duckdb": "duckdb",
+    "snowflake": "snowflake",
+    "databricks": "databricks",
+    "starburst-galaxy": "trino",
+    "trino": "trino",
+    "spark": "spark",
+    "clickhouse": "clickhouse",
+}
+
+
+class BundleError(ValueError):
+    """The folder is not a bundle this version can read, or its files do not match the manifest."""
+
+
+class ExtractedWorkloadBundle:
+    """Read access to a bundle folder written by workload-extractor.
+
+    `open` reads and checks the manifest, and checks every file it lists against its SHA-256. The
+    readers then return the validated records of one step file each. Only files the manifest lists
+    are read: a step that did not run, failed or was not requested reads as no rows (see `step`
+    for why). Files are read on every call; nothing is cached.
+
+        b = ExtractedWorkloadBundle.open("bundle/")
+        for q in b.queries():
+            ...
+    """
+
+    def __init__(self, path: Path, manifest: BundleManifest) -> None:
+        self.path = path
+        self.manifest = manifest
+
+    @classmethod
+    def open(cls, path: str | Path, *, verify: bool = True) -> ExtractedWorkloadBundle:
+        """Open the bundle in `path`. With `verify` (the default) every listed file is hashed."""
+        folder = Path(path)
+        manifest_path = folder / "manifest.json"
+        if not manifest_path.is_file():
+            raise BundleError(f"{folder}: no manifest.json")
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            raise BundleError(f"{manifest_path}: not JSON ({e})") from e
+        fmt = raw.get("bundle_format") if isinstance(raw, dict) else None
+        major = BUNDLE_FORMAT.split(".")[0]
+        if not isinstance(fmt, str) or fmt.split(".")[0] != major:
+            raise BundleError(f"{manifest_path}: bundle format {fmt!r}, this reader reads {major}.x")
+        if fmt != BUNDLE_FORMAT:
+            raise BundleError(f"{manifest_path}: bundle format {fmt} is newer than this reader ({BUNDLE_FORMAT})")
+        manifest = BundleManifest.model_validate(raw)
+        unknown = sorted(set(manifest.files) - set(STEP_FILES))
+        if unknown:
+            raise BundleError(f"{manifest_path}: lists files that are not bundle files: {unknown}")
+        if verify:
+            for name, digest in sorted(manifest.files.items()):
+                file = folder / name
+                if not file.is_file():
+                    raise BundleError(f"{folder}: {name} is listed in the manifest but missing")
+                if sha256(file) != digest:
+                    raise BundleError(f"{folder}: {name} does not match its SHA-256 in the manifest")
+        return cls(folder, manifest)
+
+    @property
+    def engine(self) -> str:
+        return self.manifest.engine
+
+    @property
+    def dialect(self) -> str:
+        """sqlglot dialect to parse the bundle's DDL and query text with."""
+        return DIALECTS[self.manifest.engine]
+
+    def step(self, name: str) -> StepResult | None:
+        """The manifest's result for step `name` (e.g. "query_history"), None if it is not recorded."""
+        return next((s for s in self.manifest.steps if s.name == name), None)
+
+    def _read[R: Record](self, name: str, model: type[R]) -> list[R]:
+        if name not in self.manifest.files:
+            return []
+        return read_rows(self.path / name, model)
+
+    def context(self) -> Context | None:
+        rows = self._read("context.json", Context)
+        return rows[0] if rows else None
+
+    def tables(self) -> list[TableEntry]:
+        return self._read("tables.csv", TableEntry)
+
+    def columns(self) -> list[ColumnEntry]:
+        return self._read("columns.csv", ColumnEntry)
+
+    def ddl(self) -> list[DdlRecord]:
+        return self._read("ddl.jsonl", DdlRecord)
+
+    def queries(self) -> list[QueryRecord]:
+        return self._read("query_history.jsonl", QueryRecord)
+
+    def table_stats(self) -> list[TableStat]:
+        return self._read("table_stats.csv", TableStat)
+
+    def column_stats(self) -> list[ColumnStat]:
+        return self._read("column_stats.csv", ColumnStat)

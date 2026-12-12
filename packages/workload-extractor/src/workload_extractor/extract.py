@@ -25,9 +25,9 @@ from workload_models.bundle import (
     StepResult,
     TableEntry,
 )
+from workload_models.bundle_io import check_columns, count_rows, read_rows, sha256, write_rows
 
 from . import __version__
-from .bundle_io import check_columns, count_rows, read_rows, sha256, write_rows
 from .engines import get_engine
 from .engines.base import Engine
 from .scope import SchemaRef, Scope, TableRef, make_scope
