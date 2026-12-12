@@ -45,6 +45,19 @@ def _count(con: Any, sql: str) -> int:
         return n
 
 
+def _load_expr(c: dict[str, Any], part_cols: set[str], values: dict[str, str | None]) -> str:
+    """SELECT expression of column c when loading a file: the CSV field, or for a partition column
+    the file's partition value."""
+    if c["name"] in part_cols:
+        v = values.get(c["name"])
+        if v is None:
+            return "NULL"
+        if c["type"].startswith("binary"):
+            return f"unhex({_sql_text(v)})"
+        return f"CAST({_sql_text(v)} AS {duck_type(c['type'])})"
+    return f"unhex({_q(c['name'])})" if c["type"].startswith("binary") else _q(c["name"])
+
+
 def verify_data(
     plan: dict[str, Any],
     statements: list[tuple[str, str, Any]],
@@ -92,15 +105,28 @@ def verify_data(
         con.execute(
             f"CREATE TABLE {where} (" + ", ".join(f"{_q(c['name'])} {duck_type(c['type'])}" for c in cols) + ")"
         )
-        files = "[" + ", ".join(_sql_text(str(data_dir / f.path)) for f in outputs[name].files) + "]"
+        # partitioned tables: the files leave out the partition columns, whose values are in the
+        # manifest (and folder names); files are loaded per partition value
+        part_cols = set(outputs[name].partition_by or [])
+        groups: dict[tuple, list[str]] = defaultdict(list)
+        for f in outputs[name].files:
+            key = tuple(sorted((f.partition or {}).items()))
+            groups[key].append(_sql_text(str(data_dir / f.path)))
+        in_file = [c for c in cols if c["name"] not in part_cols]
         # binary columns are hex text in the CSV; everything else is read as its own type
-        read_types = {c["name"]: ("VARCHAR" if c["type"].startswith("binary") else duck_type(c["type"])) for c in cols}
+        read_types = {
+            c["name"]: ("VARCHAR" if c["type"].startswith("binary") else duck_type(c["type"])) for c in in_file
+        }
         col_spec = "{" + ", ".join(f"{_sql_text(k)}: {_sql_text(v)}" for k, v in read_types.items()) + "}"
-        select = ", ".join(f"unhex({_q(c['name'])})" if c["type"].startswith("binary") else _q(c["name"]) for c in cols)
-        con.execute(
-            f"INSERT INTO {where} SELECT {select} FROM read_csv({files}, delim = '|', header = false, "
-            f"quote = '\"', escape = '\"', allow_quoted_nulls = false, auto_detect = false, columns = {col_spec})"
-        )
+        for key, paths in sorted(groups.items()):
+            values = dict(key)
+
+            select = ", ".join(_load_expr(c, part_cols, values) for c in cols)
+            con.execute(
+                f"INSERT INTO {where} SELECT {select} FROM read_csv([{', '.join(paths)}], delim = '|', "
+                f"header = false, quote = '\"', escape = '\"', allow_quoted_nulls = false, auto_detect = false, "
+                f"columns = {col_spec})"
+            )
         loaded = con.execute(f"SELECT count(*) FROM {where}").fetchone()[0]
         out = outputs[name]
         table_rows.append(

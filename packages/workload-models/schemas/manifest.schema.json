@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.2",
+ "$comment": "workload-data-generator.manifest/1.3",
  "$defs": {
   "ChunkFile": {
    "additionalProperties": false,
@@ -42,6 +42,28 @@
      ],
      "description": "integer; a decimal string when its magnitude exceeds 2^53",
      "title": "End Row"
+    },
+    "partition": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Partition"
     },
     "path": {
      "title": "Path",
@@ -142,6 +164,21 @@
      "title": "Name",
      "type": "string"
     },
+    "partition_by": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Partition By"
+    },
     "planned_bytes": {
      "anyOf": [
       {
@@ -167,6 +204,21 @@
      ],
      "description": "integer; a decimal string when its magnitude exceeds 2^53",
      "title": "Rows"
+    },
+    "sort_by": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Sort By"
     }
    },
    "required": [

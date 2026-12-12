@@ -16,7 +16,7 @@ from .plan import Int, Model
 
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
-MANIFEST_FORMAT_MINOR = 2  # 1.1: plan_sha256; 1.2: shard
+MANIFEST_FORMAT_MINOR = 3  # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -31,6 +31,9 @@ class ChunkFile(Model):
     path: str  # relative to the output folder, '/'-separated
     bytes: Int
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # partitioned tables: the file's value of each partition column (canonical text; None for the
+    # default partition, which holds nulls and empty strings); those columns are not in the file
+    partition: dict[str, str | None] | None = None
 
 
 class TableOutput(Model):
@@ -39,6 +42,8 @@ class TableOutput(Model):
     planned_bytes: Int
     bytes: Int
     files: list[ChunkFile]
+    partition_by: list[str] | None = None  # Hive-style folders <column>=<value>/
+    sort_by: list[str] | None = None  # row order inside each file (nulls first), then row number
 
 
 class Shard(Model):

@@ -303,7 +303,7 @@ const POW10: [i128; 39] = {
 };
 
 /// units / 10^from as units at scale `to`, rounding half to even (Python's round of a Fraction).
-fn rescale(units: i128, from: u32, to: u32) -> i128 {
+pub(crate) fn rescale(units: i128, from: u32, to: u32) -> i128 {
     if to >= from {
         return units * POW10[(to - from) as usize];
     }
