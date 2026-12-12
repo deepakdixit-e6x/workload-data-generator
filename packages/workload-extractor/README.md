@@ -85,10 +85,30 @@ where one exists.
   step, one statement per table. `run` executes each, and a table that fails (no privilege,
   dropped meanwhile) is counted in the step's note instead of failing the step. The script form
   lists each statement with a numbered file to save its result text as (`ddl/0001.sql`, …), and
-  `finalize` builds `ddl.jsonl` from those files.
-- `SHOW` statements do not parse as queries in sqlglot, so they get a narrower check: exactly
-  `SHOW CREATE TABLE|VIEW|MATERIALIZED VIEW <quoted name>`, with the name re-rendering identically.
-- Spark history comes from the Spark History Server REST API, not SQL.
+  `finalize` builds `ddl.jsonl` from those files. The text is stripped of leading and trailing
+  white space in both forms.
+- An engine with no queryable catalog (Spark) lists tables and columns with metadata commands, one
+  per schema (`SHOW TABLES IN s`, `SHOW VIEWS IN s`) or per table (`DESCRIBE TABLE t`). That is a
+  `PerTable` step with `result="rows"`: every result row of every item, as `{column: value}`, goes
+  to the engine's `per_table_rows` in one call, which returns the step's rows (it can merge items,
+  filter by name patterns, sort). The script form saves each result as JSON Lines
+  (`tables/0001.jsonl`, one object per row, keys = the result's column names) and `finalize` makes
+  the same call. An item that fails is counted in the note, as for DDL.
+- When `list_columns` itself needs the table list (`needs["list_columns"] = "tables"`), discovery
+  takes rounds: `run` executes steps as soon as what they need is known (tables, then columns). In
+  the script form each round is a script; `finalize` on the customer's folder builds `tables.csv`
+  (then `columns.csv`) from the saved results, and `render(discovered=<folder>)` gives the next
+  round. `finalize` rebuilds a per-table step's file from its folder every time it runs.
+- `SHOW` and `DESCRIBE` statements do not parse as queries in sqlglot, so they get narrower checks:
+  exactly `SHOW CREATE TABLE|VIEW|MATERIALIZED VIEW <quoted name>` (`check_show_create`), or
+  exactly `SHOW TABLES IN <quoted schema>`, `SHOW VIEWS IN <quoted schema>`,
+  `DESCRIBE TABLE <quoted name>` (`check_metadata_command`); the name must re-render identically,
+  every part quoted, with no clause, pattern or option after it. Nothing else runs.
+- A step that is not SQL at all (Spark history, from the Spark History Server REST API) is
+  `External`: `run` calls the engine's `run_external` (it may raise `SkipStep`, recorded as
+  skipped, for example when no server URL was given), the script form shows the engine's note,
+  and `finalize` calls `assemble_external` on what the customer saved in the step's folder
+  (`query_history/`).
 - DuckDB keeps no query history: the step is marked unavailable, and plain SQL files or a query log
   are used instead.
 
@@ -187,7 +207,11 @@ one each value came from.
   (`url=`). URLs never carry secrets: passwords and tokens come from environment variables named
   on each engine page. `target` in the manifest is the URL without user info or query string.
 - Steps run through the DB-API cursor (`execute`, `description`, `fetchall`); an engine whose
-  driver differs wraps it.
+  driver differs wraps it (`Engine.adapt_connection` for what callers pass as `connection=`: Spark
+  accepts a `SparkSession`).
+- Options only one engine needs go in `engine_options=` (`Engine.options` lists the names, for
+  example Spark's `{"history_url": ...}`); `run` rejects names the engine does not take. Never
+  secrets.
 - One dependency extra per engine: `workload-extractor[snowflake]`, `[databricks]`, `[trino]`,
   `[starburst-galaxy]`, `[clickhouse]`, `[duckdb]`, `[spark]`.
 - Read-only access is enough. Each engine guide lists the exact privileges.
@@ -202,7 +226,11 @@ one each value came from.
 3. `name_case`, `template_dirs` (to share templates with another engine: own folder first),
    `needs` (what each step needs first), `unavailable` (steps the engine cannot provide, with the
    reason shown to customers), `doc_example`, and `script` if the engine has a better script form
-   than the generic one.
+   than the generic one. An engine without a queryable catalog returns `PerTable(..., result="rows")`
+   for `list_tables` / `list_columns` and implements `per_table_rows`; one with a step that is not
+   SQL returns `External` and implements `run_external` / `assemble_external` (plus `options` if
+   that step needs one); one whose callers pass something other than a DB-API connection
+   implements `adapt_connection`.
 4. Tests in `tests/test_<engine>.py`: rendering, the read-only checks, hostile names, the script
    form. Tests against a live engine are marked `@pytest.mark.engine` and skip unless the
    engine's connection variable is set.
@@ -264,9 +292,10 @@ extract.run(
 ```
 src/workload_extractor/
   extract.py          render(), script(), run(), finalize(), request_for()
-  steps.py            step specs and output contracts, Step, Options
+  steps.py            step specs and output contracts, Step, Options, PerTable, External
   scope.py            table / schema names, include and exclude patterns
-  sqlrender.py        quoting helpers, safe Jinja environment, read-only check, template version
+  sqlrender.py        quoting helpers, safe Jinja environment, read-only, SHOW CREATE and metadata
+                      command checks, template version
   bundle_io.py        CSV / JSON Lines writing and reading, hashes
   engines/
     base.py           engine interface, generic script form
