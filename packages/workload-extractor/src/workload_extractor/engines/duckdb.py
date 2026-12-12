@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from typing import Any
 
-from ..scope import Scope, TableRef
+from ..scope import Scope, TableRef, matches
 from ..sqlrender import Sql
 from ..steps import Options, Step
 from .base import Engine
@@ -63,6 +62,7 @@ class _Row:
 class DuckDB(Engine):
     name = "duckdb"
     dialect = "duckdb"
+    name_case = "ignore"  # DuckDB resolves names ignoring case and keeps the case they were created with
     needs = {**Engine.needs, "ddl": "scope"}  # CREATE statements come from the catalog functions
     unavailable = {
         "query_history": "DuckDB keeps no query history. Send your queries as .sql files instead "
@@ -72,25 +72,30 @@ class DuckDB(Engine):
     # ---- scope -------------------------------------------------------------------------------
     def scope_filter(self, scope: Scope, name_col: str) -> Sql:
         q = self.q
-        c, s, n = q.ident("database_name"), q.ident("schema_name"), q.ident(name_col)
-        cur_c, cur_s = "current_database()", "current_schema()"
+        # names and patterns compare in lower case (name_case "ignore")
+        c, s, n = (f"lower({q.ident(x)})" for x in ("database_name", "schema_name", name_col))
+        cur_c, cur_s = "lower(current_database())", "lower(current_schema())"
+
+        def lit(v: str) -> str:
+            return q.lit(v.lower())
+
         terms = []
         for t in scope.tables:
             terms.append(
-                f"({c} = {q.lit(t.catalog) if t.catalog else cur_c}"
-                f" AND {s} = {q.lit(t.schema) if t.schema else cur_s}"
-                f" AND {n} = {q.lit(t.name)})"
+                f"({c} = {lit(t.catalog) if t.catalog else cur_c}"
+                f" AND {s} = {lit(t.schema) if t.schema else cur_s}"
+                f" AND {n} = {lit(t.name)})"
             )
         for sc in scope.schemas:
-            parts = [f"{c} = {q.lit(sc.catalog) if sc.catalog else cur_c}"]
+            parts = [f"{c} = {lit(sc.catalog) if sc.catalog else cur_c}"]
             if sc.schema is not None:
-                parts.append(f"{s} = {q.lit(sc.schema)}")
+                parts.append(f"{s} = {lit(sc.schema)}")
             terms.append("(" + " AND ".join(parts) + ")")
         out = "(" + " OR ".join(terms) + ")"
         if scope.include:
-            out += " AND (" + " OR ".join(f"{n} GLOB {q.lit(p)}" for p in scope.include) + ")"
+            out += " AND (" + " OR ".join(f"{n} GLOB {lit(p)}" for p in scope.include) + ")"
         if scope.exclude:
-            out += " AND NOT (" + " OR ".join(f"{n} GLOB {q.lit(p)}" for p in scope.exclude) + ")"
+            out += " AND NOT (" + " OR ".join(f"{n} GLOB {lit(p)}" for p in scope.exclude) + ")"
         return Sql(out)
 
     # ---- steps -------------------------------------------------------------------------------
@@ -133,9 +138,11 @@ class DuckDB(Engine):
             cols = []
             for i, entry in enumerate(columns.get(t.key(), [])):
                 name, dtype = entry.column, entry.data_type
-                if opts.stats_columns_include and not any(fnmatchcase(name, p) for p in opts.stats_columns_include):
+                if opts.stats_columns_include and not any(
+                    matches(name, p, self.name_case) for p in opts.stats_columns_include
+                ):
                     continue
-                if any(fnmatchcase(name, p) for p in opts.stats_columns_exclude):
+                if any(matches(name, p, self.name_case) for p in opts.stats_columns_exclude):
                     continue
                 ref = q.ident(name)
                 nested = bool(_NESTED.search(dtype))

@@ -94,8 +94,21 @@ where one exists.
 
 - Table names must be fully qualified (`catalog.schema.table` or the engine's equivalent);
   otherwise the same name in two schemas is ambiguous.
-- The table list is given by the customer, or found by running `list_tables` on a scope first (in
-  option 2 that is two rounds: discovery, then the rest).
+- The table list is given by the customer, or found by running `list_tables` on a scope first.
+  Steps that need the table list (DDL per table, statistics) always use what `list_tables`
+  returned, even when the customer named the tables: it gives each table's kind (table or view)
+  and the name as the engine stores it. In option 2 that is two rounds: discovery, then the rest.
+- Names the customer types follow the engine's case rule, applied once when the request is read
+  (`Engine.name_case`):
+
+  | Rule | Engines | Unquoted name | Quoted name | include/exclude patterns |
+  |---|---|---|---|---|
+  | `upper` | Snowflake | upper-cased | kept as typed | ignore case |
+  | `lower` | Databricks, Starburst Galaxy, Trino | lower-cased | lower-cased | ignore case |
+  | `exact` | ClickHouse | kept as typed | kept as typed | match case |
+  | `ignore` | DuckDB | compared ignoring case | compared ignoring case | ignore case |
+
+  Names returned by `list_tables` are the stored names and are used as they are, always quoted.
 - In option 3 the customer can give only a schema (or several, or a whole catalog) and ask for all
   tables: `run` executes `list_tables` on that scope, then extracts DDL, history and stats for every
   table and view found. Optional include/exclude patterns narrow it (`include=["fct_*", "dim_*"]`,
@@ -184,7 +197,8 @@ one each value came from.
    name; no registry to edit.
 2. Templates in `sql/<engine>/*.sql.j2`, one per SQL step, returning exactly the step's contract
    columns as text (cast in SQL).
-3. `needs` (what each step needs first), `unavailable` (steps the engine cannot provide, with the
+3. `name_case`, `template_dirs` (to share templates with another engine: own folder first),
+   `needs` (what each step needs first), `unavailable` (steps the engine cannot provide, with the
    reason shown to customers), `doc_example`, and `script` if the engine has a better script form
    than the generic one.
 4. Tests in `tests/test_<engine>.py`: rendering, the read-only checks, hostile names, the script

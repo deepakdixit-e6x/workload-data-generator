@@ -74,9 +74,11 @@ def _finalize(value: object) -> object:
     )
 
 
-def environment(engine: str) -> jinja2.Environment:
+def environment(dirs: str | tuple[str, ...]) -> jinja2.Environment:
+    """Templates from sql/<dir> for each dir, the first one found winning."""
+    dirs = (dirs,) if isinstance(dirs, str) else dirs
     return jinja2.Environment(
-        loader=jinja2.FileSystemLoader(SQL_DIR / engine),
+        loader=jinja2.FileSystemLoader([SQL_DIR / d for d in dirs]),
         undefined=jinja2.StrictUndefined,
         finalize=_finalize,
         autoescape=False,
@@ -124,9 +126,15 @@ def check_show_create(sql: str, dialect: str) -> None:
         raise NotReadOnly(f"SHOW CREATE target is not a quoted name: {m.group(2)[:80]!r}")
 
 
-def template_version(engine: str) -> str:
-    """Hash of the engine's template set, recorded in every manifest."""
+def template_version(dirs: str | tuple[str, ...]) -> str:
+    """Hash of the templates an engine uses (the first of each name across its folders),
+    recorded in every manifest."""
+    dirs = (dirs,) if isinstance(dirs, str) else dirs
+    chosen: dict[str, Path] = {}
+    for d in dirs:
+        for f in (SQL_DIR / d).glob("*.sql.j2"):
+            chosen.setdefault(f.name, f)
     h = hashlib.sha256()
-    for f in sorted((SQL_DIR / engine).glob("*.sql.j2")):
-        h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+    for name in sorted(chosen):
+        h.update(name.encode() + b"\0" + chosen[name].read_bytes() + b"\0")
     return h.hexdigest()[:12]

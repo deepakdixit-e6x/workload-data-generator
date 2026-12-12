@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..scope import Scope, TableRef
+from ..scope import NameCase, Scope, TableRef
 from ..sqlrender import Quoter, Sql, check_read_only, check_show_create, environment
 from ..steps import Options, PerTable, Step
 
@@ -26,13 +26,21 @@ class Engine:
     }
     # steps this engine cannot provide, with the reason shown to the customer
     unavailable: dict[str, str] = {}
+    # how names the customer types are matched (see scope.NameCase)
+    name_case: NameCase = "exact"
+    # template folders under sql/, searched in order; default: the engine's own folder. An engine
+    # sharing SQL with another (Starburst Galaxy and Trino) lists its own folder first.
+    template_dirs: tuple[str, ...] = ()
     # the example request shown on the customer docs page (docs/ext/query-engines/<engine>.md)
     doc_example: dict[str, Any] = {"schemas": ["my_schema"]}
     script_language = "sql"  # code fence language of the script form in the docs
 
     def __init__(self) -> None:
         self.q = Quoter(self.dialect)
-        self.env = environment(self.name)
+        self.env = environment(self.templates())
+
+    def templates(self) -> tuple[str, ...]:
+        return self.template_dirs or (self.name,)
 
     # ---- SQL ---------------------------------------------------------------------------------
     def render_template(self, template: str, **ctx: Any) -> Sql:

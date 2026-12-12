@@ -13,7 +13,6 @@ import time
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -146,17 +145,6 @@ def _discovered(folder: Path) -> tuple[list[TableRef], Columns]:
     return tables, dict(columns)
 
 
-def _explicit_tables(scope: Scope) -> list[TableRef] | None:
-    if not scope.tables:
-        return None
-    return [
-        t
-        for t in scope.tables
-        if (not scope.include or any(fnmatchcase(t.name, p) for p in scope.include))
-        and not any(fnmatchcase(t.name, p) for p in scope.exclude)
-    ]
-
-
 def render(
     engine: str,
     *,
@@ -177,12 +165,14 @@ def render(
     folder holding the customer's tables.csv and columns.csv from a first run.
     """
     eng = get_engine(engine)
-    scope = make_scope(eng.dialect, tables, schemas, include, exclude)
+    scope = make_scope(eng.dialect, tables, schemas, include, exclude, eng.name_case)
     opts = _options(stats, stats_values, stats_sample, stats_columns, window)
     if discovered is not None:
         found, cols = _discovered(Path(discovered))
         return _plan(eng, scope, opts, found, cols)
-    return _plan(eng, scope, opts, _explicit_tables(scope), None)
+    # explicit table names are not enough for steps that need the table list: the list also
+    # gives each table's kind (table or view) and its stored name, so those steps wait for it
+    return _plan(eng, scope, opts, None, None)
 
 
 def script(engine: str, steps: list[Step], out_dir: str = "bundle", request: Request | None = None) -> str:
@@ -228,7 +218,7 @@ def run(
 ) -> BundleManifest:
     """Connect, run every step, write the bundle and its manifest into `out_dir`."""
     eng = get_engine(engine)
-    scope = make_scope(eng.dialect, tables, schemas, include, exclude)
+    scope = make_scope(eng.dialect, tables, schemas, include, exclude, eng.name_case)
     opts = _options(stats, stats_values, stats_sample, stats_columns, window)
     request = _request(tables, schemas, include, exclude, opts)
     if (url is None) == (connection is None):
@@ -330,7 +320,9 @@ def finalize(engine: str, out_dir: str | Path, request: Request) -> BundleManife
         {"include": request.stats_columns_include, "exclude": request.stats_columns_exclude},
         None,
     )
-    scope = make_scope(eng.dialect, request.tables or None, request.schemas or None, request.include, request.exclude)
+    scope = make_scope(
+        eng.dialect, request.tables or None, request.schemas or None, request.include, request.exclude, eng.name_case
+    )
     tabs, cols = _discovered(out)
     results = {}
     for st in _plan(eng, scope, opts, tabs, cols):
@@ -385,7 +377,7 @@ def _write_manifest(
         engine=eng.name,
         engine_version=c.engine_version if c else None,
         extractor_version=__version__,
-        template_version=template_version(eng.name),
+        template_version=template_version(eng.templates()),
         extraction_started_at=started,
         extraction_finished_at=datetime.now(UTC),
         target=target or (c.current_catalog if c else None),

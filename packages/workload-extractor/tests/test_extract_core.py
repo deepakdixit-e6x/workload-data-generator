@@ -148,3 +148,48 @@ def test_show_create_covers_every_object_kind():
     eng = DuckDB()
     for kind in get_args(ObjectKind):
         check_show_create(eng.show_create(TableRef("c", "s", "t", kind)), eng.dialect)
+
+
+@pytest.mark.parametrize(
+    ("case", "text", "expected"),
+    [
+        ("upper", 'db.Sales."MixedCase"', ("DB", "SALES", "MixedCase")),
+        ("lower", 'Cat."Sch".TBL', ("cat", "sch", "tbl")),
+        ("exact", 'Db."We""ird".Tbl', ("Db", 'We"ird', "Tbl")),
+        ("ignore", "Main.Orders", (None, "Main", "Orders")),
+    ],
+)
+def test_name_case_rules(case, text, expected):
+    from workload_extractor.scope import parse_table
+
+    t = parse_table(text, "snowflake" if case == "upper" else "duckdb", case)
+    assert (t.catalog, t.schema, t.name) == expected
+
+
+def test_pattern_matching_follows_case_rule():
+    from workload_extractor.scope import matches
+
+    assert matches("FCT_SALES", "fct_*", "upper") and matches("fct_sales", "FCT_*", "lower")
+    assert matches("Orders", "ord*", "ignore")
+    assert not matches("Orders", "ord*", "exact") and matches("Orders", "Ord*", "exact")
+
+
+def test_shared_template_folders(tmp_path, monkeypatch):
+    from workload_extractor import sqlrender
+
+    for d, files in {
+        "own": {"a.sql.j2": "SELECT 1 AS own"},
+        "shared": {"a.sql.j2": "SELECT 2", "b.sql.j2": "SELECT 3"},
+    }.items():
+        (tmp_path / d).mkdir()
+        for name, text in files.items():
+            (tmp_path / d / name).write_text(text)
+    monkeypatch.setattr(sqlrender, "SQL_DIR", tmp_path)
+    env = sqlrender.environment(("own", "shared"))
+    assert env.get_template("a.sql.j2").render() == "SELECT 1 AS own"
+    assert env.get_template("b.sql.j2").render() == "SELECT 3"
+    v = sqlrender.template_version(("own", "shared"))
+    (tmp_path / "shared" / "a.sql.j2").write_text("SELECT 99")  # shadowed: does not change the version
+    assert sqlrender.template_version(("own", "shared")) == v
+    (tmp_path / "shared" / "b.sql.j2").write_text("SELECT 4")
+    assert sqlrender.template_version(("own", "shared")) != v
