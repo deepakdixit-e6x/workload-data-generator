@@ -1,0 +1,8 @@
+{#- context: the engine's own clock (UTC), version and session. One row. -#}
+SELECT
+    TO_VARCHAR(CONVERT_TIMEZONE('UTC', CURRENT_TIMESTAMP()), 'YYYY-MM-DD HH24:MI:SS.FF3 TZH:TZM') AS "server_time",
+    CURRENT_VERSION() AS "engine_version",
+    CURRENT_USER() AS "current_user",
+    CURRENT_ROLE() AS "current_role",
+    CURRENT_DATABASE() AS "current_catalog",
+    CURRENT_SCHEMA() AS "current_schema"

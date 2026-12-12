@@ -1,0 +1,8 @@
+{#- ddl, script form: CREATE statements from GET_DDL for every table and view in one query (VIEW also covers materialized views).
+GET_DDL takes the quoted object name as a string constant, so every table is its own SELECT. -#}
+SELECT * FROM (
+{% for t in tables %}
+    {% if not loop.first %}UNION ALL {% endif %}SELECT {{ t.cat }} AS "catalog", {{ t.sch }} AS "schema", {{ t.name }} AS "name", {{ t.kind }} AS "kind", GET_DDL({{ t.object_type }}, {{ t.object_name }}) AS "sql"
+{% endfor %}
+)
+ORDER BY "catalog", "schema", "name"

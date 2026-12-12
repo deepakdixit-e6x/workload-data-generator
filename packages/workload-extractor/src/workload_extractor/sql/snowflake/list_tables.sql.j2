@@ -1,0 +1,13 @@
+{#- list_tables: tables and views in scope, from each database's INFORMATION_SCHEMA. Temporary tables are left out. -#}
+SELECT * FROM (
+{% for s in sources %}
+    {% if not loop.first %}UNION {% endif %}SELECT
+        TABLE_CATALOG AS "catalog",
+        TABLE_SCHEMA AS "schema",
+        TABLE_NAME AS "name",
+        CASE TABLE_TYPE WHEN 'VIEW' THEN 'view' WHEN 'MATERIALIZED VIEW' THEN 'materialized_view' ELSE 'table' END AS "kind"
+    FROM {{ s.info }}.TABLES
+    WHERE TABLE_TYPE IN ('BASE TABLE', 'EXTERNAL TABLE', 'VIEW', 'MATERIALIZED VIEW') AND {{ s.filter }}
+{% endfor %}
+)
+ORDER BY "catalog", "schema", "name"

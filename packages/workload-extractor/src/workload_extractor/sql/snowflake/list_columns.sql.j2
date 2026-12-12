@@ -1,0 +1,23 @@
+{#- list_columns: columns of the tables and views in scope, in table order. data_type adds length,
+precision and scale to INFORMATION_SCHEMA's type name (TEXT -> VARCHAR(n), NUMBER -> NUMBER(p,s));
+other types keep their name (TIMESTAMP_NTZ, VARIANT, ...). -#}
+SELECT "catalog", "schema", "table", "column", "ordinal", "data_type", "nullable" FROM (
+{% for s in sources %}
+    {% if not loop.first %}UNION {% endif %}SELECT
+        TABLE_CATALOG AS "catalog",
+        TABLE_SCHEMA AS "schema",
+        TABLE_NAME AS "table",
+        COLUMN_NAME AS "column",
+        CAST(ORDINAL_POSITION AS VARCHAR) AS "ordinal",
+        COALESCE(CASE
+            WHEN DATA_TYPE = 'NUMBER' THEN 'NUMBER(' || NUMERIC_PRECISION || ',' || NUMERIC_SCALE || ')'
+            WHEN DATA_TYPE = 'TEXT' THEN 'VARCHAR(' || CHARACTER_MAXIMUM_LENGTH || ')'
+            WHEN DATA_TYPE = 'BINARY' THEN 'BINARY(' || CHARACTER_MAXIMUM_LENGTH || ')'
+        END, DATA_TYPE) AS "data_type",
+        CASE WHEN IS_NULLABLE = 'YES' THEN 'true' ELSE 'false' END AS "nullable",
+        ORDINAL_POSITION AS "position"
+    FROM {{ s.info }}.COLUMNS
+    WHERE {{ s.filter }}
+{% endfor %}
+)
+ORDER BY "catalog", "schema", "table", "position"
