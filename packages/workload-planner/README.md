@@ -41,7 +41,24 @@ Bad arguments raise `ValueError`; a workload no plan can be made for raises `Pla
   does not parse (for example cut off by the engine) is reported and skipped. Each is counted in
   `diagnostics`.
 - A bundle without history plans from the DDL alone; `diagnostics` says why there was none.
-- Not used yet: run counts and result row counts.
+
+### What the history adds
+
+- **Run counts weigh literals.** A literal counts once per query times the query's runs, so values
+  of often-run queries get more of the data. `literal_registry` then shows `runs` instead of
+  `queries`, and the generator rule says "by query runs".
+- **Query shapes group into templates.** History queries with the same shape (template) in the
+  same session catalog and schema, differing only in literals, form one template in
+  `queries.templates` (variants, total runs, tables). Every variant's literals feed the data; only
+  the `witness_variants` most-run variants (default 3) get witness rows and appear in
+  `queries.items`. The rest are counted as `not_witnessed` in `queries.summary`, and `verify` does
+  not run them. A history of 10,000 variants of one query plans in a few seconds.
+- **Observed numbers are recorded as targets.** For each witnessed history query and each template,
+  `observed` gives what the engine reported for its runs: `result_rows`, `rows_scanned`,
+  `bytes_scanned`, `duration_ms`, each as `runs` reporting it, `min`, `max` and exact `mean`. They
+  are the customer's numbers at the customer's size. Nothing enforces them yet: matching result
+  sizes needs the L1/L2 solver.
+- Plain SQL is never grouped and carries no `runs` or `observed` (plan format 0.3).
 
 ### Table names
 
@@ -74,5 +91,5 @@ Bad arguments raise `ValueError`; a workload no plan can be made for raises `Pla
 
 ## Not yet
 
-Weighing by run counts, result row counts, per-template instances,
-views, separate profile, Pydantic models for the plan, L1/L2 solver, phase-2 statistics.
+Enforcing observed result sizes (L1/L2 solver), one analysis per template instead of per variant,
+views, separate profile, Pydantic models for the plan, phase-2 statistics.

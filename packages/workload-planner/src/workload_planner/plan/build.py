@@ -26,8 +26,9 @@ from .sizing import SF_UNIT, Sizer, default_reference_rows, solve_growth
 from .witness import WitnessPlanner
 
 GENERATOR_VERSION = "0.1.0-proto"
-PLAN_FORMAT = "workload-data-generator.plan/0.2"  # 0.2: optional tables[].location
+PLAN_FORMAT = "workload-data-generator.plan/0.3"  # 0.2: tables[].location; 0.3: queries runs, observed, templates
 DEFAULT_CHUNK_BYTES = 128 * 2**20
+DEFAULT_WITNESS_VARIANTS = 3
 
 
 @dataclass
@@ -51,6 +52,11 @@ class PlanInputs:
     ddl_locations: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
     # (catalog, schema) a workload_files entry ran in (query history session), to resolve its tables
     sessions: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
+    # history entries: how often each ran, and what the engine reported for those runs:
+    # {metric: (runs reporting it, min, max, total)}
+    runs: dict[str, int] = field(default_factory=dict)
+    observed: dict[str, dict[str, tuple[int, int, int, int]]] = field(default_factory=dict)
+    witness_variants: int = DEFAULT_WITNESS_VARIANTS  # history queries given witness rows per template
 
 
 class PlanningError(Exception):
@@ -125,6 +131,62 @@ def _history_reading_schema(analyses: list, history: frozenset[str], diags: Diag
     return kept
 
 
+def _observed_json(obs: dict[str, tuple[int, int, int, int]]) -> dict[str, Any]:
+    return {m: {"runs": n, "min": lo, "max": hi, "mean": Fraction(total, n)} for m, (n, lo, hi, total) in obs.items()}
+
+
+def _merge_observed(items: list[dict[str, tuple[int, int, int, int]]]) -> dict[str, tuple[int, int, int, int]]:
+    out: dict[str, tuple[int, int, int, int]] = {}
+    for obs in items:
+        for m, (n, lo, hi, total) in obs.items():
+            if m in out:
+                n0, lo0, hi0, t0 = out[m]
+                out[m] = (n0 + n, min(lo0, lo), max(hi0, hi), t0 + total)
+            else:
+                out[m] = (n, lo, hi, total)
+    return {m: out[m] for m in sorted(out)}
+
+
+def _templates(analyses: list, inp: PlanInputs, diags: Diagnostics) -> tuple[list, list[dict[str, Any]], int]:
+    """Group history queries by template and session: the same query shape with other literals.
+
+    Returns the queries that get witness rows (every plain SQL query; per history template, the
+    `witness_variants` most-run variants), the template list for plan.json, and how many history
+    queries get no witness rows."""
+    groups: dict[tuple[str, tuple[str | None, str | None]], list] = {}
+    for qa in analyses:
+        if qa.source in inp.history:
+            groups.setdefault((qa.template, inp.sessions.get(qa.source, (None, None))), []).append(qa)
+    chosen: set[str] = set()
+    out = []
+    for (template, (cat, sch)), variants in groups.items():
+        ranked = sorted(variants, key=lambda qa: (-qa.runs, qa.id))
+        picked = ranked[: inp.witness_variants]
+        chosen |= {qa.id for qa in picked}
+        observed = _merge_observed([inp.observed.get(qa.source, {}) for qa in variants])
+        out.append(
+            {
+                "template": template,
+                **({"session": {"catalog": cat, "schema": sch}} if cat or sch else {}),
+                "tables": ranked[0].tables,
+                "queries": len(variants),
+                "runs": sum(qa.runs for qa in variants),
+                "witnessed": sorted(qa.id for qa in picked),
+                **({"observed": _observed_json(observed)} if observed else {}),
+            }
+        )
+    out.sort(key=lambda t: (-t["runs"], t["template"], json.dumps(t.get("session"), sort_keys=True)))
+    witnessed = [qa for qa in analyses if qa.source not in inp.history or qa.id in chosen]
+    skipped = len(analyses) - len(witnessed)
+    if groups:
+        diags.info(
+            "workload.history_templates",
+            f"{sum(len(v) for v in groups.values())} history queries have {len(groups)} templates; "
+            f"{skipped} less-run variants get no witness rows (at most {inp.witness_variants} per template)",
+        )
+    return witnessed, out, skipped
+
+
 def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, Any]]:
     diags = Diagnostics()
     for code, message in inp.notes:
@@ -143,6 +205,8 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     statements = history_queries_only(split_workload(inp.workload_files, inp.dialect, diags), inp.history, diags)
     analyses = analyze_workload(statements, schema, inp.dialect, diags, inp.sessions)
     analyses = _history_reading_schema(analyses, inp.history, diags)
+    for qa in analyses:
+        qa.runs = inp.runs.get(qa.source, 1)
     rels, groups = build_relationships(schema, analyses, inp.name_rules, diags, inp.counts)
     usage = set().union(*(qa.usage for qa in analyses)) if analyses else set()
     classes = classify_tables(schema, rels, usage, inp.counts, inp.fixed_tables, inp.overrides, inp.name_rules)
@@ -213,7 +277,8 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
 
     topo = topo_order(schema, rels)
     witness_planner = WitnessPlanner(schema, plans, rels, rows, keys, group_sizes, topo)
-    statuses = witness_planner.run(analyses)
+    witnessed, templates_json, not_witnessed = _templates(analyses, inp, diags)
+    statuses = witness_planner.run(witnessed)
 
     fingerprint_input = {
         "generator_version": GENERATOR_VERSION,
@@ -230,6 +295,8 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         # where tables live and where history queries ran change resolution; absent for plain SQL
         **({"ddl_locations": dict(sorted(inp.ddl_locations.items()))} if inp.ddl_locations else {}),
         **({"sessions": dict(sorted(inp.sessions.items()))} if inp.sessions else {}),
+        **({"runs": dict(sorted(inp.runs.items()))} if inp.runs else {}),
+        **({"witness_variants": inp.witness_variants} if inp.history else {}),
     }
     config_fp = hashlib.sha256(canonical_json(fingerprint_input).encode()).hexdigest()
 
@@ -283,15 +350,16 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
             }
         )
 
+    count_key = "runs" if reg.by_runs else "queries"  # weighted by query runs, or one per query
     literal_json = {}
     for t, c in sorted(reg.values):
         ctype = schema.tables[t].column(c).type
         literal_json[f"{t}.{c}"] = [
-            {"value": render_literal(v, ctype), "queries": n, "ops": sorted(reg.ops[(t, c)][v])}
+            {"value": render_literal(v, ctype), count_key: n, "ops": sorted(reg.ops[(t, c)][v])}
             for v, n in reg.literal_list((t, c))
         ]
     pattern_json = {
-        f"{t}.{c}": [{"pattern": p, "queries": n} for p, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))]
+        f"{t}.{c}": [{"pattern": p, count_key: n} for p, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))]
         for (t, c), cnt in sorted(reg.patterns.items())
     }
 
@@ -304,6 +372,8 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     status_counts: dict[str, int] = {}
     for s in statuses:
         status_counts[s.status] = status_counts.get(s.status, 0) + 1
+    if not_witnessed:
+        status_counts["not_witnessed"] = not_witnessed
 
     target = inp.target_bytes
     plan: dict[str, Any] = {
@@ -369,9 +439,12 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
                     "witness_rows": s.witness_rows,
                     **({"risks": s.risks} if s.risks else {}),
                     **({"notes": s.notes} if s.notes else {}),
+                    **({"runs": inp.runs.get(s.source, 1)} if s.source in inp.history else {}),
+                    **({"observed": _observed_json(inp.observed[s.source])} if inp.observed.get(s.source) else {}),
                 }
                 for s in statuses
             ],
+            **({"templates": templates_json} if templates_json else {}),
         },
         "witnesses": witness_json,
         "diagnostics": diags.items,

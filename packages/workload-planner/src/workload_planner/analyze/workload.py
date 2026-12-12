@@ -62,6 +62,7 @@ class QueryAnalysis:
     usage: set[tuple[str, str, str]] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
     ambiguous: bool = False  # a table reference fits several tables
+    runs: int = 1  # how often the query ran (query history); weighs its literals
 
     def note(self, text: str) -> None:
         if text not in self.notes:

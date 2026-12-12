@@ -61,9 +61,13 @@ class LiteralRegistry:
     bounds: dict[tuple[str, str], list[Any]] = field(default_factory=lambda: defaultdict(list))
     years: dict[tuple[str, str], set[int]] = field(default_factory=lambda: defaultdict(set))
 
+    by_runs: bool = False  # counts are weighted by how often each query ran
+
     @classmethod
     def build(cls, analyses) -> LiteralRegistry:
+        """Count each literal once per query, times the query's runs."""
         reg = cls()
+        reg.by_runs = any(qa.runs != 1 for qa in analyses)
         for qa in analyses:
             seen_values: set = set()
             seen_patterns: set = set()
@@ -72,12 +76,12 @@ class LiteralRegistry:
                 if op in ("eq", "in", "ne"):
                     reg.ops[key][v].add(op)
                     if (key, v) not in seen_values:
-                        reg.values[key][v] += 1
+                        reg.values[key][v] += qa.runs
                         seen_values.add((key, v))
                 elif op in ("like", "not_like", "prefix"):
                     p = v if op != "prefix" else v + "%"
                     if (key, p) not in seen_patterns and op != "not_like":
-                        reg.patterns[key][p] += 1
+                        reg.patterns[key][p] += qa.runs
                         seen_patterns.add((key, p))
                 elif op == "year":
                     reg.years[key].add(v)
@@ -286,7 +290,8 @@ def build_column_plans(
                     entries = [{"value": v, "weight": LITERAL_WEIGHT * n / total} for v, n in lits]
                     entries += [{"pattern": p, "weight": LITERAL_WEIGHT * n / total} for p, n in pats]
                     gen = {"kind": "mixture", "entries": entries, "background": gen}
-                    rules.append("workload literals mixed in (total weight 1/2, by query count)")
+                    by = "by query runs" if reg.by_runs else "by query count"
+                    rules.append(f"workload literals mixed in (total weight 1/2, {by})")
             if key in group_of:
                 gen = dict(gen)
                 gen["domain_group"] = group_of[key]

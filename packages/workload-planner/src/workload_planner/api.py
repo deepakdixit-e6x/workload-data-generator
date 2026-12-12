@@ -21,7 +21,15 @@ from typing import Any
 
 from .adapters.plain_sql import split_workload
 from .analyze.model import Diagnostics
-from .plan.build import DEFAULT_CHUNK_BYTES, PlanInputs, PlanningError, build_plan, history_queries_only, jsonable
+from .plan.build import (
+    DEFAULT_CHUNK_BYTES,
+    DEFAULT_WITNESS_VARIANTS,
+    PlanInputs,
+    PlanningError,
+    build_plan,
+    history_queries_only,
+    jsonable,
+)
 from .plan.report import render_report
 from .workload import Workload
 
@@ -118,19 +126,23 @@ def plan(
     overrides: Mapping[str, Mapping[str, Any]] | None = None,
     name_rules: bool = True,
     chunk_size: int | str = DEFAULT_CHUNK_BYTES,
+    witness_variants: int = DEFAULT_WITNESS_VARIANTS,
 ) -> PlanResult:
     """Plan synthetic data for the workload.
 
     Give the target as `size` (bytes of canonical CSV, e.g. "10GB") or `scale_factor` (1 = 1 GB),
     or give `row_counts` alone for exact counts. `overrides`: {"table": {"class": "fact" |
     "dimension" | "fixed" | "calendar", "alpha": "1/2"}}. `name_rules=False` turns off meaning
-    inferred from column and table names. Raises ValueError for bad arguments and PlanningError
-    (with `.diags`) when no plan can be made.
+    inferred from column and table names. History queries of the same shape (template) with other
+    literals are grouped: the `witness_variants` most-run ones get witness rows. Raises ValueError
+    for bad arguments and PlanningError (with `.diags`) when no plan can be made.
     """
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**64:
         raise ValueError("seed must be an unsigned 64-bit integer")
     if size is not None and scale_factor is not None:
         raise ValueError("give size or scale_factor, not both")
+    if isinstance(witness_variants, bool) or not isinstance(witness_variants, int) or witness_variants < 1:
+        raise ValueError("witness_variants must be a positive integer")
     counts, fixed = _row_counts(row_counts or {})
     if size is None and scale_factor is None and not counts:
         raise ValueError("give size or scale_factor, or row_counts for exact counts")
@@ -152,6 +164,13 @@ def plan(
         notes=workload.notes,
         ddl_locations={src: (cat, sch) for src, cat, sch in workload.ddl_locations},
         sessions=workload.sessions(),
+        runs={q.id: q.runs for q in workload.queries if q.from_history},
+        observed={
+            q.id: {o.metric: (o.count, o.min, o.max, o.total) for o in q.observed}
+            for q in workload.queries
+            if q.observed
+        },
+        witness_variants=witness_variants,
     )
     result, diags, _ = build_plan(inputs)
     return PlanResult(jsonable(result), diags.items)
