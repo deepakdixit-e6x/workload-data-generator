@@ -9,7 +9,7 @@ The plan's fields are defined by the models in `packages/workload-models/src/wor
 for the data.
 
 Status: frozen with plan format 1.0; plan format 1.1 adds nested values (4.7, 6.1) and changes
-nothing else. A change to anything here changes generated data: it needs a new generator version
+nothing else; 1.2 adds result-size reports to the query templates and changes nothing here. A change to anything here changes generated data: it needs a new generator version
 and new known-answer vectors.
 
 ## 1. Notation

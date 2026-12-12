@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.plan/1.1",
+ "$comment": "workload-data-generator.plan/1.2",
  "$defs": {
   "Binary": {
    "additionalProperties": false,
@@ -281,6 +281,35 @@
     "complex"
    ],
    "title": "CanonicalCsv",
+   "type": "object"
+  },
+  "Cardinality": {
+   "additionalProperties": false,
+   "properties": {
+    "result_rows": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ResultRows"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "rows_scanned": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/RowsScanned"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "title": "Cardinality",
    "type": "object"
   },
   "CellRef": {
@@ -2093,6 +2122,17 @@
      "title": "Items",
      "type": "array"
     },
+    "solver": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/SolverSummary"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "summary": {
      "additionalProperties": {
       "anyOf": [
@@ -2354,6 +2394,114 @@
    "title": "Relationship",
    "type": "object"
   },
+  "ResultRows": {
+   "additionalProperties": false,
+   "description": "Result rows of a history template (L1): the customer's mean, and at the planned size the\ntarget (customer selectivity on the root table times its planned rows) and the solver's\nestimate. `status`: solved (estimate within 10% of the target), compromise (conflicting or\nunreachable targets), not_modeled (`reason` says why).",
+   "properties": {
+    "customer_rows": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Customer Rows",
+     "type": "string"
+    },
+    "estimate_rows": {
+     "anyOf": [
+      {
+       "description": "exact number p/q",
+       "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Estimate Rows"
+    },
+    "queries": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Queries"
+    },
+    "reason": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Reason"
+    },
+    "root": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Root"
+    },
+    "status": {
+     "enum": [
+      "solved",
+      "compromise",
+      "not_modeled"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "target_rows": {
+     "anyOf": [
+      {
+       "description": "exact number p/q",
+       "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Target Rows"
+    },
+    "target_selectivity": {
+     "anyOf": [
+      {
+       "description": "exact number p/q",
+       "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Target Selectivity"
+    }
+   },
+   "required": [
+    "status",
+    "customer_rows"
+   ],
+   "title": "ResultRows",
+   "type": "object"
+  },
   "RowCount": {
    "additionalProperties": false,
    "properties": {
@@ -2384,6 +2532,43 @@
     "mode"
    ],
    "title": "RowCount",
+   "type": "object"
+  },
+  "RowsScanned": {
+   "additionalProperties": false,
+   "description": "Rows scanned of a history template (L2), scaled like result rows; reported, not solved:\ngenerated files have no pruning layout, so the estimate is every row of the template's tables.",
+   "properties": {
+    "customer_rows": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Customer Rows",
+     "type": "string"
+    },
+    "estimate_rows": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Estimate Rows",
+     "type": "string"
+    },
+    "status": {
+     "const": "report_only",
+     "title": "Status",
+     "type": "string"
+    },
+    "target_rows": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Target Rows",
+     "type": "string"
+    }
+   },
+   "required": [
+    "status",
+    "customer_rows",
+    "target_rows",
+    "estimate_rows"
+   ],
+   "title": "RowsScanned",
    "type": "object"
   },
   "Session": {
@@ -2547,6 +2732,70 @@
     "chunk_target_bytes"
    ],
    "title": "Sizing",
+   "type": "object"
+  },
+  "SolverSummary": {
+   "additionalProperties": false,
+   "properties": {
+    "columns_changed": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Columns Changed",
+     "type": "array"
+    },
+    "constraints": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Constraints"
+    },
+    "method": {
+     "title": "Method",
+     "type": "string"
+    },
+    "sweeps": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Sweeps"
+    },
+    "variables": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Variables"
+    }
+   },
+   "required": [
+    "method",
+    "sweeps",
+    "constraints",
+    "variables",
+    "columns_changed"
+   ],
+   "title": "SolverSummary",
    "type": "object"
   },
   "String": {
@@ -2950,6 +3199,17 @@
   "Template": {
    "additionalProperties": false,
    "properties": {
+    "cardinality": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Cardinality"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "observed": {
      "anyOf": [
       {

@@ -495,6 +495,18 @@ regions with a linear program, following Hydra (see "Origin and motivation").
 OR-heavy, LIKE-heavy, UDF, and correlated subquery predicates are approximated
 and flagged.
 
+Implemented (plan format 1.2, `plan/solver.py`, decision 0002): queries whose
+result is their qualifying rows, joined along generated foreign keys from one
+root table, are modeled; targets are selectivities on the root's customer row
+count. The solver sets literal weights and the upper bounds of uniform domains
+(range coverage); join fan-out is fixed by uniform foreign keys. Each template
+in `plan.json` reports its target, estimate and status (solved, compromise,
+not_modeled with a reason); `verify_data` adds actual rows and the median
+absolute log-ratio error. Rows scanned (L2) are reported only: generated files
+have no pruning layout. Region LPs for jointly constrained ranges are not
+implemented yet. The acceptance threshold stays open; the error is reported
+and does not fail verification.
+
 ## Determinism contract
 
 - Same `plan.json` + seed → identical logical values: row-indexed values,
@@ -514,7 +526,8 @@ and flagged.
   which plans and manifests record next to it: generator and name-rule
   versions, dialect, DDL, workload, resolved row counts, overrides, options,
   size target (bytes or scale factor), chunk size, table locations, sessions,
-  run counts, witness variants and column statistics.
+  run counts, witness variants, column statistics and, when they drive the
+  result-size solver, observed result rows.
 
 ## Execution and performance
 

@@ -64,6 +64,7 @@ class QueryAnalysis:
     ambiguous: bool = False  # a table reference fits several tables
     runs: int = 1  # how often the query ran (query history); weighs its literals
     full_scan: bool = False  # reads every row of one table: no filter, join, limit or sample
+    row_query: bool = False  # returns its filtered, inner-joined rows: result rows = qualifying rows
     views: list[str] = field(default_factory=list)  # views inlined, in order of first use
 
     def note(self, text: str) -> None:
@@ -687,6 +688,7 @@ def analyze_workload(
             diags.warn("workload.view_cycle", f"{qid}: {e}")
             continue
         qa.full_scan = is_full_scan(stmt)
+        qa.row_query = is_row_query(stmt)
         try:
             bound = bind_tables(inline_ctes(stmt).copy(), schema, session, qa)
             if qa.ambiguous:
@@ -700,3 +702,25 @@ def analyze_workload(
             continue
         _Analyzer(qa, schema, scopes).run()
     return out
+
+
+def is_row_query(stmt: exp.Expression) -> bool:
+    """A SELECT whose result rows are the rows of its tables that pass its filters and inner
+    joins: no aggregate, window, GROUP BY, HAVING, DISTINCT, LIMIT, OFFSET, FETCH, QUALIFY, outer
+    join, subquery, CTE, set operation, sample or row-making function (UNNEST, EXPLODE, LATERAL)."""
+    if not isinstance(stmt, exp.Select) or stmt.args.get("with_"):
+        return False
+    shaping = ("group", "having", "distinct", "limit", "offset", "fetch", "qualify", "laterals")
+    if any(stmt.args.get(k) for k in shaping):
+        return False
+    for j in stmt.args.get("joins") or []:
+        if j.args.get("side") or (j.args.get("kind") or "").upper() not in ("", "INNER", "CROSS"):
+            return False
+        if not isinstance(j.this, exp.Table):
+            return False
+    if not isinstance(stmt.args.get("from_"), exp.From) or not isinstance(stmt.args["from_"].this, exp.Table):
+        return False
+    bad = (exp.AggFunc, exp.Window, exp.Subquery, exp.TableSample, exp.Unnest, exp.Explode, exp.Lateral)
+    if any(True for _ in stmt.find_all(*bad)):
+        return False
+    return not any(isinstance(s, exp.Select) and s is not stmt for s in stmt.find_all(exp.Select))
