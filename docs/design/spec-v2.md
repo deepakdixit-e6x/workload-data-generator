@@ -501,6 +501,11 @@ and flagged.
   range at any SF can still be generated directly without generating earlier rows.
 - Configuration is normalized (sorted keys, explicit defaults, exact numbers)
   and fingerprinted; whitespace and key order do not affect the fingerprint.
+  The fingerprint covers every input that changes the data except the seed,
+  which plans and manifests record next to it: generator and name-rule
+  versions, dialect, DDL, workload, resolved row counts, overrides, options,
+  size target (bytes or scale factor), chunk size, table locations, sessions,
+  run counts, witness variants and column statistics.
 
 ## Execution and performance
 
