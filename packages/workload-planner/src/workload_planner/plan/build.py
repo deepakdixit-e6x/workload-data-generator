@@ -380,6 +380,12 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         },
         "overrides": inp.overrides,
         "options": {"name_rules": inp.name_rules},
+        # the size target and chunking change row counts and files (the seed is recorded apart)
+        "target": {
+            "bytes": inp.target_bytes,
+            "scale_factor": inp.scale_factor,
+        },
+        "chunk_bytes": inp.chunk_bytes,
         # where tables live and where history queries ran change resolution; absent for plain SQL
         **({"ddl_locations": dict(sorted(inp.ddl_locations.items()))} if inp.ddl_locations else {}),
         **({"sessions": dict(sorted(inp.sessions.items()))} if inp.sessions else {}),

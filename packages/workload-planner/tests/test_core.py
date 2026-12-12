@@ -272,3 +272,19 @@ def test_calendar_columns_are_never_null(tmp_path):
         if g.value("date_dim", r, "d_year") == 2001 and g.value("date_dim", r, "d_moy") == 1
     }
     assert len(seqs) == 1
+
+
+def test_config_fingerprint_covers_size_and_chunking(tmp_path):
+    """Two plans that give different data must not share a config fingerprint."""
+    ddl = tmp_path / "ddl.sql"
+    ddl.write_text("CREATE TABLE t (id INTEGER PRIMARY KEY, v VARCHAR);")
+    w = Workload.from_sql("duckdb", [ddl], [])
+    fps = {
+        plan(w, seed=1, size="1MB").plan["config_fingerprint"],
+        plan(w, seed=1, size="2MB").plan["config_fingerprint"],
+        plan(w, seed=1, scale_factor=1).plan["config_fingerprint"],
+        plan(w, seed=1, scale_factor=2).plan["config_fingerprint"],
+        plan(w, seed=1, size="1MB", chunk_size="64KB").plan["config_fingerprint"],
+    }
+    assert len(fps) == 5
+    assert plan(w, seed=1, size="1MB").plan["config_fingerprint"] in fps  # stable
