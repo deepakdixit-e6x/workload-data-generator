@@ -1,0 +1,20 @@
+[project]
+name = "workload-extractor"
+version = "0.1.0"
+description = "Extracts DDL, query history and column statistics from supported query engines into a bundle"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["workload-models"]  # connectors come per engine, as extras
+
+[project.optional-dependencies]
+duckdb = ["duckdb>=1.1"]
+snowflake = ["snowflake-connector-python>=3.12"]
+databricks = ["databricks-sql-connector>=3.4"]
+trino = ["trino>=0.330"]
+starburst-galaxy = ["trino>=0.330"]
+clickhouse = ["clickhouse-connect>=0.8"]
+spark = []  # history via Spark History Server REST (stdlib); DDL via spark-sql / pyspark on the cluster
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"

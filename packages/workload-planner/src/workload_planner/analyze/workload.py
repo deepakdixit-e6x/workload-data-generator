@@ -1,0 +1,590 @@
+"""Workload analysis: resolve every predicate and join to base-table columns.
+
+Each query becomes a QueryAnalysis holding:
+- table instances (one per base-table alias per scope),
+- equalities between instance columns (joins, semi-joins, correlations),
+- single-column predicates usable for witness rows,
+- literal observations for the literal registry,
+- column usage (grouped, aggregated, filtered, joined, cast),
+- notes on anything only approximated.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlglot import exp
+from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import Scope, traverse_scope
+
+from ..normalize.constfold import NULL, NotConst, coerce, evaluate
+from .model import Diagnostics, Schema
+
+
+@dataclass(frozen=True)
+class Cell:
+    inst: int
+    col: str
+
+
+@dataclass
+class Instance:
+    id: int
+    table: str
+    alias: str
+    scope: int
+    negated: bool
+
+
+@dataclass
+class Pred:
+    cell: Cell
+    op: str  # eq ne lt le gt ge in like not_like is_null not_null prefix prefix_in year_in
+    value: Any = None
+
+
+@dataclass
+class QueryAnalysis:
+    id: str
+    source: str
+    sql: str
+    template: str
+    ok: bool = True
+    instances: list[Instance] = field(default_factory=list)
+    equalities: list[tuple[Cell, Cell]] = field(default_factory=list)
+    join_pairs: list[tuple[str, str, str, str]] = field(default_factory=list)
+    preds: list[Pred] = field(default_factory=list)
+    col_cmps: list[tuple[Cell, str, Cell]] = field(default_factory=list)  # a op b between columns
+    literals: list[tuple[str, str, str, Any]] = field(default_factory=list)
+    usage: set[tuple[str, str, str]] = field(default_factory=set)
+    notes: list[str] = field(default_factory=list)
+
+    def note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def instance(self, inst_id: int) -> Instance:
+        return self.instances[inst_id]
+
+    @property
+    def tables(self) -> list[str]:
+        return sorted({i.table for i in self.instances})
+
+
+_CMP = {exp.EQ: "eq", exp.NEQ: "ne", exp.LT: "lt", exp.LTE: "le", exp.GT: "gt", exp.GTE: "ge"}
+_FLIP = {"eq": "eq", "ne": "ne", "lt": "gt", "le": "ge", "gt": "lt", "ge": "le"}
+
+
+def template_id(stmt: exp.Expression, dialect: str) -> str:
+    t = stmt.copy()
+    for lit in list(t.find_all(exp.Literal)):
+        lit.replace(exp.Placeholder())
+    return hashlib.sha256(t.sql(dialect).encode()).hexdigest()[:16]
+
+
+def inline_ctes(stmt: exp.Expression) -> exp.Expression:
+    """Replace every reference to a (non-recursive) CTE with its body as a derived table, so each
+    reference gets its own table instances and witness rows."""
+    with_ = stmt.args.get("with_")
+    if with_ is None or with_.args.get("recursive"):
+        return stmt
+    stmt = stmt.copy()
+    with_ = stmt.args["with_"]
+    bodies: dict[str, tuple[exp.Expression, exp.TableAlias]] = {}
+
+    def replace_refs(node: exp.Expression) -> exp.Expression:
+        for t in list(node.find_all(exp.Table)):
+            if t.args.get("db") is None and t.name in bodies:
+                body, cte_alias = bodies[t.name]
+                alias = cte_alias.copy()
+                alias.set("this", exp.to_identifier(t.alias_or_name))
+                sub = exp.Subquery(this=body.copy(), alias=alias)
+                if t is node:
+                    return sub
+                t.replace(sub)
+        return node
+
+    for cte in with_.expressions:
+        body = replace_refs(cte.this.copy())
+        bodies[cte.alias_or_name] = (body, cte.args["alias"])
+    stmt.set("with_", None)
+    return replace_refs(stmt)
+
+
+class _Analyzer:
+    def __init__(self, qa: QueryAnalysis, schema: Schema, scopes: list[Scope]):
+        self.qa = qa
+        self.schema = schema
+        self.scopes = scopes
+        self.scope_index = {id(s): i for i, s in enumerate(scopes)}
+        self.scope_by_expr = {id(s.expression): s for s in scopes}
+        self.inst_by_key: dict[tuple[int, str], int] = {}
+        self.negated = {id(s): self._is_negated(s) for s in scopes}
+
+    # ---- structure -----------------------------------------------------------------
+    def _is_negated(self, scope: Scope) -> bool:
+        s = scope
+        while s is not None and s.parent is not None:
+            stop = s.parent.expression
+            p = s.expression.parent
+            while p is not None and p is not stop:
+                if isinstance(p, exp.Not):
+                    return True
+                p = p.parent
+            s = s.parent
+        return False
+
+    def build_instances(self) -> None:
+        for s in self.scopes:
+            idx = self.scope_index[id(s)]
+            for alias, src in s.sources.items():
+                if isinstance(src, exp.Table) and src.name in self.schema.tables:
+                    iid = len(self.qa.instances)
+                    self.qa.instances.append(Instance(iid, src.name, alias, idx, self.negated[id(s)]))
+                    self.inst_by_key[(idx, alias)] = iid
+                elif isinstance(src, exp.Table) and src.name not in self.schema.tables:
+                    self.qa.note(f"unknown table {src.name}")
+
+    def resolve(self, scope: Scope, col: exp.Column, depth: int = 0) -> Cell | None:
+        if depth > 16:
+            return None
+        alias = col.table
+        s = scope
+        src = None
+        while s is not None:
+            if alias in s.sources:
+                src = s.sources[alias]
+                break
+            s = s.parent
+        if src is None:
+            return None
+        if isinstance(src, exp.Table):
+            iid = self.inst_by_key.get((self.scope_index.get(id(s), -1), alias))
+            if iid is None:
+                return None
+            table = self.schema.tables[self.qa.instances[iid].table]
+            return Cell(iid, col.name) if table.column(col.name) is not None else None
+        if isinstance(src, Scope):
+            inner = src
+            node = inner.expression
+            if isinstance(node, exp.SetOperation):
+                while isinstance(node, exp.SetOperation):
+                    node = node.this
+                inner = self.scope_by_expr.get(id(node))
+                if inner is None:
+                    return None
+                self.qa.note("set operation: first branch used to resolve derived columns")
+            sel = inner.expression
+            if not isinstance(sel, exp.Select):
+                return None
+            for proj in sel.expressions:
+                if proj.alias_or_name == col.name:
+                    target = proj.this if isinstance(proj, exp.Alias) else proj
+                    if isinstance(target, exp.Column):
+                        return self.resolve(inner, target, depth + 1)
+                    return None
+        return None
+
+    # ---- operands --------------------------------------------------------------------
+    def operand(self, scope: Scope, node: exp.Expression):
+        """('cell', Cell, transform) | ('const', value) | None"""
+        while isinstance(node, exp.Paren):
+            node = node.this
+        if isinstance(node, exp.Column):
+            c = self.resolve(scope, node)
+            return ("cell", c, None) if c else None
+        if isinstance(node, (exp.Cast, exp.TryCast)) and isinstance(node.this, exp.Column):
+            c = self.resolve(scope, node.this)
+            if c:
+                self.use(c, f"cast:{node.to.sql()}")
+                return ("cell", c, None)
+            return None
+        if isinstance(node, exp.Substring) and isinstance(node.this, exp.Column):
+            start, length = node.args.get("start"), node.args.get("length")
+            try:
+                if start is not None and evaluate(start) == 1 and length is not None:
+                    c = self.resolve(scope, node.this)
+                    return ("cell", c, ("prefix", int(evaluate(length)))) if c else None
+            except NotConst:
+                return None
+            return None
+        if (
+            isinstance(node, exp.Extract)
+            and isinstance(node.expression, exp.Column)
+            and node.this.name.upper() == "YEAR"
+        ):
+            c = self.resolve(scope, node.expression)
+            return ("cell", c, ("year",)) if c else None
+        if isinstance(node, exp.Year) and isinstance(node.this, exp.Column):
+            c = self.resolve(scope, node.this)
+            return ("cell", c, ("year",)) if c else None
+        try:
+            return ("const", evaluate(node))
+        except NotConst:
+            return None
+
+    # ---- recording -------------------------------------------------------------------
+    def tc(self, cell: Cell) -> tuple[str, str]:
+        return self.qa.instances[cell.inst].table, cell.col
+
+    def coltype(self, cell: Cell) -> dict:
+        t, c = self.tc(cell)
+        return self.schema.tables[t].column(c).type
+
+    def use(self, cell: Cell, usage: str) -> None:
+        t, c = self.tc(cell)
+        self.qa.usage.add((t, c, usage))
+
+    def literal(self, cell: Cell, op: str, value: Any) -> Any:
+        """Coerce and register a literal. Returns the coerced value or None."""
+        try:
+            v = value if op in ("like", "not_like", "prefix", "year") else coerce(value, self.coltype(cell))
+        except NotConst as e:
+            t, c = self.tc(cell)
+            self.qa.note(f"literal {value!r} not coercible to {t}.{c}: {e}")
+            return None
+        if v is NULL:
+            return None
+        t, c = self.tc(cell)
+        self.qa.literals.append((t, c, op, v))
+        return v
+
+    def pred(self, witness: bool, cell: Cell, op: str, value: Any = None) -> None:
+        if witness and not self.qa.instances[cell.inst].negated:
+            self.qa.preds.append(Pred(cell, op, value))
+
+    def equal(self, witness: bool, a: Cell, b: Cell) -> None:
+        ta, tb = self.tc(a), self.tc(b)
+        self.use(a, "joined")
+        self.use(b, "joined")
+        if a.inst != b.inst:
+            self.qa.join_pairs.append((ta[0], ta[1], tb[0], tb[1]))
+        negated = self.qa.instances[a.inst].negated or self.qa.instances[b.inst].negated
+        if witness and not negated:
+            self.qa.equalities.append((a, b))
+
+    # ---- predicates ------------------------------------------------------------------
+    def conjuncts(self, node: exp.Expression) -> list[exp.Expression]:
+        while isinstance(node, exp.Paren):
+            node = node.this
+        if isinstance(node, exp.And):
+            return self.conjuncts(node.this) + self.conjuncts(node.expression)
+        return [node]
+
+    def disjuncts(self, node: exp.Expression) -> list[exp.Expression]:
+        while isinstance(node, exp.Paren):
+            node = node.this
+        if isinstance(node, exp.Or):
+            return self.disjuncts(node.this) + self.disjuncts(node.expression)
+        return [node]
+
+    def handle(self, scope: Scope, cond: exp.Expression, witness: bool) -> None:
+        for c in self.conjuncts(cond):
+            self.handle_one(scope, c, witness)
+
+    def handle_one(self, scope: Scope, c: exp.Expression, witness: bool) -> None:
+        if isinstance(c, exp.Or):
+            branches = self.disjuncts(c)
+            self.handle(scope, branches[0], witness)
+            for b in branches[1:]:
+                self.handle(scope, b, False)
+            if witness:
+                self.qa.note("OR: witness rows satisfy the first branch")
+            return
+        if isinstance(c, exp.Not):
+            self.handle_not(scope, c.this, witness)
+            return
+        if c.args.get("negate") and isinstance(c, (exp.Like, exp.ILike, exp.Is, exp.In, exp.Between)):
+            self.handle_not(scope, c, witness, flagged=True)  # sqlglot: x NOT LIKE y, x IS NOT NULL
+            return
+        if type(c) in _CMP:
+            self.handle_cmp(scope, _CMP[type(c)], c.this, c.expression, witness)
+            return
+        if isinstance(c, exp.Between):
+            self.handle_cmp(scope, "ge", c.this, c.args["low"], witness)
+            self.handle_cmp(scope, "le", c.this, c.args["high"], witness)
+            return
+        if isinstance(c, exp.In):
+            self.handle_in(scope, c, witness, negated=False)
+            return
+        if isinstance(c, (exp.Like, exp.ILike)):
+            self.handle_like(scope, c, witness, negated=False)
+            return
+        if isinstance(c, exp.Is):
+            o = self.operand(scope, c.this)
+            if o and o[0] == "cell" and isinstance(c.expression, exp.Null):
+                self.use(o[1], "is_null")
+                self.pred(witness, o[1], "is_null")
+                return
+        if isinstance(c, exp.Exists):
+            return  # correlation predicates live in the subquery scope
+        if isinstance(c, exp.Boolean):
+            return
+        self.qa.note(f"predicate not used for witnesses: {c.sql()[:80]}")
+
+    def handle_not(self, scope: Scope, inner: exp.Expression, witness: bool, flagged: bool = False) -> None:
+        """Negation of `inner`. flagged: inner carries negate=True itself (NOT LIKE, IS NOT NULL)."""
+        while isinstance(inner, exp.Paren):
+            inner = inner.this
+        if not flagged and inner.args.get("negate") and isinstance(inner, (exp.Like, exp.ILike, exp.Is, exp.In)):
+            # NOT (x NOT LIKE y) and the like: the two negations cancel
+            if isinstance(inner, exp.In):
+                self.handle_in(scope, inner, witness, negated=False)
+            elif isinstance(inner, exp.Is):
+                o = self.operand(scope, inner.this)
+                if o and o[0] == "cell":
+                    self.use(o[1], "is_null")
+                    self.pred(witness, o[1], "is_null")
+            else:
+                self.handle_like(scope, inner, witness, negated=False)
+            return
+        if isinstance(inner, exp.Between):
+            self.qa.note("NOT BETWEEN is not used for witnesses")
+            return
+        if isinstance(inner, exp.In):
+            self.handle_in(scope, inner, witness, negated=True)
+        elif isinstance(inner, (exp.Like, exp.ILike)):
+            self.handle_like(scope, inner, witness, negated=True)
+        elif isinstance(inner, exp.Is):
+            o = self.operand(scope, inner.this)
+            if o and o[0] == "cell":
+                self.use(o[1], "not_null")
+                self.pred(witness, o[1], "not_null")
+        elif isinstance(inner, exp.Exists):
+            self.qa.note("NOT EXISTS: anti-join not guaranteed by witnesses")
+        elif type(inner) in _CMP:
+            op = {"eq": "ne", "ne": "eq", "lt": "ge", "le": "gt", "gt": "le", "ge": "lt"}[_CMP[type(inner)]]
+            self.handle_cmp(scope, op, inner.this, inner.expression, witness)
+        else:
+            self.qa.note(f"negated predicate not used for witnesses: {inner.sql()[:80]}")
+
+    def handle_cmp(self, scope: Scope, op: str, left: exp.Expression, right: exp.Expression, witness: bool) -> None:
+        if isinstance(right, exp.Subquery) or isinstance(left, exp.Subquery):
+            self.qa.note("comparison with a scalar subquery is not guaranteed")
+            return
+        lo, ro = self.operand(scope, left), self.operand(scope, right)
+        if lo is None or ro is None:
+            self.qa.note(f"comparison not used for witnesses: {exp.EQ(this=left, expression=right).sql()[:80]}")
+            return
+        if lo[0] == "const" and ro[0] == "cell":
+            lo, ro, op = ro, lo, _FLIP[op]
+        if lo[0] == "cell" and ro[0] == "cell":
+            a, b = lo[1], ro[1]
+            if op == "eq" and lo[2] is None and ro[2] is None:
+                self.equal(witness, a, b)
+            elif op in ("lt", "le", "gt", "ge", "ne") and lo[2] is None and ro[2] is None:
+                self.use(a, "range")
+                self.use(b, "range")
+                negated = self.qa.instances[a.inst].negated or self.qa.instances[b.inst].negated
+                if witness and not negated:
+                    self.qa.col_cmps.append((a, op, b))
+            else:
+                self.qa.note("transformed column comparison is not guaranteed")
+            return
+        if lo[0] != "cell":
+            return  # constant vs constant
+        cell, transform, value = lo[1], lo[2], ro[1]
+        if value is NULL:
+            self.qa.note("comparison with NULL")
+            return
+        self.use(cell, "filtered")
+        if transform is None:
+            self.use(cell, "eq" if op == "eq" else ("ne" if op == "ne" else "range"))
+            v = self.literal(cell, op, value)
+            if v is not None:
+                self.pred(witness, cell, op, v)
+        elif transform[0] == "prefix" and op == "eq":
+            v = self.literal(cell, "prefix", str(value))
+            self.pred(witness, cell, "prefix", v)
+        elif transform[0] == "year" and op == "eq":
+            v = self.literal(cell, "year", int(value))
+            self.pred(witness, cell, "year_in", [v])
+        elif transform[0] == "year" and op in ("lt", "le", "gt", "ge"):
+            y = int(value)
+            self.literal(cell, "year", y)
+            if op in ("ge", "gt"):
+                self.pred(witness, cell, "year_in", [y + (1 if op == "gt" else 0)])
+            else:
+                self.pred(witness, cell, "year_in", [y - (1 if op == "lt" else 0)])
+        else:
+            self.qa.note(f"function predicate not used for witnesses: {transform[0]} {op}")
+
+    def handle_in(self, scope: Scope, c: exp.In, witness: bool, negated: bool) -> None:
+        o = self.operand(scope, c.this)
+        if o is None or o[0] != "cell":
+            self.qa.note(f"IN predicate not used for witnesses: {c.sql()[:80]}")
+            return
+        cell, transform = o[1], o[2]
+        query = c.args.get("query")
+        if query is not None:
+            sel = query.this if isinstance(query, exp.Subquery) else query
+            inner = self.scope_by_expr.get(id(sel))
+            target = None
+            if inner is not None and isinstance(sel, exp.Select) and sel.expressions:
+                proj = sel.expressions[0]
+                proj = proj.this if isinstance(proj, exp.Alias) else proj
+                if isinstance(proj, exp.Column):
+                    target = self.resolve(inner, proj)
+            if target is None:
+                self.qa.note("IN subquery with a computed projection is not guaranteed")
+                return
+            if negated:
+                self.use(cell, "joined")
+                self.use(target, "joined")
+                self.qa.join_pairs.append((*self.tc(cell), *self.tc(target)))
+                self.qa.note("NOT IN subquery: anti-join not guaranteed by witnesses")
+            else:
+                self.equal(witness and transform is None, cell, target)
+            return
+        values = []
+        for e in c.expressions:
+            try:
+                values.append(evaluate(e))
+            except NotConst:
+                self.qa.note(f"non-constant IN list item: {e.sql()[:40]}")
+        values = [v for v in values if v is not NULL]
+        if not values:
+            return
+        self.use(cell, "filtered")
+        if transform is None:
+            self.use(cell, "eq")
+            coerced = [
+                v for v in (self.literal(cell, "in" if not negated else "ne", v) for v in values) if v is not None
+            ]
+            if negated:
+                for v in coerced:
+                    self.pred(witness, cell, "ne", v)
+            elif coerced:
+                self.pred(witness, cell, "in", coerced)
+        elif transform[0] == "prefix" and not negated:
+            vs = [self.literal(cell, "prefix", str(v)) for v in values]
+            self.pred(witness, cell, "prefix_in", vs)
+        elif transform[0] == "year" and not negated:
+            vs = [self.literal(cell, "year", int(v)) for v in values]
+            self.pred(witness, cell, "year_in", vs)
+        else:
+            self.qa.note("negated function IN predicate is not guaranteed")
+
+    def handle_like(self, scope: Scope, c: exp.Expression, witness: bool, negated: bool) -> None:
+        o = self.operand(scope, c.this)
+        try:
+            pattern = evaluate(c.expression)
+        except NotConst:
+            pattern = None
+        if o is None or o[0] != "cell" or o[2] is not None or not isinstance(pattern, str):
+            self.qa.note(f"LIKE predicate not used for witnesses: {c.sql()[:80]}")
+            return
+        cell = o[1]
+        self.use(cell, "filtered")
+        self.use(cell, "like")
+        op = "not_like" if negated else "like"
+        self.literal(cell, op, pattern)
+        self.pred(witness, cell, op, pattern)
+
+    def null_supplying(self, scope: Scope) -> set[int]:
+        """Instances on the null-supplying side of outer joins in this scope."""
+        sel = scope.expression
+        idx = self.scope_index[id(scope)]
+        out: set[int] = set()
+        aliases = [a for a in scope.sources]
+        for j in sel.args.get("joins") or []:
+            side = (j.args.get("side") or "").upper()
+            right = j.this.alias_or_name
+            names = []
+            if side == "LEFT":
+                names = [right]
+            elif side == "RIGHT":
+                names = [a for a in aliases if a != right]
+            elif side == "FULL":
+                names = aliases
+            for a in names:
+                iid = self.inst_by_key.get((idx, a))
+                if iid is not None:
+                    out.add(iid)
+        return out
+
+    def drop_anti_joins(self, nullable_insts: set[int]) -> None:
+        """LEFT JOIN r ... WHERE r.col IS NULL keeps rows without a match: no witness for r."""
+        anti = {p.cell.inst for p in self.qa.preds if p.op == "is_null" and p.cell.inst in nullable_insts}
+        if not anti:
+            return
+        for i in anti:
+            self.qa.instances[i].negated = True
+        self.qa.preds = [p for p in self.qa.preds if p.cell.inst not in anti]
+        self.qa.col_cmps = [x for x in self.qa.col_cmps if x[0].inst not in anti and x[2].inst not in anti]
+        self.qa.equalities = [(a, b) for a, b in self.qa.equalities if a.inst not in anti and b.inst not in anti]
+        self.qa.note("outer join with IS NULL (anti-join): not guaranteed by witnesses")
+
+    # ---- driver ----------------------------------------------------------------------
+    def run(self) -> None:
+        self.build_instances()
+        nullable_insts: set[int] = set()
+        for s in self.scopes:
+            sel = s.expression
+            if not isinstance(sel, exp.Select):
+                continue
+            witness = True
+            nullable_insts |= self.null_supplying(s)
+            conds = []
+            where = sel.args.get("where")
+            if where is not None:
+                conds.append(where.this)
+            for j in sel.args.get("joins") or []:
+                on = j.args.get("on")
+                if on is not None:
+                    conds.append(on)
+            for cond in conds:  # original nodes: subquery lookups rely on node identity
+                self.handle(s, cond, witness)
+            offset = sel.args.get("offset")
+            if offset is not None and not self.negated[id(s)]:
+                try:
+                    if int(evaluate(offset.expression if isinstance(offset, exp.Offset) else offset)) > 0:
+                        self.qa.note("OFFSET needs more result rows than witnesses provide")
+                except (NotConst, TypeError, ValueError):
+                    self.qa.note("non-constant OFFSET")
+            if sel.args.get("having") is not None and not self.negated[id(s)]:
+                self.qa.note("HAVING condition is not guaranteed by witnesses")
+            group = sel.args.get("group")
+            if group is not None:
+                for e in group.expressions:
+                    for col in e.find_all(exp.Column):
+                        cell = self.resolve(s, col)
+                        if cell:
+                            self.use(cell, "group_by")
+            for col in s.columns:
+                anc = col.find_ancestor(exp.AggFunc, exp.Select)
+                if isinstance(anc, exp.AggFunc):
+                    cell = self.resolve(s, col)
+                    if cell:
+                        self.use(cell, "aggregated")
+        self.drop_anti_joins(nullable_insts)
+
+
+def analyze_workload(
+    statements: list[tuple[str, str, exp.Expression]], schema: Schema, dialect: str, diags: Diagnostics
+) -> list[QueryAnalysis]:
+    mapping = {t.name: {c.name: c.sql_type for c in t.columns} for t in schema.tables.values()}
+    out = []
+    for qid, source, stmt in statements:
+        stmt = normalize_identifiers(stmt, dialect=dialect)
+        qa = QueryAnalysis(qid, source, stmt.sql(dialect), template_id(stmt, dialect))
+        out.append(qa)
+        if not isinstance(stmt, exp.Query):
+            qa.ok = False
+            qa.note(f"{type(stmt).__name__} statement is not a query")
+            continue
+        try:
+            q = qualify(
+                inline_ctes(stmt), schema=mapping, dialect=dialect, validate_qualify_columns=False, identify=False
+            )
+            scopes = list(traverse_scope(q))
+        except Exception as e:  # qualify raises several error types
+            qa.ok = False
+            qa.note(f"could not resolve columns: {str(e).splitlines()[0][:160]}")
+            diags.warn("workload.qualify_failed", f"{qid}: could not resolve columns", error=str(e)[:200])
+            continue
+        _Analyzer(qa, schema, scopes).run()
+    return out

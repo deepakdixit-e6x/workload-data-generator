@@ -1,0 +1,31 @@
+# workload-data-generator: uv workspace root (virtual; each package has its own pyproject)
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+workload-models = { workspace = true }
+workload-extractor = { workspace = true }
+workload-planner = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.8",
+    "workload-models",
+    "workload-extractor",
+    "workload-planner[verify]",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["packages"]
+markers = ["engine: needs a live query engine connection (skipped unless configured)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["workload_models", "workload_extractor", "workload_planner"]

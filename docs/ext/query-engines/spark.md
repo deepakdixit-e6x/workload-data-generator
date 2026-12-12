@@ -1,0 +1,40 @@
+# Spark
+
+Status: draft. Commands below are starting points and still have to be checked against a live Spark.
+
+## What we collect
+
+| Item | Needed for | Source in Spark |
+|---|---|---|
+| Table and view list, CREATE statements | Always | `SHOW TABLES IN <db>`, `SHOW CREATE TABLE <table>` (spark-sql or pyspark) |
+| Query history | Result/scan row fidelity (L1/L2) | No SQL-queryable history. Spark History Server REST API (`/api/v1/applications/<id>/sql`) or event logs |
+| Statistics | Phase 2 (optional) | `ANALYZE TABLE ... COMPUTE STATISTICS FOR ALL COLUMNS`, then `DESCRIBE EXTENDED <table> <column>` |
+
+## Prerequisites and permissions
+
+To be written: the role or privileges needed to read metadata, history and statistics.
+
+## Schema (manual)
+
+To be written: list tables and views, then export each CREATE statement in Spark syntax.
+
+## Query history (manual)
+
+To be written: the query to export history for a time window, its columns, and the export format.
+
+## Statistics (manual, phase 2)
+
+To be written.
+
+## Other ways to extract
+
+- **Generated script**: send us the fully qualified table names and we send back the queries above
+  with your tables filled in.
+- **Connection**: give a read-only connection and we run the extraction, or run it yourself with
+  `workload-extractor` (Python) so credentials stay on your side.
+
+Not implemented yet.
+
+## What to send us
+
+The `bundle/` directory (see [bundle format](../bundle-format.md)), or the manual exports above.

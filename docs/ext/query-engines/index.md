@@ -1,0 +1,14 @@
+# Supported query engines
+
+| Engine | Schema (DDL) | Query history | Statistics (phase 2) | Extractor |
+|---|---|---|---|---|
+| [DuckDB](duckdb.md) | planned | planned | planned | not implemented |
+| [Snowflake](snowflake.md) | planned | planned | planned | not implemented |
+| [Databricks](databricks.md) | planned | planned | planned | not implemented |
+| [Starburst Galaxy](starburst-galaxy.md) | planned | planned | planned | not implemented |
+| [Trino](trino.md) | planned | planned | planned | not implemented |
+| [Spark](spark.md) | planned | planned | planned | not implemented |
+| [ClickHouse](clickhouse.md) | planned | planned | planned | not implemented |
+
+Each engine page has the same sections: what we collect, prerequisites and permissions, schema,
+query history, statistics, the automated extractor command, and what to send us.

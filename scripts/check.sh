@@ -1,0 +1,7 @@
+#!/bin/sh
+# Lint, format check and tests. Run before every commit.
+set -e
+cd "$(dirname "$0")/.."
+uv run ruff check packages
+uv run ruff format --check packages
+uv run pytest -q

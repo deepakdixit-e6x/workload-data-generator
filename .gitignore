@@ -1,0 +1,15 @@
+# generated
+out/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# rust
+engine/target/
+# customer material: never commit
+cases/
+# local env / secrets
+.env
+.env.*
+*.pem

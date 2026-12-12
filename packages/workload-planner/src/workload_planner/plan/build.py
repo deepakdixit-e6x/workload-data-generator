@@ -1,0 +1,335 @@
+"""Orchestrates the planner stages and assembles plan.json."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from dataclasses import dataclass, field
+from fractions import Fraction
+from typing import Any
+
+import sqlglot
+
+from ..adapters.plain_sql import split_workload
+from ..analyze.classify import classify_tables
+from ..analyze.ddl import load_schema
+from ..analyze.model import Diagnostics
+from ..analyze.namerules import NAME_RULES_VERSION
+from ..analyze.relationships import build_relationships, topo_order
+from ..analyze.workload import analyze_workload
+from ..normalize.datatypes import type_label
+from .canonical import CANONICAL_CSV, frac_str
+from .domains import DEFAULTS, LiteralRegistry, build_column_plans, render_literal
+from .keys import IntKey, composite_capacity
+from .sizing import SF_UNIT, Sizer, default_reference_rows, solve_growth
+from .witness import WitnessPlanner
+
+GENERATOR_VERSION = "0.1.0-proto"
+PLAN_FORMAT = "workload-data-generator.plan/0.1"
+DEFAULT_CHUNK_BYTES = 128 * 2**20
+
+
+@dataclass
+class PlanInputs:
+    dialect: str
+    ddl_files: list[tuple[str, str]]
+    workload_files: list[tuple[str, str]] = field(default_factory=list)
+    seed: int = 0
+    target_bytes: int | None = None
+    scale_factor: Fraction | None = None
+    counts: dict[str, int] = field(default_factory=dict)
+    fixed_tables: set[str] = field(default_factory=set)
+    overrides: dict[str, dict] = field(default_factory=dict)
+    name_rules: bool = True
+    chunk_bytes: int = DEFAULT_CHUNK_BYTES
+
+
+class PlanningError(Exception):
+    def __init__(self, diags: Diagnostics):
+        self.diags = diags
+        super().__init__("; ".join(i["message"] for i in diags.items if i["level"] == "error"))
+
+
+def jsonable(o: Any) -> Any:
+    if isinstance(o, Fraction):
+        return frac_str(o)
+    if isinstance(o, dt.datetime):
+        return o.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(o, dt.date):
+        return o.isoformat()
+    if isinstance(o, dict):
+        return {str(k): jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [jsonable(v) for v in o]
+    if isinstance(o, set):
+        return sorted(jsonable(v) for v in o)
+    return o
+
+
+def canonical_json(o: Any) -> str:
+    return json.dumps(jsonable(o), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _generator_json(gen: dict[str, Any], ctype: dict[str, Any]) -> dict[str, Any]:
+    out = {}
+    for k, v in gen.items():
+        if k == "entries":
+            out[k] = [
+                {
+                    **({"value": render_literal(e["value"], ctype)} if "value" in e else {"pattern": e["pattern"]}),
+                    "weight": e["weight"],
+                }
+                for e in v
+            ]
+        elif k == "background":
+            out[k] = _generator_json(v, ctype)
+        else:
+            out[k] = v
+    return out
+
+
+def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, Any]]:
+    diags = Diagnostics()
+    schema, ddl_norm = load_schema(inp.ddl_files, inp.dialect, diags)
+    if not schema.tables:
+        diags.error("ddl.empty", "no tables found in the DDL")
+    if diags.has_errors:
+        raise PlanningError(diags)
+    for t in list(inp.counts) + list(inp.overrides):
+        if t not in schema.tables:
+            diags.error("input.unknown_table", f"row count or override for unknown table {t}")
+    if diags.has_errors:
+        raise PlanningError(diags)
+
+    statements = split_workload(inp.workload_files, inp.dialect, diags)
+    analyses = analyze_workload(statements, schema, inp.dialect, diags)
+    rels, groups = build_relationships(schema, analyses, inp.name_rules, diags, inp.counts)
+    usage = set().union(*(qa.usage for qa in analyses)) if analyses else set()
+    classes = classify_tables(schema, rels, usage, inp.counts, inp.fixed_tables, inp.overrides, inp.name_rules)
+    reg = LiteralRegistry.build(analyses)
+    plans, info = build_column_plans(schema, rels, classes, reg, usage, groups, inp.name_rules)
+    sizer = Sizer(schema, plans)
+    R = default_reference_rows(schema, classes, inp.counts, info, sizer, diags)
+    alpha = {t: (Fraction(0) if t in inp.fixed_tables else c.alpha) for t, c in classes.items()}
+
+    if inp.target_bytes is not None:
+        g, rows, planned = solve_growth(sizer, R, alpha, inp.target_bytes, diags)
+    else:
+        g, rows = Fraction(1), dict(R)
+        planned = sizer.total(rows)
+
+    # key constructions and capacity checks
+    keys: dict[str, IntKey] = {}
+    group_sizes: dict[str, int] = {}
+    for t, ps in plans.items():
+        for p in ps:
+            gk = p.generator.get("kind")
+            if gk == "key_int":
+                lits = p.generator["literals"]
+                if len(lits) > rows[t]:
+                    diags.warn(
+                        "keys.literals_exceed_rows",
+                        f"{t}.{p.name}: {len(lits)} queried keys but only {rows[t]} rows; extra keys are dropped",
+                    )
+                keys[t] = IntKey(rows[t], lits)
+            elif gk == "key_string" and 10 ** p.generator["width"] < rows[t]:
+                diags.error(
+                    "keys.capacity", f"{t}.{p.name}: key width {p.generator['width']} cannot hold {rows[t]} rows"
+                )
+            elif gk == "composite_key_component" and p.generator["position"] == 0:
+                group_sizes[t] = sizer.group_size(t, rows)
+        later = sorted(
+            (p for p in ps if p.generator.get("kind") == "composite_key_component" and p.generator["position"] > 0),
+            key=lambda p: p.generator["position"],
+        )
+        if later:
+            lead_rel = next(
+                (
+                    p.generator.get("relationship")
+                    for p in ps
+                    if p.generator.get("kind") == "composite_key_component" and p.generator["position"] == 0
+                ),
+                None,
+            )
+            cap = composite_capacity(
+                [
+                    0
+                    if (lead_rel and p.generator.get("relationship") == lead_rel)
+                    else rows[p.generator["parent"]]
+                    if "parent" in p.generator
+                    else None
+                    for p in later
+                ]
+            )
+            f = group_sizes.get(t, 1)
+            if cap is not None and f > cap:
+                diags.error(
+                    "keys.composite_capacity",
+                    f"{t}: {f} rows per leading key exceed the {cap} combinations of "
+                    f"{', '.join(p.generator['parent'] for p in later)}; the composite key cannot stay unique",
+                )
+    if diags.has_errors:
+        raise PlanningError(diags)
+
+    topo = topo_order(schema, rels)
+    witness_planner = WitnessPlanner(schema, plans, rels, rows, keys, group_sizes, topo)
+    statuses = witness_planner.run(analyses)
+
+    fingerprint_input = {
+        "generator_version": GENERATOR_VERSION,
+        "name_rules_version": NAME_RULES_VERSION if inp.name_rules else None,
+        "dialect": inp.dialect,
+        "ddl": ddl_norm,
+        "workload": [qa.sql for qa in analyses],
+        "row_counts": {
+            t: {"rows": n, "mode": "fixed" if t in inp.fixed_tables else "reference"}
+            for t, n in sorted(inp.counts.items())
+        },
+        "overrides": inp.overrides,
+        "options": {"name_rules": inp.name_rules},
+    }
+    config_fp = hashlib.sha256(canonical_json(fingerprint_input).encode()).hexdigest()
+
+    sizer_memo: dict = {}
+    tables_json = []
+    for t, table in schema.tables.items():
+        width = sizer.row_width(t, rows, sizer_memo)
+        chunk_rows = max(1, int(inp.chunk_bytes // max(1, -(-width.numerator // width.denominator))))
+        c = classes[t]
+        pk_json = None
+        if table.primary_key:
+            lead = next(p for p in plans[t] if p.name == table.primary_key[0])
+            pk_json = {
+                "columns": table.primary_key,
+                "source": table.primary_key_source,
+                "construction": "composite" if len(table.primary_key) > 1 else lead.generator["kind"],
+            }
+            if len(table.primary_key) > 1:
+                pk_json["group_size"] = group_sizes.get(t, 1)
+        cols = []
+        for p in plans[t]:
+            cols.append(
+                {
+                    "name": p.name,
+                    "type": type_label(p.type),
+                    "nullable": p.nullable,
+                    "null_fraction": p.null_fraction,
+                    "generator": _generator_json(p.generator, p.type),
+                    "expected_width": sizer.col_width(p, rows, sizer_memo),
+                    **({"usage": p.usage} if p.usage else {}),
+                    **({"rules": p.rules} if p.rules else {}),
+                    **({"width_estimated": True} if (t, p.name) in sizer.estimated else {}),
+                }
+            )
+        tables_json.append(
+            {
+                "name": t,
+                "class": c.cls,
+                "alpha": alpha[t],
+                "classification": {"reasons": c.reasons, "ambiguous": c.ambiguous},
+                "reference_rows": R[t],
+                "rows": rows[t],
+                "row_width": width,
+                "planned_bytes": int(rows[t] * width),
+                "primary_key": pk_json,
+                "partitioned_by": table.partitioned_by,
+                "chunks": {"rows_per_chunk": chunk_rows, "count": -(-rows[t] // chunk_rows)},
+                "columns": cols,
+            }
+        )
+
+    literal_json = {}
+    for t, c in sorted(reg.values):
+        ctype = schema.tables[t].column(c).type
+        literal_json[f"{t}.{c}"] = [
+            {"value": render_literal(v, ctype), "queries": n, "ops": sorted(reg.ops[(t, c)][v])}
+            for v, n in reg.literal_list((t, c))
+        ]
+    pattern_json = {
+        f"{t}.{c}": [{"pattern": p, "queries": n} for p, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))]
+        for (t, c), cnt in sorted(reg.patterns.items())
+    }
+
+    witness_json = {
+        t: [witness_planner.witness[t][r] for r in sorted(witness_planner.witness[t])]
+        for t in schema.tables
+        if witness_planner.witness.get(t)
+    }
+
+    status_counts: dict[str, int] = {}
+    for s in statuses:
+        status_counts[s.status] = status_counts.get(s.status, 0) + 1
+
+    target = inp.target_bytes
+    plan: dict[str, Any] = {
+        "plan_format": PLAN_FORMAT,
+        "generator_version": GENERATOR_VERSION,
+        "planner": {
+            "sqlglot_version": sqlglot.__version__,
+            "name_rules": NAME_RULES_VERSION if inp.name_rules else None,
+        },
+        "config_fingerprint": config_fp,
+        "seed": str(inp.seed),
+        "inputs": {
+            "dialect": inp.dialect,
+            "ddl_files": [{"name": n, "sha256": hashlib.sha256(x.encode()).hexdigest()} for n, x in inp.ddl_files],
+            "workload_files": [
+                {"name": n, "sha256": hashlib.sha256(x.encode()).hexdigest()} for n, x in inp.workload_files
+            ],
+            "row_counts": fingerprint_input["row_counts"],
+            "overrides": inp.overrides,
+            "name_rules": inp.name_rules,
+        },
+        "sizing": {
+            "unit": "canonical CSV bytes",
+            "canonical_csv": CANONICAL_CSV,
+            "target_bytes": target,
+            "scale_factor": inp.scale_factor
+            if inp.scale_factor is not None
+            else (Fraction(target, SF_UNIT) if target else None),
+            "planned_bytes": int(planned),
+            "planned_bytes_exact": planned,
+            "difference_bytes": (int(planned) - target) if target is not None else None,
+            "growth_factor": g,
+            "row_formula": "rows = R for fixed/calendar tables, else max(1, floor(R * g ** alpha))",
+            "date_domain": info["date_domain"],
+            "defaults": DEFAULTS,
+            "chunk_target_bytes": inp.chunk_bytes,
+        },
+        "tables": tables_json,
+        "relationships": [
+            {
+                "id": r.id,
+                "child": r.child,
+                "child_columns": r.child_cols,
+                "parent": r.parent,
+                "parent_columns": r.parent_cols,
+                "source": r.source,
+                "generator": r.generator,
+                "queries": len(r.queries),
+                **({"note": r.note} if r.note else {}),
+            }
+            for r in rels
+        ],
+        "domain_groups": [{"id": i, "columns": [f"{t}.{c}" for t, c in g_]} for i, g_ in enumerate(groups)],
+        "literal_registry": {"values": literal_json, "patterns": pattern_json},
+        "queries": {
+            "summary": status_counts,
+            "items": [
+                {
+                    "id": s.id,
+                    "template": s.template,
+                    "tables": s.tables,
+                    "l0": s.status,
+                    "witness_rows": s.witness_rows,
+                    **({"risks": s.risks} if s.risks else {}),
+                    **({"notes": s.notes} if s.notes else {}),
+                }
+                for s in statuses
+            ],
+        },
+        "witnesses": witness_json,
+        "diagnostics": diags.items,
+    }
+    return plan, diags, {"statuses": statuses, "classes": classes, "rels": rels}

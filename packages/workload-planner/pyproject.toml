@@ -1,0 +1,19 @@
+[project]
+name = "workload-planner"
+version = "0.1.0"
+description = "Analyzes DDL, workload and query history and plans synthetic data generation (emits plan.json)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "sqlglot==30.40.0",  # pinned: AST shapes are part of planner semantics
+]
+
+[project.scripts]
+workload-planner = "workload_planner.cli:main"
+
+[project.optional-dependencies]
+verify = ["duckdb>=2.0.1"]
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"
