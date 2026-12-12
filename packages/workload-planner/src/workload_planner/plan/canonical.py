@@ -17,7 +17,7 @@ CANONICAL_CSV = {
     "header": False,
     "null": "",
     "quote": '"',
-    "quote_when": "field contains delimiter, quote, CR or LF",
+    "quote_when": "field is empty (an empty string, not null) or contains delimiter, quote, CR or LF",
     "integer": "base-10, leading '-' for negatives",
     "decimal": "plain notation with exactly `scale` fractional digits",
     "float": "shortest round-trip representation",
@@ -75,10 +75,8 @@ def int_width(v: int) -> int:
     return len(str(v))
 
 
-def render(value: Any, t: dict[str, Any]) -> str:
-    """Canonical text of a value. None renders as the empty field."""
-    if value is None:
-        return ""
+def text(value: Any, t: dict[str, Any]) -> str:
+    """Canonical text of a non-null value, before CSV quoting (what plan.json stores for values)."""
     k = t["kind"]
     if k == "int":
         return str(int(value))
@@ -96,17 +94,29 @@ def render(value: Any, t: dict[str, Any]) -> str:
         return value.isoformat()
     if k == "timestamp":
         if isinstance(value, dt.datetime):
-            text = value.strftime("%Y-%m-%d %H:%M:%S")
-            return text + (f".{value.microsecond:06d}" if value.microsecond else "")
+            out = value.strftime("%Y-%m-%d %H:%M:%S")
+            return out + (f".{value.microsecond:06d}" if value.microsecond else "")
         return value.isoformat() + " 00:00:00"
     if k == "time":
         return value.isoformat()
     if k == "binary":
         return bytes(value).hex()
-    s = str(value)
-    if any(ch in s for ch in '|"\r\n'):
+    return str(value)
+
+
+def csv_field(s: str) -> str:
+    """A canonical text as a CSV field: quoted when empty (an empty field is null) or when it
+    contains the delimiter, a quote, CR or LF; quotes inside are doubled."""
+    if s == "" or any(ch in s for ch in '|"\r\n'):
         return '"' + s.replace('"', '""') + '"'
     return s
+
+
+def render(value: Any, t: dict[str, Any]) -> str:
+    """CSV field of a value. None renders as the empty field."""
+    if value is None:
+        return ""
+    return csv_field(text(value, t))
 
 
 def width(value: Any, t: dict[str, Any]) -> int:

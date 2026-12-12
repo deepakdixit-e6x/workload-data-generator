@@ -6,3 +6,4 @@ uv run ruff check packages
 uv run ruff format --check packages
 uv run pytest -q
 uv run python scripts/build_engine_docs.py --check
+uv run python scripts/build_schemas.py --check

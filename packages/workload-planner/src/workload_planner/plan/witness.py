@@ -22,7 +22,7 @@ from ..analyze.model import Schema
 from ..analyze.relationships import Relationship
 from ..analyze.workload import Cell, Pred, QueryAnalysis
 from ..normalize.constfold import NotConst, coerce
-from .canonical import render
+from .canonical import text as value_text
 from .domains import ColumnPlan
 from .keys import IntKey, composite_components, first_child
 
@@ -684,7 +684,7 @@ class WitnessPlanner:
                     ctype = self.schema.tables[t].column(col).type
                     if spec[0] == "value":
                         v = spec[1]
-                        val = {"value": v if isinstance(v, int) and ctype["kind"] == "int" else render(v, ctype)}
+                        val = {"value": v if isinstance(v, int) and ctype["kind"] == "int" else value_text(v, ctype)}
                     elif spec[0] == "null":
                         val = {"null": True}
                     else:  # ref

@@ -17,7 +17,10 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 from typing import Any
+
+from workload_models.plan import Plan, dump_plan, load_plan
 
 from .adapters.plain_sql import split_workload
 from .analyze.ddl import load_schema
@@ -103,14 +106,49 @@ def _row_counts(row_counts: Mapping[str, int | Mapping[str, Any]]) -> tuple[dict
     return counts, fixed
 
 
+_OVERRIDE_CLASSES = ("fact", "dimension", "fixed", "calendar")
+
+
+def _overrides(overrides: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{"table": {"class": ..., "alpha": "1/2"}}, with alpha as an exact number."""
+    out: dict[str, dict[str, Any]] = {}
+    for t, o in overrides.items():
+        unknown = sorted(set(o) - {"class", "alpha"})
+        if unknown:
+            raise ValueError(f"unknown override for {t}: {', '.join(unknown)} (known: class, alpha)")
+        entry: dict[str, Any] = {}
+        if "class" in o:
+            if o["class"] not in _OVERRIDE_CLASSES:
+                raise ValueError(f"class override for {t} must be one of {', '.join(_OVERRIDE_CLASSES)}")
+            entry["class"] = o["class"]
+        if "alpha" in o:
+            a = o["alpha"]
+            try:
+                if isinstance(a, (bool, float)):
+                    raise TypeError
+                alpha = Fraction(a)
+            except (TypeError, ValueError, ZeroDivisionError) as e:
+                raise ValueError(f"alpha override for {t} must be an exact number such as 1/2, not {a!r}") from e
+            if not 0 <= alpha <= 1:
+                raise ValueError(f"alpha override for {t} must be between 0 and 1")
+            entry["alpha"] = alpha
+        out[t] = entry
+    return out
+
+
 @dataclass(frozen=True)
 class PlanResult:
     plan: dict[str, Any]  # JSON-ready: exact numbers are "p/q" strings
     diagnostics: list[dict[str, Any]]
 
+    @cached_property
+    def contract(self) -> Plan:
+        """The plan as the validated workload_models.plan.Plan contract."""
+        return Plan.model_validate(self.plan)
+
     def to_json(self) -> str:
         """plan.json text. Same inputs, seed and version give the same bytes."""
-        return json.dumps(self.plan, indent=1, ensure_ascii=False) + "\n"
+        return dump_plan(self.contract)
 
     def report(self) -> str:
         """Planning report as Markdown."""
@@ -158,7 +196,7 @@ def plan(
         scale_factor=sf,
         counts=counts,
         fixed_tables=fixed,
-        overrides={t: dict(o) for t, o in (overrides or {}).items()},
+        overrides=_overrides(overrides or {}),
         name_rules=name_rules,
         chunk_bytes=parse_size(chunk_size),
         history=frozenset(q.id for q in workload.queries if q.from_history),
@@ -177,7 +215,9 @@ def plan(
         stats_values=workload.stats_values,
     )
     result, diags, _ = build_plan(inputs)
-    return PlanResult(jsonable(result), diags.items)
+    out = PlanResult(jsonable(result), diags.items)
+    _ = out.contract  # every plan is checked against the contract (a failure here is a planner bug)
+    return out
 
 
 @dataclass(frozen=True)
@@ -203,7 +243,10 @@ def verify(result: PlanResult | Mapping[str, Any], workload: Workload) -> Verify
     """
     from .verify.run import verify as run_verify
 
-    p = result.plan if isinstance(result, PlanResult) else dict(result)
+    if isinstance(result, PlanResult):
+        p = result.plan
+    else:  # read back from plan.json: refuse another format version or anything not a plan
+        p = json.loads(dump_plan(load_plan(json.dumps(dict(result)))))
     history = frozenset(q.id for q in workload.queries if q.from_history)
     planned = {q["id"] for q in p["queries"]["items"]}
     diags = Diagnostics()

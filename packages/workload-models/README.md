@@ -37,5 +37,21 @@ b.step("query_history")  # StepResult: ok / skipped / unavailable / failed / mis
 `bundle_io` has the file helpers the extractor writes with (CSV and JSON Lines byte-identical to
 DuckDB's `COPY`, NULL vs empty string kept apart).
 
+## Reading a plan
+
+`workload_models.plan` is the `plan.json` contract (format `workload-data-generator.plan/1.0`). What
+each field means for the generated values is in `docs/design/generator-semantics.md`.
+
+```python
+from workload_models.plan import load_plan, dump_plan
+
+p = load_plan(Path("plan.json").read_text())  # Plan; refuses another major or a newer minor
+p.table("lineitem").rows, p.table("lineitem").columns[0].generator.kind
+assert dump_plan(p) == Path("plan.json").read_text()  # canonical text
+```
+
+JSON Schemas are generated from the models: `uv run python scripts/build_schemas.py`
+(`scripts/check.sh` fails when they are out of date).
+
 Rules: `extra="forbid"`; exact numbers as `"p/q"` strings, never floats; integers outside ±2^53 as
 strings; each contract carries a format version (major = breaking).

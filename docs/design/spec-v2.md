@@ -357,10 +357,11 @@ any size (see "Keys" and "Witness rows").
 
 `generation version, seed, table ID, column ID, row index, nested path, purpose, draw index`
 
-using a counter-based PRNG (candidates: Philox4x32-10, a keyed 64-bit mixing
-hash; chosen by benchmark and frozen with known-answer vectors). Purposes
-separate null decisions, lengths, values, literal selection, and relationship
-selection. Plan-level quantities (row counts, domains) may enter value
+using a counter-based PRNG: SplitMix64 mixing keyed by SHA-256 stream keys,
+frozen with plan format 1.0 in [generator-semantics.md](generator-semantics.md)
+(bit-exact draws, nulls, mixtures, keys and canonical CSV), with known-answer
+vectors. Purposes separate null decisions, lengths, values, literal selection,
+and relationship selection. Plan-level quantities (row counts, domains) may enter value
 domains, because there is no prefix-stability requirement.
 
 **Column domains, by precedence:**
