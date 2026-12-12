@@ -50,3 +50,58 @@ When loading, keep `""` apart from null (DuckDB: `allow_quoted_nulls=false`).
 
 Build: `uv sync` builds the extension with maturin (needs a Rust toolchain). Rust tests:
 `cargo test --manifest-path engine/Cargo.toml`.
+
+## Wheels
+
+The engine ships as one binary wheel per platform. Each wheel is `abi3` (tag `cp312-abi3`), so the
+same file works on CPython 3.12 and every later version. Supported platforms:
+
+| Platform | Rust target | Wheel tag |
+|---|---|---|
+| macOS, Apple silicon | `aarch64-apple-darwin` | `macosx_11_0_arm64` |
+| macOS, Intel | `x86_64-apple-darwin` | `macosx_10_12_x86_64` |
+| Linux x86_64 (glibc 2.28+) | `x86_64-unknown-linux-gnu` | `manylinux_2_28_x86_64` |
+| Linux aarch64 (glibc 2.28+) | `aarch64-unknown-linux-gnu` | `manylinux_2_28_aarch64` |
+
+Versions: the wheel, `workload_engine.__version__`, `workload_engine.ENGINE_VERSION` and the
+`engine_version` in every `manifest.json` are the same number. It is set twice, in
+`engine/Cargo.toml` (`[workspace.package] version`) and in this `pyproject.toml`; a test checks
+that they agree.
+
+Build a wheel for this machine, with the source archive, into `dist/` (from the repository root):
+
+```sh
+uv build --package workload-engine --out-dir dist
+```
+
+Build for each platform from `packages/workload-engine` (checked on macOS arm64: all four wheels
+build; the Linux wheels were not run there). Another macOS architecture needs the Xcode command
+line tools:
+
+```sh
+cd packages/workload-engine
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+uvx maturin build --release --target aarch64-apple-darwin --out ../../dist
+uvx maturin build --release --target x86_64-apple-darwin --out ../../dist
+```
+
+Linux wheels, from macOS or Linux, with zig as the cross linker:
+
+```sh
+cd packages/workload-engine
+rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+uvx --with ziglang maturin build --release --target x86_64-unknown-linux-gnu --manylinux 2_28 --zig --out ../../dist
+uvx --with ziglang maturin build --release --target aarch64-unknown-linux-gnu --manylinux 2_28 --zig --out ../../dist
+```
+
+The wheel needs `workload-models`. Until the packages are published, install both from local
+files:
+
+```sh
+uv build --package workload-models --out-dir dist
+python3.12 -m venv /tmp/wdg-venv
+/tmp/wdg-venv/bin/pip install --find-links dist workload-engine  # picks this platform's wheel
+/tmp/wdg-venv/bin/python -c "import workload_engine; print(workload_engine.__version__)"
+```
+
+Publishing is not set up: no wheel is uploaded anywhere.

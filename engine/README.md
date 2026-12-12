@@ -14,5 +14,8 @@ Output: `<out>/<table>/part-<chunk:05>.csv`, byte-identical to the Python refere
 any thread count. Tests: `cargo test --release` (unit tests and the frozen vectors in
 `packages/workload-planner/tests/vectors`); `scripts/check.sh` also runs `cargo fmt` and `clippy`.
 
+Packaging: one `abi3` wheel per platform (macOS arm64 and x86_64, manylinux x86_64 and aarch64),
+built with maturin; see `packages/workload-engine/README.md`, "Wheels".
+
 Nested columns (lists, maps, structs) are written as canonical JSON text (generator-semantics.md
 4.7 and 6.1). Planned: Parquet, Avro/Arrow, object stores and Iceberg/Delta.

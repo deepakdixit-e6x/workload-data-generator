@@ -149,3 +149,17 @@ def test_resume_after_a_failed_run_equals_an_uninterrupted_one(tmp_path):
     before = {p: p.stat().st_mtime_ns for p in run.rglob("part-*.csv")}
     assert generate(v["plan"], run, resume=True) == m
     assert {p: p.stat().st_mtime_ns for p in run.rglob("part-*.csv")} == before
+
+
+def test_package_and_engine_versions_agree():
+    """One version for the wheel, the Python package and the Rust crates (recorded in manifests)."""
+    import importlib.metadata
+    import tomllib
+
+    import workload_engine
+
+    root = Path(__file__).resolve().parents[3]
+    py = tomllib.loads((root / "packages/workload-engine/pyproject.toml").read_text())["project"]["version"]
+    rust = tomllib.loads((root / "engine/Cargo.toml").read_text())["workspace"]["package"]["version"]
+    assert py == rust == workload_engine.ENGINE_VERSION == workload_engine.__version__
+    assert importlib.metadata.version("workload-engine") == py
