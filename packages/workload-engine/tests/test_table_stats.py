@@ -39,9 +39,30 @@ def _comparable(v):
     return v
 
 
-def _values(path: Path, name: str) -> list:
-    vals = [v for v in pq.read_table(path).column(name).to_pylist() if v is not None]
+def _values(path: Path, name: str | tuple[str, ...]) -> list:
+    """Non-null values of a column, or of a struct field given as (column, field, ...)."""
+    names = (name,) if isinstance(name, str) else name
+    vals = []
+    for v in pq.read_table(path).column(names[0]).to_pylist():
+        for f in names[1:]:
+            v = None if v is None else v[f]
+        if v is not None:
+            vals.append(v)
     return [_comparable(v) for v in vals]
+
+
+def _leaves(fields, path=(), repeated=False):
+    """(field id, field, path, under a list or map) of every primitive leaf of a pyiceberg schema."""
+    for f in fields:
+        t = f.field_type
+        if t.is_primitive:
+            yield f.field_id, f, (*path, f.name), repeated
+        elif hasattr(t, "element_field"):
+            yield from _leaves([t.element_field], (*path, f.name), True)
+        elif hasattr(t, "key_field"):
+            yield from _leaves([t.key_field, t.value_field], (*path, f.name), True)
+        else:
+            yield from _leaves(t.fields, (*path, f.name), repeated)
 
 
 @pytest.mark.parametrize("name", ["small_plan.json", "tpch_2mb.json", "nested_plan.json"])
@@ -53,14 +74,18 @@ def test_iceberg_metrics_hold_the_file_values(tmp_path, name):
     checked = 0
     for t in m.tables:
         table = cat.load_table((*t.iceberg.namespace, t.iceberg.name))
-        schema = table.schema()
-        flat = {f.field_id: f for f in schema.fields if f.field_type.is_primitive}
+        leaves = list(_leaves(table.schema().fields))
+        # as Iceberg's Java writer: sizes for every leaf; counts and bounds for leaves reached
+        # through structs only (none under lists and maps)
+        counted = {fid: (field, p) for fid, field, p, repeated in leaves if not repeated}
         for task in table.scan().plan_files():
             df = task.file
             path = Path(df.file_path.removeprefix("file://"))
-            assert set(df.value_counts) == set(flat) == set(df.null_value_counts) == set(df.column_sizes)
-            for fid, field in flat.items():
-                vals = _values(path, field.name)
+            assert set(df.column_sizes) == {fid for fid, *_ in leaves}
+            assert set(df.value_counts) == set(counted) == set(df.null_value_counts)
+            assert set(df.lower_bounds or {}) <= set(counted)
+            for fid, (field, p) in counted.items():
+                vals = _values(path, p)
                 assert df.value_counts[fid] == df.record_count
                 assert df.null_value_counts[fid] == df.record_count - len(vals)
                 assert df.column_sizes[fid] > 0
@@ -84,9 +109,62 @@ def test_iceberg_metrics_hold_the_file_values(tmp_path, name):
                 elif ftype == "binary" and max(len(v) for v in vals) > 16:
                     assert lo == min(vals)[:16] and hi >= max(vals)[:16]
                 else:
-                    assert (lo, hi) == (min(vals), max(vals)), (t.name, field.name)
-                checked += 1
+                    assert (lo, hi) == (min(vals), max(vals)), (t.name, p)
+                checked += 1 + 1000 * (len(p) > 1)
     assert checked > 0
+    if name == "nested_plan.json":
+        assert checked > 1000  # struct fields have bounds
+
+
+STRUCT_DDL = """CREATE TABLE ev (id INTEGER PRIMARY KEY, s STRUCT(n INTEGER, x DOUBLE, label VARCHAR, d DATE),
+  tags VARCHAR[], attrs MAP(VARCHAR, INTEGER));"""
+
+
+def _struct_plan(tmp_path) -> dict:
+    from workload_planner import Workload, plan
+
+    (tmp_path / "ddl.sql").write_text(STRUCT_DDL)
+    (tmp_path / "q.sql").write_text("SELECT count(*) FROM ev WHERE s.n > 5;")
+    w = Workload.from_sql("duckdb", ddl=[tmp_path / "ddl.sql"], queries=[tmp_path / "q.sql"])
+    return plan(w, seed=11, size="600KB", chunk_size="64KB").plan
+
+
+def test_iceberg_struct_field_metrics_allow_file_pruning(tmp_path):
+    plan = _struct_plan(tmp_path)
+    generate(plan, tmp_path / "wh", format="parquet", table_format="iceberg")
+    root = (tmp_path / "wh").resolve()
+    cat = SqlCatalog("wdg", uri=f"sqlite:///{root / 'catalog.db'}", warehouse=root.as_uri())
+    table = cat.load_table(("default", "ev"))
+    n = table.schema().find_field("s.n")
+    files = list(table.scan().plan_files())
+    assert len(files) > 2
+    lowest = min(from_bytes(n.field_type, f.file.lower_bounds[n.field_id]) for f in files)
+    picked = list(table.scan(row_filter=f"s.n <= {lowest}").plan_files())
+    assert 1 <= len(picked) < len(files)  # struct-field bounds let the reader skip files
+    rows = table.scan(row_filter=f"s.n <= {lowest}").to_arrow()
+    assert rows.num_rows >= 1 and all(r["n"] <= lowest for r in rows.column("s").to_pylist())
+
+
+def test_delta_struct_field_stats(tmp_path):
+    plan = _struct_plan(tmp_path)
+    m = generate(plan, tmp_path / "out", format="parquet", table_format="delta")
+    log = (tmp_path / "out/ev/_delta_log/00000000000000000000.json").read_text().splitlines()
+    adds = [json.loads(x, parse_float=Decimal)["add"] for x in log if x.startswith('{"add"')]
+    assert len(adds) == len(m.tables[0].files) > 1
+    for a in adds:
+        st = json.loads(a["stats"], parse_float=Decimal)
+        path = tmp_path / "out/ev" / a["path"]
+        # struct fields nest as objects; lists and maps have no statistics
+        assert set(st["nullCount"]) == {"id", "s"} and set(st["nullCount"]["s"]) == {"n", "x", "label", "d"}
+        for f in ("n", "x", "label", "d"):
+            vals = _values(path, ("s", f))
+            rows = pq.read_table(path).num_rows
+            assert st["nullCount"]["s"][f] == rows - len(vals), f
+            lo, hi = st["minValues"]["s"][f], st["maxValues"]["s"][f]
+            if f == "d":
+                lo, hi = (dt.date.fromisoformat(x) for x in (lo, hi))
+                vals = [EPOCH + dt.timedelta(days=v) for v in vals]
+            assert float(lo) == min(vals) and float(hi) == max(vals) if f == "x" else (lo, hi) == (min(vals), max(vals))
 
 
 def test_iceberg_metrics_allow_file_pruning(tmp_path):

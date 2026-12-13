@@ -352,10 +352,13 @@ fn write_parquet<W: Write + Send>(
     }
     let mut pw = ArrowWriter::try_new(w, schema.clone(), Some(parquet_properties(o)?))
         .map_err(|e| e.to_string())?;
-    // Iceberg: NaN count of each float column (Parquet statistics leave NaN out)
-    let mut nans: Vec<Option<u64>> = types
+    // Iceberg: NaN count of each float leaf reached through structs (Parquet statistics leave NaN
+    // out; leaves under lists and maps get no counts, as in Iceberg's own writers)
+    let mut nans: Vec<Option<u64>> = cs
         .iter()
-        .map(|t| matches!(t, DType::Float32 | DType::Float64).then_some(0))
+        .zip(&types)
+        .flat_map(|(c, t)| crate::stats::leaf_list(&c.name, t))
+        .map(|l| (!l.repeated && matches!(l.dtype, DType::Float32 | DType::Float64)).then_some(0))
         .collect();
     for part in rows.chunks(o.row_group_rows.max(1)) {
         let mut b = columnar::batch_as(plan, t, part, cols, &types, &plain)?;
@@ -369,37 +372,73 @@ fn write_parquet<W: Write + Send>(
     let meta = pw.close().map_err(|e| e.to_string())?;
     Ok(match o.flavor {
         Flavor::Delta => Some(crate::stats::delta_stats(&meta, &cs, &types)),
-        Flavor::Iceberg => {
-            let ids: Vec<i32> = cols.iter().map(|&c| c as i32 + 1).collect();
-            Some(crate::stats::iceberg_stats(&meta, &types, &ids, &nans))
-        }
+        Flavor::Iceberg => Some(crate::stats::iceberg_stats(&meta, &cs, &types, &nans)),
         Flavor::Plain => None,
     })
 }
 
+/// Adds the NaN values of each float leaf of batch `b` to `nans` (one entry per Parquet leaf, None
+/// for leaves not counted). Struct fields count only where every enclosing struct is valid.
 fn count_nans(b: &arrow_array::RecordBatch, nans: &mut [Option<u64>]) {
+    use arrow_array::Array;
+    let mut leaf = 0usize;
+    for a in b.columns() {
+        let valid: Vec<bool> = (0..a.len()).map(|k| a.is_valid(k)).collect();
+        nan_leaves(a.as_ref(), &valid, nans, &mut leaf);
+    }
+}
+
+fn nan_leaves(
+    a: &dyn arrow_array::Array,
+    valid: &[bool],
+    nans: &mut [Option<u64>],
+    leaf: &mut usize,
+) {
     use arrow_array::cast::AsArray;
     use arrow_array::types::{Float32Type, Float64Type};
     use arrow_array::Array;
-    for (i, n) in nans.iter_mut().enumerate() {
-        let Some(n) = n else { continue };
-        let a = b.column(i);
-        let count = match a.data_type() {
-            arrow_schema::DataType::Float32 => {
-                let p = a.as_primitive::<Float32Type>();
-                (0..p.len())
-                    .filter(|&k| p.is_valid(k) && p.value(k).is_nan())
-                    .count()
+    use arrow_schema::DataType;
+    match a.data_type() {
+        DataType::Struct(_) => {
+            let s = a.as_struct();
+            for c in s.columns() {
+                let v: Vec<bool> = (0..c.len()).map(|k| valid[k] && c.is_valid(k)).collect();
+                nan_leaves(c.as_ref(), &v, nans, leaf);
             }
-            arrow_schema::DataType::Float64 => {
-                let p = a.as_primitive::<Float64Type>();
-                (0..p.len())
-                    .filter(|&k| p.is_valid(k) && p.value(k).is_nan())
-                    .count()
+        }
+        DataType::List(f) | DataType::FixedSizeList(f, _) | DataType::Map(f, _) => {
+            *leaf += leaf_count(f.data_type()); // not counted under lists and maps
+        }
+        DataType::Float32 => {
+            let p = a.as_primitive::<Float32Type>();
+            if let Some(n) = nans[*leaf].as_mut() {
+                *n += (0..p.len())
+                    .filter(|&k| valid[k] && p.value(k).is_nan())
+                    .count() as u64;
             }
-            _ => 0,
-        };
-        *n += count as u64;
+            *leaf += 1;
+        }
+        DataType::Float64 => {
+            let p = a.as_primitive::<Float64Type>();
+            if let Some(n) = nans[*leaf].as_mut() {
+                *n += (0..p.len())
+                    .filter(|&k| valid[k] && p.value(k).is_nan())
+                    .count() as u64;
+            }
+            *leaf += 1;
+        }
+        _ => *leaf += 1,
+    }
+}
+
+fn leaf_count(t: &arrow_schema::DataType) -> usize {
+    use arrow_schema::DataType;
+    match t {
+        DataType::Struct(fs) => fs.iter().map(|f| leaf_count(f.data_type())).sum(),
+        DataType::List(f) | DataType::FixedSizeList(f, _) | DataType::Map(f, _) => {
+            leaf_count(f.data_type())
+        }
+        _ => 1,
     }
 }
 
