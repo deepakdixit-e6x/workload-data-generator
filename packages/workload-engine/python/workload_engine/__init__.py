@@ -1,4 +1,5 @@
-"""Generate the data of a plan: chunk files on local disk, in canonical CSV or Parquet.
+"""Generate the data of a plan: chunk files on local disk or in an object store (s3://, gs://,
+az://, abfs[s]://), in canonical CSV, Parquet, Arrow IPC or Avro.
 
     from workload_engine import generate
 
@@ -15,7 +16,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shutil
+import tempfile
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +46,7 @@ __all__ = [
     "GenerationManifest",
     "chunk_path",
     "csv_rows",
+    "download",
     "generate",
     "load_plan_text",
     "manifest_name",
@@ -58,6 +64,89 @@ _COMPRESSIONS = {
     "avro": ("deflate", "snappy", "zstd", "none"),
 }
 Output = ParquetOutput | tuple[str, BatchOutput] | None  # Parquet options, (format, options), or CSV
+OBJECT_SCHEMES = ("s3", "s3a", "gs", "az", "abfs", "abfss", "azure")
+
+
+def is_object_url(out_dir: str | os.PathLike) -> bool:
+    """True for an object-store URL (s3://, gs://, az://, abfs[s]://); other URLs are refused."""
+    if not isinstance(out_dir, str):
+        return False
+    m = re.match(r"([A-Za-z][A-Za-z0-9+.-]*)://", out_dir)
+    if m is None:
+        return False
+    if m.group(1).lower() not in OBJECT_SCHEMES:
+        raise ValueError(f"unsupported URL scheme {m.group(1)!r}: s3, gs, az or abfs[s], or a local path")
+    return True
+
+
+class _Local:
+    """A local output folder."""
+
+    remote = False
+    location = None
+
+    def __init__(self, out: str | os.PathLike):
+        self.root = Path(out)
+
+    def read_text(self, name: str) -> str | None:
+        p = self.root / name
+        return p.read_text() if p.is_file() else None
+
+    def write_text(self, name: str, text: str) -> None:
+        (self.root / name).write_text(text)
+
+    def has(self, f: ChunkFile) -> bool:
+        p = self.root / f.path
+        return p.is_file() and p.stat().st_size == f.bytes
+
+    def journal_lines(self, shard: tuple[int, int] | None) -> list[str]:
+        text = self.read_text(_journal_name(shard))
+        return text.splitlines() if text else []
+
+
+class _Remote:
+    """An object-store folder: files, manifests, and the journal as one object per chunk."""
+
+    remote = True
+
+    def __init__(self, url: str, part_size: int | None = None):
+        self.store = _engine.ObjectStore(url, part_size)
+        self.location = self.store.location
+
+    def read_text(self, name: str) -> str | None:
+        b = self.store.get(name)
+        return None if b is None else b.decode()
+
+    def write_text(self, name: str, text: str) -> None:
+        self.store.put(name, text.encode())
+
+    def has(self, f: ChunkFile) -> bool:
+        h = self.store.head(f.path)  # size, and the SHA-256 recorded at upload
+        return h is not None and h == (f.bytes, f.sha256)
+
+    def journal_lines(self, shard: tuple[int, int] | None) -> list[str]:
+        prefix = _journal_prefix(shard)
+        header = self.read_text(f"{prefix}/header.json")
+        if header is None:
+            return []
+        names = [n for n in self.store.list(prefix) if n != f"{prefix}/header.json"]
+        return [header.strip()] + [(self.read_text(n) or "").strip() for n in names]
+
+    def clear_journal(self, shard: tuple[int, int] | None) -> None:
+        for n in self.store.list(_journal_prefix(shard)):
+            self.store.delete(n)
+
+
+def _journal_prefix(shard: tuple[int, int] | None) -> str:
+    return _journal_name(shard).removesuffix(".jsonl")
+
+
+def _journal_object(shard: tuple[int, int] | None, table: str, chunk: int) -> str:
+    return f"{_journal_prefix(shard)}/{_engine.chunk_file(table, chunk, 'csv').rsplit('/', 1)[0]}/{chunk:05d}.json"
+
+
+def _folder(out_dir: str | os.PathLike, part_size: int | None = None) -> _Local | _Remote:
+    return _Remote(out_dir, part_size) if is_object_url(out_dir) else _Local(out_dir)
 
 
 def load_plan_text(plan: Any) -> tuple[Plan, str]:
@@ -178,16 +267,17 @@ def _journal_entry(table: str, files: list[ChunkFile]) -> str:
 
 
 def _done_files(
-    out: Path, plan_sha: str, layouts: Layouts, shard: tuple[int, int] | None, pq: Output = None
+    out: _Local | _Remote, plan_sha: str, layouts: Layouts, shard: tuple[int, int] | None, pq: Output = None
 ) -> dict[tuple[str, int], list[ChunkFile]]:
     """Chunks an earlier run of the same plan and layout finished, from its manifest and its
-    journal; a chunk counts only if all its files are there with the recorded sizes."""
+    journal; a chunk counts only if all its files are there with the recorded sizes (and, in an
+    object store, the recorded SHA-256)."""
     found: dict[tuple[str, int], list[ChunkFile]] = {}
-    mpath = out / manifest_name(shard)
-    if mpath.is_file():
+    text = out.read_text(manifest_name(shard))
+    if text is not None:
         try:
-            m = load_manifest(mpath.read_text())
-        except (ValueError, OSError):
+            m = load_manifest(text)
+        except ValueError:
             m = None  # unreadable: those chunks are written again
         if m is not None and m.plan_sha256 == plan_sha and _format_of(_manifest_output(m)) == _format_of(pq):
             for t in m.tables:
@@ -195,9 +285,8 @@ def _done_files(
                     continue
                 for f in t.files:
                     found.setdefault((t.name, f.chunk), []).append(f)
-    jpath = out / _journal_name(shard)
-    if jpath.is_file():
-        lines = jpath.read_text().splitlines()
+    lines = out.journal_lines(shard)
+    if lines:
         try:
             header = json.loads(lines[0]) if lines else {}
         except json.JSONDecodeError:
@@ -209,11 +298,7 @@ def _done_files(
                 except json.JSONDecodeError:
                     continue  # a line cut short by a crash: that chunk is written again
                 found[(d["table"], d["chunk"])] = [_chunk_file(d, f) for f in d["files"]]
-    return {
-        w: fs
-        for w, fs in found.items()
-        if all((out / f.path).is_file() and (out / f.path).stat().st_size == f.bytes for f in fs)
-    }
+    return {w: fs for w, fs in found.items() if all(out.has(f) for f in fs)}
 
 
 def _check_folder_case(files: dict[tuple[str, int], list[ChunkFile]]) -> None:
@@ -324,6 +409,7 @@ def _manifest(
     layouts: Layouts,
     shard,
     pq: Output = None,
+    location: str | None = None,
 ) -> GenerationManifest:
     by_table: dict[str, list[ChunkFile]] = {}
     for (table, _), fs in sorted(files.items(), key=lambda kv: kv[0][1]):
@@ -354,6 +440,7 @@ def _manifest(
         plan_sha256=hashlib.sha256(text.encode()).hexdigest(),
         **({"shard": Shard(index=shard[0], count=shard[1])} if shard is not None else {}),
         **_format_of(pq),
+        **({"location": location} if location is not None else {}),
     )
 
 
@@ -371,6 +458,7 @@ def generate(
     compression_level: int | None = None,
     row_group_rows: int | None = None,
     batch_rows: int | None = None,
+    part_size: int | None = None,
 ) -> GenerationManifest:
     """Write every chunk of the plan's tables (or of `tables`) under out_dir:
     <table>/part-<chunk:05>.<csv|parquet|arrow|avro>, plus manifest.json. Returns the manifest (rows,
@@ -385,6 +473,12 @@ def generate(
     Avro: `batch_rows` rows per record batch or block (default 65 536). The planned sizes stay in
     canonical CSV bytes for every format: a table's rows do not depend on the format, and the
     manifest records both planned (CSV) and written bytes.
+
+    `out_dir` may be an object-store URL: s3://bucket/prefix, gs://bucket/prefix, az://container/prefix
+    or abfs[s]://container@account.dfs.core.windows.net/prefix, with credentials from the environment
+    (docs/design/sinks.md). Each file is written to a local staging folder, uploaded (multipart above
+    `part_size` bytes, default 16 MiB) and removed; the manifest is written last and records the URL
+    (without credentials) as `location`. Resume skips objects whose size and recorded SHA-256 match.
 
     `shard=(k, n)`: write only shard k of n (see shard_chunks), for n processes or machines sharing
     the work; the manifest is manifest.shard-<k>-of-<n>.json, and merge_shards joins the n of them
@@ -410,19 +504,36 @@ def generate(
         if unknown:
             raise ValueError(f"unknown tables: {', '.join(unknown)}")
     work = [w for w in shard_chunks(p, sh) if names is None or w[0] in names]
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    if part_size is not None and not is_object_url(out_dir):
+        raise ValueError("part_size applies to object-store output only")
+    out = _folder(out_dir, part_size)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
     wanted = set(work)
     done = {w: fs for w, fs in (_done_files(out, plan_sha, layouts, sh, pq) if resume else {}).items() if w in wanted}
     todo = [w for w in work if w not in done]
-    journal = out / _journal_name(sh)
-    with journal.open("w") as j:  # what this run keeps from the earlier one, for a later resume
-        j.write(json.dumps(_journal_header(plan_sha, layouts, pq)) + "\n")
-        for (table, _), fs in sorted(done.items()):
-            j.write(_journal_entry(table, fs) + "\n")
+    header = json.dumps(_journal_header(plan_sha, layouts, pq))
     engine = _engine.Engine(text)
-    written = engine.generate_chunks(str(out), todo, _threads(threads), layouts, str(journal), **_engine_options(pq))
+    opts = _engine_options(pq)
+    if isinstance(out, _Remote):
+        out.clear_journal(sh)  # what this run keeps from the earlier one, for a later resume
+        out.write_text(f"{_journal_prefix(sh)}/header.json", header)
+        for (table, k), fs in sorted(done.items()):
+            out.write_text(_journal_object(sh, table, k), _journal_entry(table, fs))
+        staging = tempfile.mkdtemp(prefix="wdg-staging-")
+        try:
+            written = engine.generate_chunks(
+                staging, todo, _threads(threads), layouts, _journal_prefix(sh), store=out.store, **opts
+            )
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    else:
+        out.root.mkdir(parents=True, exist_ok=True)
+        journal = out.root / _journal_name(sh)
+        with journal.open("w") as j:  # what this run keeps from the earlier one, for a later resume
+            j.write(header + "\n")
+            for (table, _), fs in sorted(done.items()):
+                j.write(_journal_entry(table, fs) + "\n")
+        written = engine.generate_chunks(str(out.root), todo, _threads(threads), layouts, str(journal), **opts)
     files = dict(done)
     for w in todo:
         files[w] = []
@@ -440,9 +551,12 @@ def generate(
         )
     files = {w: fs for w, fs in files.items() if fs}  # a partitioned chunk always has rows; kept safe
     _check_folder_case(files)
-    manifest = _manifest(p, text, files, layouts, sh, pq)
-    (out / manifest_name(sh)).write_text(dump_manifest(manifest))
-    journal.unlink()
+    manifest = _manifest(p, text, files, layouts, sh, pq, out.location)
+    out.write_text(manifest_name(sh), dump_manifest(manifest))  # the run is done once this is written
+    if isinstance(out, _Remote):
+        out.clear_journal(sh)
+    else:
+        journal.unlink()
     return manifest
 
 
@@ -454,18 +568,19 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
         raise ValueError("count must be a positive integer")
     p, text = load_plan_text(plan)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
-    out = Path(out_dir)
+    out = _folder(out_dir)
     files: dict[tuple[str, int], list[ChunkFile]] = {}
     layouts: Layouts = {}
     seen: dict[str, tuple[list[str], list[str]]] = {}
     output: list[GenerationManifest] = []
     for k in range(count):
-        path = out / manifest_name((k, count))
-        if not path.is_file():
-            raise ValueError(f"shard {k} of {count} has no manifest in {out}")
-        m = load_manifest(path.read_text())
+        name = manifest_name((k, count))
+        mtext = out.read_text(name)
+        if mtext is None:
+            raise ValueError(f"shard {k} of {count} has no manifest in {out_dir}")
+        m = load_manifest(mtext)
         if m.plan_sha256 != plan_sha or m.shard != Shard(index=k, count=count):
-            raise ValueError(f"{path.name} is not shard {k} of {count} of this plan")
+            raise ValueError(f"{name} is not shard {k} of {count} of this plan")
         if output and _format_of(_manifest_output(m)) != _format_of(_manifest_output(output[0])):
             raise ValueError("shards wrote different formats or format options")
         output.append(m)
@@ -481,9 +596,36 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
     if missing:
         t, k = missing[0]
         raise ValueError(f"{len(missing)} chunks are missing, e.g. chunk {k} of {t}")
-    manifest = _manifest(p, text, files, layouts, None, _manifest_output(output[0]))
-    (out / MANIFEST_FILE).write_text(dump_manifest(manifest))
+    manifest = _manifest(p, text, files, layouts, None, _manifest_output(output[0]), out.location)
+    out.write_text(MANIFEST_FILE, dump_manifest(manifest))
     return manifest
+
+
+def download(url: str, local_dir: str | os.PathLike, threads: int = 8) -> GenerationManifest:
+    """Copy generated output from an object store (its manifest.json and every file it lists) to a
+    local folder, checking each file's size and SHA-256; returns the manifest. Use it before
+    workload_planner.verify_data, which reads local folders."""
+    if not is_object_url(url):
+        raise ValueError("download takes an object-store URL (s3://, gs://, az://, abfs[s]://)")
+    src = _Remote(url)
+    text = src.read_text(MANIFEST_FILE)
+    if text is None:
+        raise ValueError(f"{src.location} has no {MANIFEST_FILE} (an unfinished or sharded run?)")
+    m = load_manifest(text)
+    dest = Path(local_dir)
+
+    def fetch(f: ChunkFile) -> None:
+        data = src.store.get(f.path)
+        if data is None or len(data) != f.bytes or hashlib.sha256(data).hexdigest() != f.sha256:
+            raise ValueError(f"{src.location}/{f.path} is missing or differs from the manifest")
+        p = dest / f.path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+
+    with ThreadPoolExecutor(max(1, threads)) as pool:
+        list(pool.map(fetch, [f for t in m.tables for f in t.files]))
+    (dest / MANIFEST_FILE).write_text(text)
+    return m
 
 
 def csv_rows(plan: Any, table: str, start: int, end: int) -> bytes:

@@ -13,6 +13,63 @@ struct Engine {
     plan: wdg_core::Plan,
 }
 
+/// An object-store folder (s3://, gs://, az://, abfs[s]://), credentials from the environment.
+#[pyclass(frozen, module = "workload_engine._engine")]
+struct ObjectStore {
+    sink: wdg_core::ObjectSink,
+}
+
+#[pymethods]
+impl ObjectStore {
+    #[new]
+    #[pyo3(signature = (url, part_size=None))]
+    fn new(url: &str, part_size: Option<usize>) -> PyResult<Self> {
+        let sink = wdg_core::ObjectSink::open(url, part_size).map_err(PyValueError::new_err)?;
+        Ok(ObjectStore { sink })
+    }
+
+    /// The URL without credentials, query or fragment.
+    #[getter]
+    fn location(&self) -> String {
+        self.sink.location().to_string()
+    }
+
+    fn put_file(&self, py: Python<'_>, local: &str, name: &str, sha256: &str) -> PyResult<()> {
+        py.allow_threads(|| self.sink.put_file(Path::new(local), name, sha256))
+            .map_err(PyOSError::new_err)
+    }
+
+    fn put(&self, py: Python<'_>, name: &str, data: Vec<u8>) -> PyResult<()> {
+        py.allow_threads(|| self.sink.put_bytes(name, data))
+            .map_err(PyOSError::new_err)
+    }
+
+    /// The object's bytes, or None if there is none.
+    fn get<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let got = py
+            .allow_threads(|| self.sink.get(name))
+            .map_err(PyOSError::new_err)?;
+        Ok(got.map(|b| PyBytes::new(py, &b)))
+    }
+
+    /// (size, SHA-256 recorded at upload or None), or None if there is no such object.
+    fn head(&self, py: Python<'_>, name: &str) -> PyResult<Option<(u64, Option<String>)>> {
+        py.allow_threads(|| self.sink.head(name))
+            .map_err(PyOSError::new_err)
+    }
+
+    /// Sorted names of the objects under a prefix (a folder name).
+    fn list(&self, py: Python<'_>, prefix: &str) -> PyResult<Vec<String>> {
+        py.allow_threads(|| self.sink.list(prefix))
+            .map_err(PyOSError::new_err)
+    }
+
+    fn delete(&self, py: Python<'_>, name: &str) -> PyResult<()> {
+        py.allow_threads(|| self.sink.delete(name))
+            .map_err(PyOSError::new_err)
+    }
+}
+
 /// (partition columns, sort columns) of a table.
 type ColumnLists = (Vec<String>, Vec<String>);
 
@@ -69,10 +126,12 @@ impl Engine {
     /// Writes the given chunks ((table, chunk) pairs) under out_dir, each file through a
     /// temporary file renamed into place, with `layouts`: table -> (partition columns, sort
     /// columns). With `journal`, appends a JSON line per completed chunk to it. Returns one tuple
-    /// per file, in the order of `work`.
+    /// per file, in the order of `work`. With `store`, out_dir is a staging folder: each file is
+    /// uploaded once written and removed, and `journal` is an object name prefix (one object per
+    /// chunk).
     /// `format`: "csv", "parquet", "arrow" or "avro"; `compression` (zstd at `compression_level`
     /// for Parquet), `row_group_rows`: rows per Parquet row group, Arrow batch or Avro block.
-    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None))]
+    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None, store=None))]
     #[allow(clippy::too_many_arguments)]
     fn generate_chunks(
         &self,
@@ -86,6 +145,7 @@ impl Engine {
         compression: &str,
         compression_level: Option<i32>,
         row_group_rows: Option<usize>,
+        store: Option<PyRef<'_, ObjectStore>>,
     ) -> PyResult<Vec<FileTuple>> {
         let fmt = output_format(format, compression, compression_level, row_group_rows)?;
         let mut by_index = HashMap::new();
@@ -108,6 +168,7 @@ impl Engine {
             by_index.insert(t, layout);
         }
         let out = Path::new(out_dir).to_path_buf();
+        let sink = store.as_ref().map(|s| &s.sink);
         let res = py.allow_threads(|| {
             wdg_core::generate_chunks(
                 &self.plan,
@@ -117,6 +178,7 @@ impl Engine {
                 &by_index,
                 journal.as_deref().map(Path::new),
                 fmt,
+                sink,
             )
         });
         // a layout the data cannot take is the caller's error; anything else is the file system's
@@ -250,6 +312,7 @@ fn chunk_file(table: &str, chunk: u64, format: &str) -> PyResult<String> {
 #[pymodule]
 fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
+    m.add_class::<ObjectStore>()?;
     m.add_function(wrap_pyfunction!(chunk_file, m)?)?;
     m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
     m.add("CREATED_BY", wdg_core::write::created_by())?;

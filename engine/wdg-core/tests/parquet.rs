@@ -54,6 +54,7 @@ fn write(plan: &Plan, out: &Path, threads: usize, o: ParquetOptions) -> Vec<(Str
         &HashMap::new(),
         None,
         Format::Parquet(o),
+        None,
     )
     .unwrap();
     files.into_iter().map(|f| (f.path, f.sha256)).collect()

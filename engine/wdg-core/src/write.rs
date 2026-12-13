@@ -4,6 +4,9 @@
 //! Each file is written as <file>.tmp and renamed into place once complete, so a chunk file that
 //! exists under its final name is always whole. A journal (optional) gets one JSON line per
 //! completed file, after its rename: a resumed run skips the chunks it lists.
+//!
+//! With an object sink (sink.rs), `out` is a local staging folder: each file is uploaded once
+//! complete and then removed from it, and the journal is one object per chunk.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -22,6 +25,7 @@ use crate::columnar;
 use crate::layout::{partition_dir, partition_text, sort_key, Layout, SortKey};
 use crate::plan::Plan;
 use crate::render::push_csv;
+use crate::sink::ObjectSink;
 
 const FLUSH_BYTES: usize = 1 << 20;
 
@@ -490,6 +494,11 @@ fn journal_line(files: &[FileResult], table: &str, chunk: u64, start: u64, end: 
 /// threads (all cores if None), with each table's layout (by table index; none: one file per
 /// chunk in row order). With `journal`, appends one JSON line per completed chunk to it.
 /// Results are in the order of `work`, a chunk's files ordered by folder.
+///
+/// With `sink`, `out` is a local staging folder: every file is uploaded to the sink under its
+/// relative name once written, then removed from `out`; the journal is then an object name
+/// prefix, and each chunk's journal line the object <journal>/<table folder>/<chunk:05>.json.
+#[allow(clippy::too_many_arguments)]
 pub fn generate_chunks(
     plan: &Plan,
     out: &Path,
@@ -498,6 +507,7 @@ pub fn generate_chunks(
     layouts: &HashMap<usize, Layout>,
     journal: Option<&Path>,
     fmt: Format,
+    sink: Option<&ObjectSink>,
 ) -> Result<Vec<FileResult>, String> {
     let mut idx = Vec::with_capacity(work.len());
     for (name, k) in work {
@@ -519,8 +529,10 @@ pub fn generate_chunks(
         let dir = out.join(table_dir(&plan.tables[t].name));
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    let journal_prefix = journal.map(|p| p.to_string_lossy().into_owned());
     let journal = match journal {
         None => None,
+        Some(_) if sink.is_some() => None,
         Some(p) => Some(Mutex::new(
             OpenOptions::new()
                 .create(true)
@@ -538,6 +550,20 @@ pub fn generate_chunks(
         idx.par_iter()
             .map(|&(t, k)| {
                 let files = write_chunk(plan, out, t, k, layouts.get(&t), fmt)?;
+                if let Some(sk) = sink {
+                    for f in &files {
+                        let local = out.join(&f.path);
+                        sk.put_file(&local, &f.path, &f.sha256)?;
+                        fs::remove_file(&local).map_err(|e| format!("{}: {e}", local.display()))?;
+                    }
+                    if let Some(prefix) = &journal_prefix {
+                        let (start, end) = plan.tables[t].chunk_range(k);
+                        let line = journal_line(&files, &plan.tables[t].name, k, start, end);
+                        let name =
+                            format!("{prefix}/{}/{k:05}.json", table_dir(&plan.tables[t].name));
+                        sk.put_bytes(&name, line.into_bytes())?;
+                    }
+                }
                 if let Some(j) = &journal {
                     let (start, end) = plan.tables[t].chunk_range(k);
                     let line = journal_line(&files, &plan.tables[t].name, k, start, end);
@@ -591,5 +617,6 @@ pub fn generate(
         &HashMap::new(),
         None,
         Format::Csv,
+        None,
     )
 }

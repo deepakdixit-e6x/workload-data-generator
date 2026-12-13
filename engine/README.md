@@ -20,9 +20,10 @@ Packaging: one `abi3` wheel per platform (macOS arm64 and x86_64, manylinux x86_
 built with maturin; see `packages/workload-engine/README.md`, "Wheels".
 
 Nested columns (lists, maps, structs) are canonical JSON text in CSV (generator-semantics.md 4.7
-and 6.1) and native nested columns in Parquet (`nested_out.rs`). Planned: object stores and
-Iceberg/Delta.
+and 6.1) and native nested columns in Parquet (`nested_out.rs`). Object stores (`sink.rs`,
+`docs/design/sinks.md`): s3://, gs://, az://. Planned: Iceberg/Delta.
 
 Dependencies: `arrow-array`, `arrow-buffer`, `arrow-schema` and `parquet` (arrow-rs) for Parquet,
 with only the `zstd` and `snap` codecs; `arrow-ipc` (zstd, lz4) and `arrow-avro` (deflate, snappy,
-zstd) for Arrow IPC and Avro.
+zstd) for Arrow IPC and Avro; `object_store` (aws, gcp, azure; rustls) with `tokio`, `futures` and
+`url` for object-store output.
