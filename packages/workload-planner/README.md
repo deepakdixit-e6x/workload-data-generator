@@ -98,7 +98,12 @@ Bad arguments raise `ValueError`; a workload no plan can be made for raises `Pla
   `fk_skew="uniform"` turns it off (the data plans made before skew); a mapping
   `{relationship id: "uniform" | "default" | [(parents, share), ...]}` sets single relationships.
   `relationships[].fan_out` records the choice and where it came from; `verify_data` reports the
-  observed spread. Skew is not fitted to history yet.
+  observed spread.
+- **Skew follows history.** When history shows a filtered parent group with more or fewer
+  children than its share of parents (5% of customers placing 30% of orders), the result-size
+  solver makes the filtered values lean to busy or quiet parents (mixture `by_tier`, plan format
+  1.5), so both the parent-only and the joined result sizes hold. The tiers bound how far it can
+  go; beyond that it reports a compromise. `queries.solver.columns_correlated` lists the columns.
 - **Observed numbers are recorded as targets.** For each witnessed history query and each template,
   `observed` gives what the engine reported for its runs: `result_rows`, `rows_scanned`,
   `bytes_scanned`, `duration_ms`, each as `runs` reporting it, `min`, `max` and exact `mean`. They
@@ -190,5 +195,6 @@ TRINO_TEST_URL=http://localhost:18081 uv run --with trino pytest -m engine packa
 
 ## Not yet
 
-Enforcing observed result sizes (L1/L2 solver), one analysis per template instead of per variant,
-separate profile, Pydantic models for the plan, CTAS.
+Solving rows scanned (L2; reported only), jointly constrained ranges (region LPs), parents two joins
+away from a query's root following history, fitting the foreign-key tiers themselves to history,
+one analysis per template instead of per variant, a separate profile file, CTAS.

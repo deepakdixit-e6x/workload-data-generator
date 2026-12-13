@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.plan/1.4",
+ "$comment": "workload-data-generator.plan/1.5",
  "$defs": {
   "Binary": {
    "additionalProperties": false,
@@ -82,6 +82,39 @@
     "p_true"
    ],
    "title": "Bool",
+   "type": "object"
+  },
+  "ByTier": {
+   "additionalProperties": false,
+   "description": "Literal weights per tier of a skewed foreign key that references this table\n(generator-semantics.md 4.6): a parent row's tier (by its hot rank under `relationship` of\nchild table `table`) picks the row of `weights` used instead of the entries' weights.",
+   "properties": {
+    "relationship": {
+     "title": "Relationship",
+     "type": "string"
+    },
+    "table": {
+     "title": "Table",
+     "type": "string"
+    },
+    "weights": {
+     "items": {
+      "items": {
+       "description": "exact number p/q",
+       "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "title": "Weights",
+     "type": "array"
+    }
+   },
+   "required": [
+    "table",
+    "relationship",
+    "weights"
+   ],
+   "title": "ByTier",
    "type": "object"
   },
   "CalendarPart": {
@@ -1899,6 +1932,17 @@
      ],
      "title": "Background"
     },
+    "by_tier": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ByTier"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "domain_group": {
      "anyOf": [
       {
@@ -2847,6 +2891,21 @@
      },
      "title": "Columns Changed",
      "type": "array"
+    },
+    "columns_correlated": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Columns Correlated"
     },
     "constraints": {
      "anyOf": [

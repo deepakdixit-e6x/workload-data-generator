@@ -571,8 +571,8 @@ Implemented (plan format 1.2, `plan/solver.py`, decision 0002): queries whose
 result is their qualifying rows, joined along generated foreign keys from one
 root table, are modeled; targets are selectivities on the root's customer row
 count. The solver sets literal weights and the upper bounds of uniform domains
-(range coverage); join fan-out is not a variable (foreign keys are uniform or skewed
-independently of filters, see "Foreign keys"). Each template
+(range coverage), and, for joins through skewed foreign keys, how parent literals lean to busy or
+quiet parents (`by_tier`); the tiers themselves are not variables. Each template
 in `plan.json` reports its target, estimate and status (solved, compromise,
 not_modeled with a reason); `verify_data` adds actual rows and the median
 absolute log-ratio error. Rows scanned (L2) are reported only: generated files
@@ -584,8 +584,11 @@ the branches' miss chances; ORs of literals on one column are one exact literal
 union), IN lists, `<>` / NOT IN / NOT LIKE (the rows that avoid the values;
 the values' mixture weights are solved down), and ranges on string columns
 (their share of background strings counted exactly in byte order; not a
-variable). Skewed foreign keys (plan format 1.4) exist but are not fitted to history: the
-expected share of children whose parent passes a filter is still the filter's selectivity.
+variable). Skewed foreign keys (plan format 1.4) are fitted to history since plan format 1.5:
+a literal filter on a parent column, joined from the child through a skewed foreign key, gets a
+child-weighted share of its own, and the generator weights the column's literals per tier of the
+foreign key (mixture `by_tier`, generator-semantics.md 4.6), so a filtered parent group can hold
+more or fewer children than its share of parents (decision 0002, "Correlated parents").
 
 Acceptance: a template passes when |ln((actual + 1) / (target + 1))| ≤ ln 2
 (within a factor of two), a run when the median over its targeted templates

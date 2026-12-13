@@ -30,7 +30,7 @@ from workload_planner.generate.reference import (
     string_at,
     text_of,
 )
-from workload_planner.workload import Query
+from workload_planner.workload import Observed, Query
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "packages" / "workload-planner" / "tests" / "vectors"
@@ -221,6 +221,45 @@ def fk_skew_plan() -> dict:
     return json.loads(dump_plan(load_plan(json.dumps(d))))
 
 
+FK_CORR_DDL = """
+CREATE TABLE cust (c_id INTEGER PRIMARY KEY, c_seg VARCHAR(8), c_code VARCHAR(6));
+CREATE TABLE sale (s_no INTEGER PRIMARY KEY, s_cust INTEGER REFERENCES cust (c_id), s_amt INTEGER);
+"""
+FK_CORR_QUERIES = {  # id: (query, result rows at the customer: 1000 customers, 5000 sales)
+    "seg": ("SELECT c_id FROM cust WHERE c_seg = 'ENT'", 50),
+    "seg_sales": ("SELECT s_no FROM sale JOIN cust ON s_cust = c_id WHERE c_seg = 'ENT'", 1500),
+    "code_sales": ("SELECT s_no FROM sale JOIN cust ON s_cust = c_id WHERE c_code LIKE 'Z%'", 100),
+}
+
+
+def fk_corr_plan() -> dict:
+    """Parent literals correlated with a skewed foreign key (plan format 1.5, mixture by_tier): the
+    solver's weights for busier (c_seg = 'ENT') and quieter (c_code LIKE 'Z%') parents, on a parent
+    whose rows (562) do not divide the tiers evenly; c_seg's first tier row edited to a weight of 1
+    and its last to zeros."""
+    qs = tuple(
+        Query(i, q, from_history=True, observed=(Observed("result_rows", 1, n, n, n),))
+        for i, (q, n) in FK_CORR_QUERIES.items()
+    )
+    w = Workload("duckdb", (("fk.sql", FK_CORR_DDL),), qs)
+    counts = {"cust": 1000, "sale": 5000}
+    classes = {"cust": {"class": "dimension"}, "sale": {"class": "fact"}}
+    d = json.loads(plan(w, seed=13, row_counts=counts, overrides=classes, size="60KB", chunk_size=3000).to_json())
+    for t in d["tables"]:
+        for c in t["columns"]:
+            g = c["generator"]
+            if g["kind"] == "string":
+                g["length"] = {"min": 1, "max": 4}
+            if g["kind"] == "mixture" and g["background"]["kind"] == "string":
+                g["background"]["length"] = {"min": 1, "max": 4}
+            if c["name"] == "c_seg":
+                assert g["by_tier"]["weights"], "the solver did not correlate c_seg"
+                n = len(g["entries"])
+                g["by_tier"]["weights"][0] = ["1"] + ["0"] * (n - 1)
+                g["by_tier"]["weights"][-1] = ["0"] * n
+    return json.loads(dump_plan(load_plan(json.dumps(d))))
+
+
 JSON_STRINGS = ["", "plain", 'q"uote', "back\\slash", "tab\there", "nl\n", "\x00\x1f\x7f", "Ünï列"]
 
 
@@ -298,6 +337,7 @@ FILES = {
     "nested_plan.json": nested_vectors,  # plan format 1.1
     "nested_literals_plan.json": lambda: plan_vectors(nested_literals_plan(), full_text=True),  # 1.3
     "fk_skew_plan.json": lambda: plan_vectors(fk_skew_plan(), full_text=True),  # 1.4
+    "fk_corr_plan.json": lambda: plan_vectors(fk_corr_plan(), full_text=True),  # 1.5
 }
 
 

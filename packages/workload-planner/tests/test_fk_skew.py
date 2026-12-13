@@ -102,7 +102,7 @@ def test_share_zero_tier_and_uniform():
 # ---- planner --------------------------------------------------------------------------------------
 def test_default_skews_fact_to_dimension_only(tmp_path):
     p = _plan(_workload(tmp_path))
-    assert p["plan_format"].endswith("/1.4")
+    assert p["plan_format"].endswith("/1.5")
     assert _gen(p, "sale", "s_cust")["distribution"] == DEFAULT | {
         "tiers": [{"parents": str(f), "share": str(s)} for f, s in DEFAULT_FK_TIERS]
     }

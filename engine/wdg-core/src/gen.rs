@@ -92,7 +92,14 @@ impl Plan {
                 cum,
                 entries,
                 bg,
-            } => mix_value(row, col, *d, cum, entries, bg),
+                by_tier,
+            } => match by_tier {
+                None => mix_value(row, col, *d, cum, entries, bg),
+                Some(bt) => {
+                    let (td, tcum) = &bt.1[bt.0.tier(row)];
+                    mix_value(row, col, *td, tcum, entries, bg)
+                }
+            },
             Gen::Base(b) => base(row, col, b),
             Gen::Nested(n) => {
                 let mut out = Vec::with_capacity(64);

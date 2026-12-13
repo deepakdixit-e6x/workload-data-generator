@@ -55,6 +55,90 @@ impl Frac {
 /// One tier: (parents, share), each an exact (numerator, denominator).
 pub type Tier = ((u128, u128), (u128, u128));
 
+/// The affine permutation `rank -> (a * rank + b) mod n` of a skewed foreign key (4.2).
+pub fn rank_permutation(k_hot: u64, n: u64) -> (u128, u128) {
+    if n <= 1 {
+        return (1, 0);
+    }
+    let m = (n - 1) as u128;
+    let mut a = 1 + (draw(k_hot, 0, 0) as u128) % m;
+    while gcd(a, n as u128) != 1 {
+        a = if a == m { 1 } else { a + 1 };
+    }
+    (a, (draw(k_hot, 0, 1) as u128) % n as u128)
+}
+
+/// `B_1 .. B_k` of 4.2: tier i holds the ranks `B_(i-1) .. B_i - 1`.
+pub fn tier_bounds(n: u64, parents: &[(u128, u128)]) -> Result<Vec<u64>, String> {
+    let mut cum = Frac::new(0, 1);
+    let mut out = Vec::with_capacity(parents.len());
+    for (i, f) in parents.iter().enumerate() {
+        cum = cum.add(Frac::new(f.0, f.1))?;
+        out.push(if i == parents.len() - 1 {
+            n
+        } else {
+            let num = cum
+                .n
+                .checked_mul(n as u128)
+                .ok_or("tier fractions too fine")?;
+            (num.div_ceil(cum.d)).min(n as u128) as u64
+        });
+    }
+    Ok(out)
+}
+
+/// Inverse of `a` modulo `n` (gcd(a, n) = 1, n >= 2).
+fn inverse(a: u128, n: u128) -> u128 {
+    let (mut r0, mut r1) = (n as i128, a as i128);
+    let (mut t0, mut t1) = (0i128, 1i128);
+    while r1 != 0 {
+        let q = r0 / r1;
+        (r0, r1) = (r1, r0 - q * r1);
+        (t0, t1) = (t1, t0 - q * t1);
+    }
+    t0.rem_euclid(n as i128) as u128
+}
+
+/// The tier of a parent row under a skewed foreign key (4.6, by_tier): its hot rank's tier.
+#[derive(Clone, Debug)]
+pub struct TierOf {
+    n: u128,
+    a_inv: u128,
+    b: u128,
+    bounds: Vec<u64>,
+}
+
+impl TierOf {
+    pub fn new(k_hot: u64, n: u64, parents: &[(u128, u128)]) -> Result<TierOf, String> {
+        if n > 1u64 << 63 {
+            return Err(format!(
+                "skewed foreign key with {n} parent rows (at most 2^63)"
+            ));
+        }
+        let (a, b) = rank_permutation(k_hot, n);
+        let a_inv = if n > 1 { inverse(a, n as u128) } else { 0 };
+        Ok(TierOf {
+            n: n as u128,
+            a_inv,
+            b,
+            bounds: tier_bounds(n, parents)?,
+        })
+    }
+
+    #[inline]
+    pub fn tier(&self, row: u64) -> usize {
+        let rank = if self.n > 1 {
+            ((row as u128 + self.n - self.b) % self.n) * self.a_inv % self.n
+        } else {
+            0
+        };
+        self.bounds
+            .iter()
+            .position(|hi| rank < *hi as u128)
+            .expect("the last bound is n")
+    }
+}
+
 /// How one relationship picks parent rows.
 #[derive(Clone, Debug)]
 pub struct FkChoice {
@@ -87,20 +171,11 @@ impl FkChoice {
                 "skewed foreign key with {n} parent rows (at most 2^63)"
             ));
         }
-        let mut cum = Frac::new(0, 1);
+        let parents: Vec<(u128, u128)> = tiers.iter().map(|(f, _)| *f).collect();
+        let bounds = tier_bounds(n, &parents)?;
         let mut lo: u64 = 0;
         let mut live: Vec<(u64, u64, Frac)> = Vec::new();
-        for (i, (f, s)) in tiers.iter().enumerate() {
-            cum = cum.add(Frac::new(f.0, f.1))?;
-            let hi = if i == tiers.len() - 1 {
-                n
-            } else {
-                let num = cum
-                    .n
-                    .checked_mul(n as u128)
-                    .ok_or("tier fractions too fine")?;
-                (num.div_ceil(cum.d)).min(n as u128) as u64
-            };
+        for ((_, s), hi) in tiers.iter().zip(bounds) {
             let sh = Frac::new(s.0, s.1);
             if hi > lo && sh.n > 0 {
                 live.push((lo, hi, sh));
@@ -131,15 +206,7 @@ impl FkChoice {
             c.thresholds.push(acc.n * (d / acc.d));
         }
         c.d = d;
-        if n > 1 {
-            let m = (n - 1) as u128;
-            let mut a = 1 + (draw(k_hot, 0, 0) as u128) % m;
-            while gcd(a, n as u128) != 1 {
-                a = if a == m { 1 } else { a + 1 };
-            }
-            c.a = a;
-            c.b = (draw(k_hot, 0, 1) as u128) % n as u128;
-        }
+        (c.a, c.b) = rank_permutation(k_hot, n);
         Ok(c)
     }
 
@@ -185,6 +252,21 @@ mod tests {
             .map(|r| hits[((c.a * r + c.b) % 1000) as usize])
             .sum();
         assert!((38_000..42_000).contains(&hot), "{hot}");
+    }
+
+    #[test]
+    fn tier_of_inverts_the_rank_permutation() {
+        let parents = [(1, 100), (9, 100), (9, 10)];
+        for n in [1u64, 2, 7, 1000, 1001] {
+            let t = TierOf::new(13, n, &parents).unwrap();
+            let (a, b) = rank_permutation(13, n);
+            let bounds = tier_bounds(n, &parents).unwrap();
+            for rank in 0..n as u128 {
+                let row = ((a * rank + b) % n as u128) as u64;
+                let want = bounds.iter().position(|hi| rank < *hi as u128).unwrap();
+                assert_eq!(t.tier(row), want, "n={n} rank={rank}");
+            }
+        }
     }
 
     #[test]

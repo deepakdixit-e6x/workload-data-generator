@@ -10,7 +10,9 @@ for the data.
 
 Status: frozen with plan format 1.0; plan format 1.1 adds nested values (4.7, 6.1) and changes
 nothing else; 1.2 adds result-size reports to the query templates and changes nothing here; 1.3
-allows a `mixture` as a nested node's generator (4.7) and changes nothing else. A change to anything here changes generated data: it needs a new generator version
+allows a `mixture` as a nested node's generator (4.7) and changes nothing else; 1.4 adds skewed
+foreign keys (4.2); 1.5 adds a mixture's `by_tier` (4.6) and changes nothing for mixtures without
+it. A change to anything here changes generated data: it needs a new generator version
 and new known-answer vectors.
 
 ## 1. Notation
@@ -244,6 +246,23 @@ the background takes the rest. With `D` the least common multiple of the weights
   becomes `ALNUM[bounded(62, K_fill, r, j)]`, and every other character is itself.
 - **background**: the background generator's value at row `r`, with the column's own streams.
 
+**`by_tier`** (plan format 1.5; columns only, not nested nodes): `{"table": child, "relationship":
+rel, "weights": [[...], ...]}` names a skewed foreign key (`tiers`, 4.2) of table `child` that
+references this table, and gives one row of weights per tier of its distribution, one weight per
+entry (each row sums to at most 1). The weights used at row `r` are the row of `r`'s tier instead
+of the entries' own weights (which then state the column's overall share, informational); `D`,
+`T_j` and `u` are computed from that row as above, with the same `K_choice`. The tier of parent
+row `r` (`n` rows) is the tier of its hot rank: with `a`, `b` the permutation constants of `rel`
+(4.2, `H = key(seed, child, rel, "hot")`) and `a^-1` the inverse of `a` modulo `n`,
+
+```
+rank = ((r - b) mod n) * a^-1 mod n          # 0 when n = 1
+tier = the first i with rank < B_i           # B_i of 4.2 at n, for all tiers (live or not)
+```
+
+so a tier's parents are exactly the parents that tier's children pick. The planner uses it to
+give a filtered parent group more (or fewer) children than its share of parents (decision 0002).
+
 ### 4.7 Nested values
 
 A **`list`**, **`map`** or **`struct`** generator makes a nested value out of **nodes**: a list's
@@ -372,6 +391,10 @@ written once by `scripts/build_vectors.py`:
 - `fk_skew_plan.json` (plan format 1.4): skewed foreign keys (the planner's default tiers, a tier
   with share 0, a two-column foreign key, a parent too small for its first tier, a one-row
   parent, witness pins), with its full CSV.
+- `fk_corr_plan.json` (plan format 1.5): mixtures with `by_tier` from the result-size solver (a
+  value leaning to busy parents, a pattern leaning to quiet ones, a tier row with weight 1 and
+  one with only zeros) on a parent whose row count does not divide the tiers evenly, with its full
+  CSV.
 
 `scripts/build_vectors.py` writes only the files that do not exist yet (or the ones it is given):
 planners change, the plans in the vectors do not.

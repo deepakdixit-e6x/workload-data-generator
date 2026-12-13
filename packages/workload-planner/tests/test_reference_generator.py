@@ -60,7 +60,15 @@ def test_known_values_of_the_mixing_function():
 
 
 @pytest.mark.parametrize(
-    "name", ["small_plan.json", "tpch_2mb.json", "nested_plan.json", "nested_literals_plan.json", "fk_skew_plan.json"]
+    "name",
+    [
+        "small_plan.json",
+        "tpch_2mb.json",
+        "nested_plan.json",
+        "nested_literals_plan.json",
+        "fk_skew_plan.json",
+        "fk_corr_plan.json",
+    ],
 )
 def test_plan_vectors_chunk_by_chunk(name):
     v = _vectors(name)
