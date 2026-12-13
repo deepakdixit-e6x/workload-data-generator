@@ -84,3 +84,11 @@ error, never written. Others are OPTIONAL.
 **Errors.** A value that does not fit the column type (an integer beyond its width, a decimal
 beyond its precision) stops the run with the table, column and row; nothing is written for that
 chunk.
+
+## Verification
+
+`verify_data(plan, workload, data_dir)` reads CSV or Parquet output (as `manifest.json` names it)
+into DuckDB and runs the same checks on either: rows per table, primary and foreign keys, the rows
+each query returns. The tests check that the Parquet and CSV of one plan load into equal tables and
+give equal query results. Planned bytes are canonical CSV bytes whatever the format; for Parquet
+the written bytes are smaller (TPC-H SF1: 625 MB of Parquet for 1.00 GB planned).

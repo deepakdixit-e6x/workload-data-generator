@@ -2,14 +2,16 @@
 
     uv run python scripts/run_benchmarks.py                 # plans + witness verification
     uv run python scripts/run_benchmarks.py --data-sf 1     # also generate and verify full data at SF1
+    uv run python scripts/run_benchmarks.py --data-sf 1 --data-format parquet   # the same as Parquet
 
 Writes <name>.json (plan), <name>.md (report) and <name>.verify.json per benchmark. Exits 1 if a
 guaranteed query returns no rows or any query hits an engine error.
 
-With --data-sf (0.1 to 10), each benchmark is also planned at that scale factor, generated as CSV
-into a temporary folder under out/benchmarks/ (after checking free disk space), verified on the
-full data (<name>.data.json) and deleted, also on failure. Exits 1 if that verification is not ok.
-Times are informal: generation includes CSV encoding and writing the files.
+With --data-sf (0.1 to 10), each benchmark is also planned at that scale factor, generated (as CSV,
+or as --data-format parquet) into a temporary folder under out/benchmarks/ (after checking free
+disk space), verified on the full data (<name>.data[.parquet].json) and deleted, also on failure.
+Exits 1 if that verification is not ok.
+Times are informal: generation includes encoding (CSV or Parquet) and writing the files.
 """
 
 from __future__ import annotations
@@ -55,8 +57,9 @@ MAX_DATA_SF = Fraction(10)  # never generate more than SF10 here
 DISK_MARGIN = 2 * 10**9
 
 
-def full_data(name: str, workload: Workload, target: dict, sf: Fraction) -> bool:
-    """Plan at `sf`, generate CSV into a temporary folder, verify on it, delete it. True if ok."""
+def full_data(name: str, workload: Workload, target: dict, sf: Fraction, data_format: str = "csv") -> bool:
+    """Plan at `sf`, generate `data_format` files into a temporary folder, verify on them, delete
+    them. True if ok."""
     from workload_engine import generate
 
     opts = {k: v for k, v in target.items() if k not in ("size", "scale_factor")}
@@ -69,17 +72,18 @@ def full_data(name: str, workload: Workload, target: dict, sf: Fraction) -> bool
     tmp = Path(tempfile.mkdtemp(prefix=f"data-{name}-", dir=OUT))
     try:
         t0 = time.perf_counter()
-        m = generate(p, tmp)
+        m = generate(p, tmp, format=data_format)
         t1 = time.perf_counter()
         r = verify_data(p, workload, tmp)
         t2 = time.perf_counter()
     finally:
         shutil.rmtree(tmp, ignore_errors=False)
-    (OUT / f"{name}.data.json").write_text(r.to_json())
+    (OUT / f"{name}.data{'' if data_format == 'csv' else '.' + data_format}.json").write_text(r.to_json())
     written = sum(t.bytes for t in m.tables)
     print(
         f"  data SF{sf}: {written:,} bytes written (planned {r.sizing['planned_bytes']:,}, "
-        f"difference {r.sizing['difference_bytes']:+,}); generate {t1 - t0:.2f}s incl. CSV encoding and write, "
+        f"difference {r.sizing['difference_bytes']:+,}); "
+        f"generate {t1 - t0:.2f}s incl. {data_format} encoding and write, "
         f"verify {t2 - t1:.2f}s"
     )
     for status, c in sorted(r.summary.items()):
@@ -100,6 +104,10 @@ def full_data(name: str, workload: Workload, target: dict, sf: Fraction) -> bool
 
 def main(argv: list[str]) -> int:
     data_sf = None
+    data_format = "csv"
+    if argv[2:3] == ["--data-format"] and len(argv) == 4 and argv[3] in ("csv", "parquet"):
+        data_format = argv[3]
+        argv = argv[:2]
     if argv[:1] == ["--data-sf"] and len(argv) == 2:
         data_sf = parse_scale_factor(argv[1])
         if data_sf > MAX_DATA_SF:
@@ -129,7 +137,7 @@ def main(argv: list[str]) -> int:
             print(f"  FAILED {f['id']}: {f.get('error', 'no rows')}")
         bad |= not r.ok
         if data_sf is not None:
-            bad |= not full_data(name, workload, target, data_sf)
+            bad |= not full_data(name, workload, target, data_sf, data_format)
     return 1 if bad else 0
 
 

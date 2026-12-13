@@ -45,9 +45,9 @@ def _count(con: Any, sql: str) -> int:
         return n
 
 
-def _load_expr(c: dict[str, Any], part_cols: set[str], values: dict[str, str | None]) -> str:
-    """SELECT expression of column c when loading a file: the CSV field, or for a partition column
-    the file's partition value."""
+def _load_expr(c: dict[str, Any], part_cols: set[str], values: dict[str, str | None], fmt: str = "csv") -> str:
+    """SELECT expression of column c when loading a file: the CSV field (or the Parquet column), or
+    for a partition column the file's partition value."""
     if c["name"] in part_cols:
         v = values.get(c["name"])
         if v is None:
@@ -55,9 +55,71 @@ def _load_expr(c: dict[str, Any], part_cols: set[str], values: dict[str, str | N
         if c["type"].startswith("binary"):
             return f"unhex({_sql_text(v)})"
         return f"CAST({_sql_text(v)} AS {duck_type(c['type'])})"
+    if fmt == "parquet":  # typed already; fixed-size lists are lists in Parquet
+        return f"CAST({_q(c['name'])} AS {column_type(c, binary_text=False)})"
     if is_nested(c):  # nested values are their canonical JSON text
         return f"CAST(CAST({_q(c['name'])} AS JSON) AS {column_type(c)})"
     return f"unhex({_q(c['name'])})" if c["type"].startswith("binary") else _q(c["name"])
+
+
+def load_data(con: Any, plan: dict[str, Any], manifest: Any, data_dir: Path) -> tuple[dict[str, str], list[dict]]:
+    """Create every table of the plan in DuckDB connection `con` and load the generated files of
+    `manifest` (CSV or Parquet) from data_dir. Returns each table's place (qualified name) and a
+    row per table: rows planned and loaded, planned (canonical CSV) and written bytes."""
+    fmt = manifest.data_format
+    tables = {t["name"]: t for t in plan["tables"]}
+    outputs = {t.name: t for t in manifest.tables}
+    places = _places(tables, con)
+    table_rows = []
+    for name, t in tables.items():
+        cols = t["columns"]
+        where = places[name]
+        binary_text = fmt == "csv"
+        con.execute(
+            f"CREATE TABLE {where} ("
+            + ", ".join(f"{_q(c['name'])} {column_type(c, binary_text=binary_text)}" for c in cols)
+            + ")"
+        )
+        # partitioned tables: the files leave out the partition columns, whose values are in the
+        # manifest (and folder names); files are loaded per partition value
+        part_cols = set(outputs[name].partition_by or [])
+        groups: dict[tuple, list[str]] = defaultdict(list)
+        for f in outputs[name].files:
+            key = tuple(sorted((f.partition or {}).items()))
+            groups[key].append(_sql_text(str(data_dir / f.path)))
+        in_file = [c for c in cols if c["name"] not in part_cols]
+        # binary columns are hex text in the CSV, nested ones JSON text; others are read as their type
+        read_types = {
+            c["name"]: ("VARCHAR" if c["type"].startswith("binary") or is_nested(c) else duck_type(c["type"]))
+            for c in in_file
+        }
+        col_spec = "{" + ", ".join(f"{_sql_text(k)}: {_sql_text(v)}" for k, v in read_types.items()) + "}"
+        for key, paths in sorted(groups.items()):
+            values = dict(key)
+
+            select = ", ".join(_load_expr(c, part_cols, values, fmt) for c in cols)
+            if fmt == "parquet":
+                con.execute(f"INSERT INTO {where} SELECT {select} FROM read_parquet([{', '.join(paths)}])")
+                continue
+            con.execute(
+                f"INSERT INTO {where} SELECT {select} FROM read_csv([{', '.join(paths)}], delim = '|', "
+                f"header = false, quote = '\"', escape = '\"', allow_quoted_nulls = false, auto_detect = false, "
+                f"columns = {col_spec})"
+            )
+        loaded = con.execute(f"SELECT count(*) FROM {where}").fetchone()[0]
+        out = outputs[name]
+        table_rows.append(
+            {
+                "table": name,
+                "rows_planned": t["rows"],
+                "rows_loaded": loaded,
+                "planned_bytes": t["planned_bytes"],
+                "bytes": out.bytes,
+                "difference_bytes": out.bytes - t["planned_bytes"],
+            }
+        )
+
+    return places, table_rows
 
 
 def verify_data(
@@ -72,8 +134,7 @@ def verify_data(
     import duckdb
 
     manifest = load_manifest((data_dir / "manifest.json").read_text())
-    if manifest.data_format != "csv":
-        raise DataError(f"{data_dir} holds {manifest.data_format} files; verify_data reads CSV output only")
+    fmt = manifest.data_format
     plan_sha = hashlib.sha256(dump_plan(Plan.model_validate(plan)).encode()).hexdigest()
     if manifest.plan_sha256 is not None and manifest.plan_sha256 != plan_sha:
         raise DataError(f"{data_dir} was generated from another plan (plan SHA-256 differs)")
@@ -100,48 +161,7 @@ def verify_data(
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")
     con.execute("SET preserve_insertion_order = false")
-
-    places = _places(tables, con)
-    table_rows = []
-    for name, t in tables.items():
-        cols = t["columns"]
-        where = places[name]
-        con.execute(f"CREATE TABLE {where} (" + ", ".join(f"{_q(c['name'])} {column_type(c)}" for c in cols) + ")")
-        # partitioned tables: the files leave out the partition columns, whose values are in the
-        # manifest (and folder names); files are loaded per partition value
-        part_cols = set(outputs[name].partition_by or [])
-        groups: dict[tuple, list[str]] = defaultdict(list)
-        for f in outputs[name].files:
-            key = tuple(sorted((f.partition or {}).items()))
-            groups[key].append(_sql_text(str(data_dir / f.path)))
-        in_file = [c for c in cols if c["name"] not in part_cols]
-        # binary columns are hex text in the CSV, nested ones JSON text; others are read as their type
-        read_types = {
-            c["name"]: ("VARCHAR" if c["type"].startswith("binary") or is_nested(c) else duck_type(c["type"]))
-            for c in in_file
-        }
-        col_spec = "{" + ", ".join(f"{_sql_text(k)}: {_sql_text(v)}" for k, v in read_types.items()) + "}"
-        for key, paths in sorted(groups.items()):
-            values = dict(key)
-
-            select = ", ".join(_load_expr(c, part_cols, values) for c in cols)
-            con.execute(
-                f"INSERT INTO {where} SELECT {select} FROM read_csv([{', '.join(paths)}], delim = '|', "
-                f"header = false, quote = '\"', escape = '\"', allow_quoted_nulls = false, auto_detect = false, "
-                f"columns = {col_spec})"
-            )
-        loaded = con.execute(f"SELECT count(*) FROM {where}").fetchone()[0]
-        out = outputs[name]
-        table_rows.append(
-            {
-                "table": name,
-                "rows_planned": t["rows"],
-                "rows_loaded": loaded,
-                "planned_bytes": t["planned_bytes"],
-                "bytes": out.bytes,
-                "difference_bytes": out.bytes - t["planned_bytes"],
-            }
-        )
+    places, table_rows = load_data(con, plan, manifest, data_dir)
 
     # primary keys: unique and never null
     pk_rows = []
@@ -199,6 +219,8 @@ def verify_data(
     planned = int(plan["sizing"]["planned_bytes"])  # the plan's total (tables' sizes are each rounded down)
     actual = sum(o.bytes for o in manifest.tables if o.name in tables)
     return {
+        "data_format": fmt,
+        # planned bytes are canonical CSV bytes (the size target) for every format; bytes are as written
         "sizing": {"planned_bytes": planned, "bytes": actual, "difference_bytes": actual - planned},
         "tables": table_rows,
         "primary_keys": pk_rows,

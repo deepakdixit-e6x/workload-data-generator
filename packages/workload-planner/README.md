@@ -41,10 +41,11 @@ r = verify_data(p, w, "out/data")  # needs the verify extra (duckdb)
 r.ok, r.sizing, r.primary_keys, r.foreign_keys, r.summary
 ```
 
-- Loads every chunk file listed in `manifest.json` into DuckDB (empty strings stay apart from nulls)
-  after checking each file's size and SHA-256 against the manifest (`check_files=False` skips the
+- Loads every chunk file listed in `manifest.json` into DuckDB, CSV or Parquet (`manifest.json`
+  says which; empty strings stay apart from nulls), after checking each file's size and SHA-256 against the manifest (`check_files=False` skips the
   hashing). A folder generated from another plan raises `DataError`.
-- Reports planned against written bytes (in total and per table), rows loaded per table, primary
+- Reports planned against written bytes (in total and per table; planned bytes are canonical CSV
+  bytes for every format, so Parquet is smaller than planned; `r.data_format` names the format), rows loaded per table, primary
   key duplicates and nulls, foreign keys without a parent row, and the rows every query returns.
 - `ok`: every guaranteed query returns rows, every row loaded, keys unique, foreign keys resolved.
 

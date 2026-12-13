@@ -30,6 +30,7 @@ uv sync                        # all packages + dev tools
 scripts/check.sh               # lint + format check + tests
 uv run python scripts/run_benchmarks.py   # plan + verify the three benchmarks into out/benchmarks/
 uv run python scripts/run_benchmarks.py --data-sf 1   # also generate + verify full CSV at SF1 (max SF10; deleted after)
+uv run python scripts/run_benchmarks.py --data-sf 1 --data-format parquet   # the same as Parquet
 ```
 
 Start with [docs/design/architecture.md](docs/design/architecture.md). Contribution rules: [AGENTS.md](AGENTS.md).
