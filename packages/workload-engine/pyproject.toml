@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"  # one abi3 wheel per platform serves every CPython from 3.12
 dependencies = [
     "workload-models",  # the plan contract it reads, the manifest contract it writes
+    "sqlglot==30.40.0",  # same pin as the planner: dialect quoting in register_statements
 ]
 keywords = ["synthetic data", "data generation", "csv"]
 classifiers = [

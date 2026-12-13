@@ -150,5 +150,10 @@ Iceberg's Java `JdbcCatalog` (what Spark's `type=jdbc` uses) reads it too; that 
 `catalog_name` (default `"wdg"`) and `catalog_file` (default `"catalog.db"`) change it;
 `iceberg_catalog=None` leaves it out. Fixed timestamps, seed-derived ids, the catalog schema and
 which readers are tested: `docs/design/table-formats.md`.
+`register_statements(out, engine, catalog=...)` returns the SQL that registers every generated
+Iceberg table in an existing Spark, Trino or Snowflake catalog (Delta: Spark and Trino), schemas
+first; identifiers are quoted per dialect with sqlglot and nothing is run. Customer page:
+`docs/ext/registering-tables.md`.
+
 `table_format="delta"` writes `<table>/_delta_log/00000000000000000000.json` instead (protocol,
 metaData, add actions with numRecords, nullCount and min/max statistics).
