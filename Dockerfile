@@ -6,18 +6,32 @@
 #   docker buildx build --platform linux/amd64,linux/arm64 \
 #     --build-arg VERSION=0.1.0rc1 --build-arg REVISION=$(git rev-parse HEAD) -t <ref> .
 
-# --- stage 1: build the wheels for the target platform ---------------------------------------
-FROM rust:1-slim-bookworm AS build
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+# --- stage 1: build the wheels -----------------------------------------------------------------
+# Runs on the build machine's own platform and cross-compiles the engine for the target platform
+# with zig (manylinux_2_28), as the release wheels are built: compiling Rust under QEMU emulation
+# crashes. The other three wheels are pure Python.
+FROM --platform=$BUILDPLATFORM ghcr.io/astral-sh/uv:0.9 AS uv
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS build
+ARG TARGETARCH
+COPY --from=uv /uv /uvx /usr/local/bin/
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy
 RUN uv python install 3.12
 WORKDIR /src
 COPY pyproject.toml uv.lock LICENSE README.md ./
 COPY packages ./packages
 COPY engine ./engine
-RUN for p in workload-models workload-extractor workload-planner workload-engine; do \
+RUN case "$TARGETARCH" in \
+      amd64) target=x86_64-unknown-linux-gnu ;; \
+      arm64) target=aarch64-unknown-linux-gnu ;; \
+      *) echo "unsupported platform: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && rustup target add "$target" \
+ && for p in workload-models workload-extractor workload-planner; do \
       uv build --python 3.12 --wheel --package "$p" --out-dir /wheels || exit 1; \
     done \
+ && cd packages/workload-engine \
+ && uvx --python 3.12 --with ziglang maturin build --release --target "$target" --manylinux 2_28 --zig \
+      --out /wheels \
  && ls -l /wheels
 
 # --- stage 2: runtime ------------------------------------------------------------------------
