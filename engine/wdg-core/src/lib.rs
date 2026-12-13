@@ -22,6 +22,6 @@ pub use layout::Layout;
 pub use plan::Plan;
 pub use sink::ObjectSink;
 pub use write::{
-    csv_rows, generate, generate_chunks, Compression, FileResult, Flavor, Format, ParquetOptions,
+    csv_rows, generate, generate_chunks, Compression, FileResult, Format, ParquetOptions,
     TypedOptions,
 };

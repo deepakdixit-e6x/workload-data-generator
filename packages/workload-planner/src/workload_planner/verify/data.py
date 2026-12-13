@@ -82,7 +82,7 @@ def load_data(con: Any, plan: dict[str, Any], manifest: Any, data_dir: Path) -> 
         )
         # partitioned tables: the files leave out the partition columns, whose values are in the
         # manifest (and folder names); files are loaded per partition value
-        # Iceberg data files keep their partition columns; other layouts hold them in folder names
+        # Iceberg data files before manifest format 1.11 kept their partition columns
         part_cols = set(outputs[name].partition_by or []) if manifest.table_format != "iceberg" else set()
         groups: dict[tuple, list[str]] = defaultdict(list)
         for f in outputs[name].files:

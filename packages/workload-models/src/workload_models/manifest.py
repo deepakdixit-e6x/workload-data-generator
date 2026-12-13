@@ -18,8 +18,9 @@ MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
 # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro;
 # 1.6: location; 1.7: table_format, rows; 1.8: stats; 1.9: iceberg (table), iceberg_catalog;
-# 1.10: metadata_files
-MANIFEST_FORMAT_MINOR = 10
+# 1.10: metadata_files; 1.11: iceberg_stats, delta_stats, table_formats (table formats added over
+# Parquet files written once, in one type mapping for every reader)
+MANIFEST_FORMAT_MINOR = 11
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -37,10 +38,13 @@ class ChunkFile(Model):
     # partitioned tables: the file's value of each partition column (canonical text; None for the
     # default partition, which holds nulls and empty strings); those columns are not in the file
     partition: dict[str, str | None] | None = None
-    rows: Int | None = None  # rows in the file (set for table formats, whose metadata needs them)
-    # table-format data files: Delta, the add action's statistics (JSON); Iceberg, the manifest
-    # entry's metrics (JSON keyed by field id: size, values, nulls, nans, lower/upper as hex)
+    rows: Int | None = None  # rows in the file (set for Parquet, whose table metadata needs them)
+    # before 1.11, table-format data files: the statistics of that one format (see below)
     stats: str | None = None
+    # Parquet files: the Iceberg manifest entry's metrics (JSON keyed by field id: size, values,
+    # nulls, nans, lower/upper as hex) and the Delta add action's statistics (JSON)
+    iceberg_stats: str | None = None
+    delta_stats: str | None = None
 
 
 class MetadataFile(Model):
@@ -54,7 +58,8 @@ class MetadataFile(Model):
 
 class IcebergTable(Model):
     """Where an Iceberg table is: its namespace and name in the catalog, and its folder (relative to
-    the output folder; data files under <folder>/data/, metadata under <folder>/metadata/)."""
+    the output folder): from 1.11 the table's own folder, data files as plain Parquet output places
+    them and metadata under <folder>/metadata/ (before 1.11: <namespace>/<table>, data under data/)."""
 
     namespace: list[str]
     name: str
@@ -124,13 +129,23 @@ class GenerationManifest(Model):
     avro: BatchOutput | None = None  # set when data_format is "avro"
     # object-store output: the folder's URL without credentials, query or fragment; None on local disk
     location: str | None = None
-    # Parquet output that is also an Iceberg or Delta table (docs/design/table-formats.md)
+    # before 1.11: Parquet output that is also an Iceberg or Delta table
     table_format: Literal["iceberg", "delta"] | None = None
+    # from 1.11: the table formats whose metadata was added over the Parquet files, sorted
+    # (docs/design/table-formats.md); shard manifests list the formats merge_shards will add
+    table_formats: list[Literal["iceberg", "delta"]] | None = None
     # the catalog file written with Iceberg tables; None when none was asked for
     iceberg_catalog: IcebergCatalog | None = None
     # every table-format file (table metadata, then the catalog file), sorted by path; set with
-    # table_format on a manifest.json (shard manifests have none: merge_shards writes the metadata)
+    # table formats on a manifest.json (shard manifests have none: merge_shards writes the metadata)
     metadata_files: list[MetadataFile] | None = None
+
+    def formats(self) -> list[str]:
+        """The table formats of this output, sorted (from table_formats, or the one table_format of a
+        manifest before 1.11)."""
+        if self.table_formats:
+            return sorted(self.table_formats)
+        return [self.table_format] if self.table_format is not None else []
 
     @field_validator("manifest_format")
     @classmethod

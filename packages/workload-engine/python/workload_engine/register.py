@@ -94,6 +94,7 @@ def register_statements(
     catalog_integration: str | None = None,
     volume_location: str | None = None,
     create_schemas: bool = True,
+    table_format: str | None = None,
 ) -> list[str]:
     """Statements that register every table of generated Iceberg or Delta output in an existing
     catalog of `engine`, schemas first: "spark" or "trino"; for Iceberg also "snowflake", for Delta
@@ -108,11 +109,10 @@ def register_statements(
     namespace itself (Trino takes one level, Snowflake two: database.schema). Snowflake needs
     `external_volume` and `catalog_integration` (an object-store catalog integration), and
     `volume_location`, the external volume's base URL (default: the output folder), which every
-    metadata file must be under. `create_schemas=False` leaves out CREATE SCHEMA statements."""
+    metadata file must be under. `create_schemas=False` leaves out CREATE SCHEMA statements.
+    `table_format`: "iceberg" or "delta", needed when the output is both."""
     m, base = _load(output, location)
-    fmt = m.table_format
-    if fmt is None:
-        raise ValueError("the output holds no Iceberg or Delta tables")
+    fmt = _format(m, table_format)
     if engine == "databricks" and fmt == "iceberg":
         raise ValueError(UNITY_ICEBERG)
     if engine in ("glue", "rest"):
@@ -127,7 +127,7 @@ def register_statements(
     if catalog is None and not (engine == "spark" and fmt == "delta") and engine != "snowflake":
         raise ValueError(f"{engine} needs the catalog to register the tables in")
     prefix = [catalog] if catalog else []
-    entries = _entries(m, base, schema_map, engine)
+    entries = _entries(m, base, schema_map, engine, fmt)
     out = []
     if create_schemas:
         for schema in sorted({tuple(e[0]) for e in entries}):
@@ -166,11 +166,25 @@ def register_statements(
     return out
 
 
-def _entries(m: GenerationManifest, base: str, schema_map, engine: str) -> list[tuple[list[str], str, str]]:
+def _format(m: GenerationManifest, table_format: str | None) -> str:
+    """The table format to register: `table_format`, or the output's only one."""
+    formats = m.formats()
+    if not formats:
+        raise ValueError("the output holds no Iceberg or Delta tables")
+    if table_format is None:
+        if len(formats) > 1:
+            raise ValueError(f"the output is {' and '.join(formats)} tables: pass table_format")
+        return formats[0]
+    if table_format not in formats:
+        raise ValueError(f"the output holds no {table_format} tables (it has {', '.join(formats)})")
+    return table_format
+
+
+def _entries(m: GenerationManifest, base: str, schema_map, engine: str, fmt: str) -> list[tuple[list[str], str, str]]:
     """(target schema levels, table name, table root URL) per table, sorted."""
     entries = []
     for t in m.tables:
-        if m.table_format == "iceberg":
+        if fmt == "iceberg":
             ns, name, folder = list(t.iceberg.namespace), t.iceberg.name, t.iceberg.folder
         else:
             ns, name, folder = ["default"], t.name, t.files[0].path.split("/", 1)[0] if t.files else t.name
@@ -187,6 +201,7 @@ def register_requests(
     prefix: str | None = None,
     catalog_id: str | None = None,
     create_namespaces: bool = True,
+    table_format: str | None = None,
 ) -> list[dict]:
     """API requests that register every generated table in a catalog service, namespaces first.
     Returned as plain dicts for the user to send; nothing is sent from here.
@@ -202,14 +217,12 @@ def register_requests(
       the table's metadata location. Multi-level namespaces are joined with the unit separator
       (%1F) in paths. `prefix` is the catalog's prefix from its /v1/config, if it has one.
 
-    `output`, `schema_map` and `location` are as for register_statements."""
+    `output`, `schema_map`, `location` and `table_format` are as for register_statements."""
     m, base = _load(output, location)
-    fmt = m.table_format
-    if fmt is None:
-        raise ValueError("the output holds no Iceberg or Delta tables")
+    fmt = _format(m, table_format)
     if target not in TARGETS[fmt]:
         raise ValueError(f"{fmt} tables can be registered through {', '.join(TARGETS[fmt])}, not {target!r}")
-    entries = _entries(m, base, schema_map, target)
+    entries = _entries(m, base, schema_map, target, fmt)
     out: list[dict] = []
     if target == "glue":
         account = {"CatalogId": catalog_id} if catalog_id else {}

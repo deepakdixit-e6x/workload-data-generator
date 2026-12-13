@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.10",
+ "$comment": "workload-data-generator.manifest/1.11",
  "$defs": {
   "BatchOutput": {
    "additionalProperties": false,
@@ -66,6 +66,18 @@
      "description": "integer; a decimal string when its magnitude exceeds 2^53",
      "title": "Chunk"
     },
+    "delta_stats": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Delta Stats"
+    },
     "end_row": {
      "anyOf": [
       {
@@ -78,6 +90,18 @@
      ],
      "description": "integer; a decimal string when its magnitude exceeds 2^53",
      "title": "End Row"
+    },
+    "iceberg_stats": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Iceberg Stats"
     },
     "partition": {
      "anyOf": [
@@ -196,7 +220,7 @@
   },
   "IcebergTable": {
    "additionalProperties": false,
-   "description": "Where an Iceberg table is: its namespace and name in the catalog, and its folder (relative to\nthe output folder; data files under <folder>/data/, metadata under <folder>/metadata/).",
+   "description": "Where an Iceberg table is: its namespace and name in the catalog, and its folder (relative to\nthe output folder): from 1.11 the table's own folder, data files as plain Parquet output places\nthem and metadata under <folder>/metadata/ (before 1.11: <namespace>/<table>, data under data/).",
    "properties": {
     "folder": {
      "title": "Folder",
@@ -604,6 +628,25 @@
    ],
    "default": null,
    "title": "Table Format"
+  },
+  "table_formats": {
+   "anyOf": [
+    {
+     "items": {
+      "enum": [
+       "iceberg",
+       "delta"
+      ],
+      "type": "string"
+     },
+     "type": "array"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Table Formats"
   },
   "tables": {
    "items": {

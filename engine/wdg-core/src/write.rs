@@ -56,21 +56,6 @@ pub struct ParquetOptions {
     pub compression: Compression,
     /// rows per row group (a chunk with more rows gets several row groups)
     pub row_group_rows: usize,
-    /// the table format the files are for: its type mapping (and Iceberg's field ids)
-    pub flavor: Flavor,
-}
-
-/// Table format of Parquet output (docs/design/table-formats.md).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Flavor {
-    /// plain Parquet: the plan's types as they are
-    #[default]
-    Plain,
-    /// Iceberg data files: Iceberg types (int, long, decimal(20,0) for uint64) and field ids
-    Iceberg,
-    /// Delta data files: Delta types (wider signed ints for unsigned, decimal(20,0) for uint64,
-    /// time and uuid as text) and add-action statistics
-    Delta,
 }
 
 pub const DEFAULT_ZSTD_LEVEL: i32 = 3;
@@ -81,7 +66,6 @@ impl Default for ParquetOptions {
         ParquetOptions {
             compression: Compression::Zstd(DEFAULT_ZSTD_LEVEL),
             row_group_rows: DEFAULT_ROW_GROUP_ROWS,
-            flavor: Flavor::Plain,
         }
     }
 }
@@ -177,8 +161,10 @@ pub struct FileResult {
     pub sha256: String,
     /// rows in the file
     pub rows: u64,
-    /// Delta add-action statistics (JSON) of a Delta data file
-    pub stats: Option<String>,
+    /// Parquet files: the Iceberg manifest-entry metrics (JSON keyed by field id)
+    pub iceberg_stats: Option<String>,
+    /// Parquet files: the Delta add-action statistics (JSON)
+    pub delta_stats: Option<String>,
     /// (column, canonical text or None for Hive's default partition) of a partitioned file
     pub partition: Vec<(String, Option<String>)>,
 }
@@ -316,11 +302,12 @@ fn write_typed<W: Write + Send>(
     cols: &[usize],
     fmt: Format,
     w: W,
-    stats: &mut Option<String>,
+    stats: &mut Stats,
 ) -> Result<(), String> {
     match fmt {
         Format::Parquet(o) => {
-            *stats = write_parquet(plan, t, rows, cols, &o, w)?;
+            let (i, d) = write_parquet(plan, t, rows, cols, &o, w)?;
+            *stats = (Some(i), Some(d));
             Ok(())
         }
         Format::Arrow(o) => crate::typed_out::write_arrow(plan, t, rows, cols, &o, w),
@@ -329,8 +316,12 @@ fn write_typed<W: Write + Send>(
     }
 }
 
-/// Writes rows (in this order) and columns of table t as one Parquet file to `w`; returns the
-/// Delta statistics of a Delta data file.
+/// (Iceberg metrics, Delta statistics) of a Parquet file; (None, None) for other formats.
+type Stats = (Option<String>, Option<String>);
+
+/// Writes rows (in this order) and columns of table t as one Parquet file to `w`, in the lake
+/// type mapping with Iceberg field ids, so the same file serves plain Parquet, Iceberg and Delta
+/// readers; returns its (Iceberg metrics, Delta statistics).
 fn write_parquet<W: Write + Send>(
     plan: &Plan,
     t: usize,
@@ -338,18 +329,12 @@ fn write_parquet<W: Write + Send>(
     cols: &[usize],
     o: &ParquetOptions,
     w: W,
-) -> Result<Option<String>, String> {
+) -> Result<(String, String), String> {
     let tab = &plan.tables[t];
     let cs: Vec<_> = cols.iter().map(|&c| &tab.columns[c]).collect();
-    let types: Vec<_> = cs
-        .iter()
-        .map(|c| columnar::flavor_type(o.flavor, &c.dtype))
-        .collect();
-    let mut schema = columnar::schema_as(&cs, &types);
-    let plain = schema.clone();
-    if o.flavor == Flavor::Iceberg {
-        schema = columnar::with_field_ids(&tab.columns, cols, &schema);
-    }
+    let types: Vec<_> = cs.iter().map(|c| columnar::lake_type(&c.dtype)).collect();
+    let plain = columnar::schema_as(&cs, &types);
+    let schema = columnar::with_field_ids(&tab.columns, cols, &plain);
     let mut pw = ArrowWriter::try_new(w, schema.clone(), Some(parquet_properties(o)?))
         .map_err(|e| e.to_string())?;
     // Iceberg: NaN count of each float leaf reached through structs (Parquet statistics leave NaN
@@ -361,20 +346,17 @@ fn write_parquet<W: Write + Send>(
         .map(|l| (!l.repeated && matches!(l.dtype, DType::Float32 | DType::Float64)).then_some(0))
         .collect();
     for part in rows.chunks(o.row_group_rows.max(1)) {
-        let mut b = columnar::batch_as(plan, t, part, cols, &types, &plain)?;
-        if o.flavor == Flavor::Iceberg {
-            count_nans(&b, &mut nans);
-            b = columnar::relabel(&b, &schema)?;
-        }
+        let b = columnar::batch_as(plan, t, part, cols, &types, &plain)?;
+        count_nans(&b, &mut nans);
+        let b = columnar::relabel(&b, &schema)?;
         pw.write(&b).map_err(|e| e.to_string())?;
         pw.flush().map_err(|e| e.to_string())?;
     }
     let meta = pw.close().map_err(|e| e.to_string())?;
-    Ok(match o.flavor {
-        Flavor::Delta => Some(crate::stats::delta_stats(&meta, &cs, &types)),
-        Flavor::Iceberg => Some(crate::stats::iceberg_stats(&meta, &cs, &types, &nans)),
-        Flavor::Plain => None,
-    })
+    Ok((
+        crate::stats::iceberg_stats(&meta, &cs, &types, &nans),
+        crate::stats::delta_stats(&meta, &cs, &types),
+    ))
 }
 
 /// Adds the NaN values of each float leaf of batch `b` to `nans` (one entry per Parquet leaf, None
@@ -465,14 +447,15 @@ fn write_chunk(
                 sha256,
                 rows,
                 partition,
-                stats: None,
+                iceberg_stats: None,
+                delta_stats: None,
             }
         };
     let layout = match layout {
         Some(l) if !(l.partition.is_empty() && l.sort.is_empty()) => l,
         _ => {
             let rel = format!("{folder}/part-{k:05}.{}", fmt.extension());
-            let mut stats = None;
+            let mut stats: Stats = (None, None);
             let w = match fmt {
                 Format::Csv => {
                     let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
@@ -490,7 +473,7 @@ fn write_chunk(
                 }
             };
             let mut f = file(rel, Vec::new(), end.min(tab.rows) - start, w);
-            f.stats = stats;
+            (f.iceberg_stats, f.delta_stats) = stats;
             return Ok(vec![f]);
         }
     };
@@ -539,10 +522,10 @@ fn write_chunk(
             }
         }
     }
-    // Iceberg data files keep their partition columns (readers need every required field)
-    let keep_all = matches!(fmt, Format::Parquet(o) if o.flavor == Flavor::Iceberg);
+    // Hive convention: partition columns are in the folder names, not in the files (Iceberg and
+    // Delta readers take them from the partition values in the table metadata)
     let cols: Vec<usize> = (0..tab.columns.len())
-        .filter(|c| keep_all || !layout.partition.contains(c))
+        .filter(|c| !layout.partition.contains(c))
         .collect();
     let mut results = Vec::new();
     let mut i = 0;
@@ -560,7 +543,7 @@ fn write_chunk(
             format!("{d}/part-{k:05}.{}", fmt.extension())
         };
         let group = &rows[i..j];
-        let mut stats = None;
+        let mut stats: Stats = (None, None);
         let w = if fmt != Format::Csv {
             let rs: Vec<u64> = group.iter().map(|g| g.2).collect();
             write_file(out, &rel, |hw| {
@@ -601,7 +584,7 @@ fn write_chunk(
             .zip(group[0].3.iter().cloned())
             .collect();
         let mut f = file(rel, part, (j - i) as u64, w);
-        f.stats = stats;
+        (f.iceberg_stats, f.delta_stats) = stats;
         results.push(f);
         i = j;
     }
@@ -614,8 +597,11 @@ fn journal_line(files: &[FileResult], table: &str, chunk: u64, start: u64, end: 
         .iter()
         .map(|f| {
             let mut v = serde_json::json!({"path": f.path, "bytes": f.bytes, "sha256": f.sha256, "rows": f.rows});
-            if let Some(s) = &f.stats {
-                v["stats"] = serde_json::Value::String(s.clone());
+            if let Some(s) = &f.iceberg_stats {
+                v["iceberg_stats"] = serde_json::Value::String(s.clone());
+            }
+            if let Some(s) = &f.delta_stats {
+                v["delta_stats"] = serde_json::Value::String(s.clone());
             }
             if !f.partition.is_empty() {
                 v["partition"] = serde_json::Value::Array(

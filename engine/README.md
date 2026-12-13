@@ -21,9 +21,10 @@ built with maturin; see `packages/workload-engine/README.md`, "Wheels".
 
 Nested columns (lists, maps, structs) are canonical JSON text in CSV (generator-semantics.md 4.7
 and 6.1) and native nested columns in Parquet (`nested_out.rs`). Object stores (`sink.rs`,
-`docs/design/sinks.md`): s3://, gs://, az://. Iceberg data files (`ParquetOptions.flavor`:
-Iceberg types and field ids; metadata in `workload_engine.tables`). Delta data files (Delta types and add-action
-statistics from the Parquet footer).
+`docs/design/sinks.md`): s3://, gs://, az://. Parquet files are written once, in
+one type mapping for plain Parquet, Iceberg and Delta (`columnar::lake_type`), with Iceberg field
+ids; each file's Iceberg metrics and Delta add-action statistics come back from the footer, for
+`add_table_metadata` (metadata in `workload_engine.tables`).
 
 Dependencies: `arrow-array`, `arrow-buffer`, `arrow-schema` and `parquet` (arrow-rs) for Parquet,
 with only the `zstd` and `snap` codecs; `arrow-ipc` (zstd, lz4) and `arrow-avro` (deflate, snappy,

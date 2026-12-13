@@ -1,8 +1,9 @@
 """Table formats over Parquet output: Iceberg v2 metadata (catalog-less, version-hint layout) and
-Delta Lake logs (docs/design/table-formats.md). The data files are the Parquet chunk files that
-generate wrote with the format's type mapping; this module writes only the metadata, from the plan
-and the generation manifest. No wall clock: every timestamp is TIMESTAMP_MS, and ids derive from the
-plan seed and the table name."""
+Delta Lake logs (docs/design/table-formats.md). The data files are the Parquet chunk files generate
+wrote, once, in the lake type mapping every reader takes (wdg-core columnar::lake_type); this module
+writes only the metadata, from the plan and the generation manifest (rows and statistics per file).
+No wall clock: every timestamp is TIMESTAMP_MS, and ids derive from the plan seed and the table
+name."""
 
 from __future__ import annotations
 
@@ -123,19 +124,24 @@ def _iceberg_type(tree: tuple, ids: dict) -> Any:
         if arg[0] > 38:
             raise ValueError(f"Iceberg decimals have at most 38 digits, not {tree[1]}")
         return f"decimal({arg[0]}, {arg[1]})"
-    simple = {"float32": "float", "float64": "double", "bool": "boolean", "date": "date", "time": "time",
-              "timestamp": "timestamp", "timestamptz": "timestamptz", "uuid": "uuid", "string": "string",
+    # time and uuid are their canonical text in the Parquet files (Delta has neither type)
+    simple = {"float32": "float", "float64": "double", "bool": "boolean", "date": "date", "time": "string",
+              "timestamp": "timestamp", "timestamptz": "timestamptz", "uuid": "string", "string": "string",
               "binary": "binary"}  # fmt: skip
     return simple[kind]
 
 
-def iceberg_schema(columns: list) -> tuple[dict, int]:
-    """(Iceberg schema, last column id): columns get ids 1..n, nested fields n+1 on."""
+def iceberg_schema(columns: list, partition: list[str] | None = None) -> tuple[dict, int]:
+    """(Iceberg schema, last column id): columns get ids 1..n, nested fields n+1 on. Partition
+    columns are optional: the data files leave them out (Hive convention), and readers fill a
+    missing optional field from the file's identity partition value (pyiceberg does so only for
+    optional fields)."""
+    part = set(partition or [])
     trees = [parse_label(c.type)[0] for c in columns]
     next_id = [len(columns) + 1]
     ids = [_assign_ids(t, next_id) for t in trees]
     fields = [
-        {"id": i + 1, "name": c.name, "required": not c.nullable, "type": _iceberg_type(t, d)}
+        {"id": i + 1, "name": c.name, "required": not c.nullable and c.name not in part, "type": _iceberg_type(t, d)}
         for i, (c, t, d) in enumerate(zip(columns, trees, ids, strict=True))
     ]
     return {"type": "struct", "schema-id": 0, "fields": fields}, next_id[0] - 1
@@ -200,7 +206,7 @@ def _sid(seed: Any, table: str, what: str) -> bytes:
 def _iceberg_table(plan: Plan, t: TableOutput, root: str, folder: str) -> dict[str, bytes]:
     """Metadata files of one table, by path relative to the table folder."""
     pt = next(x for x in plan.tables if x.name == t.name)
-    schema, last_id = iceberg_schema(pt.columns)
+    schema, last_id = iceberg_schema(pt.columns, t.partition_by)
     ids = {c.name: i + 1 for i, c in enumerate(pt.columns)}
     part = t.partition_by or []
     spec_fields = [
@@ -230,7 +236,8 @@ def _iceberg_table(plan: Plan, t: TableOutput, root: str, folder: str) -> dict[s
         {"status": 1, "snapshot_id": snapshot, "sequence_number": 1, "file_sequence_number": 1,
          "data_file": {"content": 0, "file_path": f"{root}/{f.path[len(folder) + 1 :]}", "file_format": "PARQUET",
                        "partition": {n: _partition_value((f.partition or {}).get(n), types[n]) for n in part},
-                       "record_count": f.rows, "file_size_in_bytes": f.bytes, **_metrics(f.stats)}}
+                       "record_count": f.rows, "file_size_in_bytes": f.bytes,
+                       **_metrics(f.iceberg_stats or f.stats)}}
         for f in t.files
     ]  # fmt: skip
     manifest_name = f"metadata/{table_uuid}-m0.avro"
@@ -339,10 +346,11 @@ def _delta_type(tree: tuple) -> Any:
         return {"type": "struct", "fields": [{"name": n, "type": _delta_type(t), "nullable": True, "metadata": {}}
                                              for n, t in tree[1]]}  # fmt: skip
     kind, arg = _leaf_kind(tree[1])
-    if kind == "int":
-        return {8: "byte", 16: "short", 32: "integer", 64: "long"}[arg]
-    if kind == "uint":
-        return {8: "short", 16: "integer", 32: "long", 64: "decimal(20,0)"}[arg]
+    # the lake type mapping of the Parquet files: int32 or int64, uint64 as decimal(20,0)
+    if kind in ("int", "uint"):
+        if kind == "uint" and arg == 64:
+            return "decimal(20,0)"
+        return "long" if arg == 64 or (kind == "uint" and arg == 32) else "integer"
     if kind == "decimal":
         if arg[0] > 38:
             raise ValueError(f"Delta decimals have at most 38 digits, not {tree[1]}")
@@ -381,7 +389,7 @@ def _delta_table(plan: Plan, t: TableOutput, version: str) -> dict[str, bytes]:
         pv = {n: (v if v != "" else None) for n, v in (f.partition or {}).items()}
         lines.append({"add": {"path": quote(_in_table(f), safe="/="), "partitionValues": pv, "size": f.bytes,
                               "modificationTime": TIMESTAMP_MS, "dataChange": True,
-                              "stats": f.stats or json.dumps({"numRecords": f.rows})}})  # fmt: skip
+                              "stats": f.delta_stats or f.stats or json.dumps({"numRecords": f.rows})}})  # fmt: skip
     text = "".join(json.dumps(x, sort_keys=True, separators=(",", ":")) + "\n" for x in lines)
     return {DELTA_LOG: text.encode()}
 

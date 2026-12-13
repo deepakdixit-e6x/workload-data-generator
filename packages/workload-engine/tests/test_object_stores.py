@@ -26,6 +26,7 @@ from test_verify_data import LAYOUT, _tpch
 
 from workload_engine import (
     _engine,
+    add_table_metadata,
     catalog_rows,
     download,
     generate,
@@ -33,6 +34,7 @@ from workload_engine import (
     merge_shards,
     relocate_tables,
 )
+from workload_models.manifest import load_manifest
 from workload_planner import verify_data
 
 VECTORS = Path(__file__).resolve().parents[2] / "workload-planner" / "tests" / "vectors"
@@ -291,16 +293,16 @@ def test_iceberg_tables_in_object_stores(emulators, tmp_path, kind):
     url = _url(emulators, kind, "ice")
     m = generate(plan, url, format="parquet", table_format="iceberg")
     store = _engine.ObjectStore(url)
-    meta = json.loads(store.get("default/nation/metadata/v1.metadata.json"))
-    assert meta["location"] == f"{url}/default/nation"
-    assert store.get("default/nation/metadata/version-hint.text") == b"1"
+    meta = json.loads(store.get("nation/metadata/v1.metadata.json"))
+    assert meta["location"] == f"{url}/nation"
+    assert store.get("nation/metadata/version-hint.text") == b"1"
     snap = meta["snapshots"][0]["manifest-list"]
-    assert snap.startswith(f"{url}/default/nation/metadata/") and store.head(snap[len(url) + 1 :]) is not None
-    assert m.table_format == "iceberg"
+    assert snap.startswith(f"{url}/nation/metadata/") and store.head(snap[len(url) + 1 :]) is not None
+    assert m.formats() == ["iceberg"]
     # the catalog file is in the warehouse too, pointing at the metadata by URL
     (tmp_path / "catalog.db").write_bytes(store.get("catalog.db"))
     rows = catalog_rows(tmp_path / "catalog.db")["iceberg_tables"]
-    assert ("wdg", "default", "nation", f"{url}/default/nation/metadata/v1.metadata.json", None, "TABLE") in rows
+    assert ("wdg", "default", "nation", f"{url}/nation/metadata/v1.metadata.json", None, "TABLE") in rows
 
 
 @pytest.mark.engine
@@ -313,7 +315,7 @@ def test_delta_tables_in_object_stores(emulators, tmp_path, kind):
     generate(plan, url, format="parquet", table_format="delta")
     log = "nation/_delta_log/00000000000000000000.json"
     assert _engine.ObjectStore(url).get(log) == (tmp_path / "local" / log).read_bytes()
-    assert local.table_format == "delta"
+    assert local.formats() == ["delta"]
 
 
 @pytest.mark.engine
@@ -347,3 +349,30 @@ def test_download_table_formats(emulators, tmp_path, kind, table_format):
         table = cat.load_table((*t.iceberg.namespace, t.iceberg.name))
         assert table.metadata.location == f"{copy.as_uri()}/{t.iceberg.folder}"
         assert table.scan().to_arrow().num_rows == t.rows, t.name
+
+
+@pytest.mark.engine
+@live
+@pytest.mark.parametrize("kind", STORES)
+def test_add_table_metadata_in_object_stores(emulators, tmp_path, kind):
+    """Parquet written once to the store, then Iceberg and Delta metadata added over it in place:
+    no data object is written again, and a download reads like a local run with both added."""
+    w, p = _tpch()
+    url = _url(emulators, kind, "add")
+    m = generate(p, url, format="parquet", layout=LAYOUT)
+    store = _engine.ObjectStore(url)
+    heads = {f.path: store.head(f.path) for t in m.tables for f in t.files}
+    add_table_metadata(p, url, "iceberg")
+    both = add_table_metadata(p, url, "delta")
+    assert add_table_metadata(p, url, "delta") == both  # idempotent
+    assert {f.path: store.head(f.path) for t in m.tables for f in t.files} == heads
+    assert both.formats() == ["delta", "iceberg"] and load_manifest(store.get("manifest.json").decode()) == both
+    got = download(url, tmp_path / "copy")
+    assert got == both
+    r = verify_data(p, w, tmp_path / "copy")
+    assert r.ok
+    local = generate(p, tmp_path / "local", format="parquet", layout=LAYOUT)
+    add_table_metadata(p, tmp_path / "local", "delta")
+    log = "nation/_delta_log/00000000000000000000.json"
+    assert store.get(log) == (tmp_path / "local" / log).read_bytes()  # relative paths: identical
+    assert [t.files for t in local.tables] == [t.files for t in both.tables]

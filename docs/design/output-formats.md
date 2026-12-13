@@ -30,7 +30,7 @@ any machine, within one engine version:
 - `created_by` is `workload-data-generator wdg-core <engine version>`; no time, host, user or path
   is written anywhere.
 - The only key-value metadata is `ARROW:schema` (the Arrow schema, so Arrow readers get the
-  time zone and the UUID extension back).
+  time zone back).
 - Every writer setting is fixed in the engine (`wdg-core/src/write.rs`, `parquet_properties`):
   format version 1.0 pages, dictionary encoding on, column-chunk statistics, 1 MiB data and
   dictionary page limits, no bloom filters. A change to any of them is a change of output, made
@@ -38,29 +38,46 @@ any machine, within one engine version:
 
 **Compression**: `zstd` (default; level 1..22, default 3), `snappy` or `none`.
 
-**Types** (plan `columns[].type` → Parquet):
+**Types** (plan `columns[].type` → Parquet). One mapping, the "lake" mapping
+(`wdg-core` `columnar::lake_type`), valid for plain Parquet, Iceberg and Delta readers at once, so
+`add_table_metadata` can make the same files Iceberg and Delta tables (`table-formats.md`):
 
 | Plan type | Parquet physical | Parquet logical type | Value |
 |---|---|---|---|
-| `int8`, `int16`, `int32` | INT32 | INT(8/16/32, signed) | the integer |
-| `int64` | INT64 | INT(64, signed) | |
-| `uint8`, `uint16`, `uint32` | INT32 | INT(8/16/32, unsigned) | |
-| `uint64` | INT64 | INT(64, unsigned) | |
+| `int8`, `int16`, `int32`, `uint8`, `uint16` | INT32 | | the integer |
+| `int64`, `uint32` | INT64 | | |
+| `uint64` | FIXED_LEN_BYTE_ARRAY | DECIMAL(20, 0) | |
 | `float32` / `float64` | FLOAT / DOUBLE | | the binary32 / binary64 value |
 | `bool` | BOOLEAN | | |
 | `decimal(p,s)`, p ≤ 9 / ≤ 18 / ≤ 38 | INT32 / INT64 / FIXED_LEN_BYTE_ARRAY | DECIMAL(p, s) | unscaled integer at scale `s`, rounded as canonical text rounds |
 | `decimal(p,s)`, 38 < p ≤ 76 | FIXED_LEN_BYTE_ARRAY | DECIMAL(p, s) | |
 | `date` | INT32 | DATE | days since 1970-01-01 |
-| `time` | INT64 | TIME(MICROS, not adjusted to UTC) | microseconds since midnight |
+| `time` | BYTE_ARRAY | STRING | the canonical text (`HH:MM:SS[.ffffff]`) |
 | `timestamp` | INT64 | TIMESTAMP(MICROS, isAdjustedToUTC=false) | microseconds since 1970-01-01 00:00:00 |
 | `timestamptz` | INT64 | TIMESTAMP(MICROS, isAdjustedToUTC=true) | the UTC instant (the canonical text is that instant in UTC) |
-| `uuid` | FIXED_LEN_BYTE_ARRAY(16) | UUID | the 16 bytes, big-endian (the text's hex digits in order) |
+| `uuid` | BYTE_ARRAY | STRING | the canonical text (lowercase, hyphenated) |
 | `binary`, `binary(n)` | BYTE_ARRAY | | the bytes |
 | `string`, `char(n)`, `varchar(n)` | BYTE_ARRAY | STRING | the text |
 | `list<..>`, `list<..>[n]`, `map<..>`, `struct<..>` | nested group | LIST, MAP, or a group | see "Nested columns" |
 
-UUIDs are stored as 16 bytes with the UUID logical type (not as text) because that is what Parquet
-defines for them and what engines read back as UUID (DuckDB, Spark, Trino).
+Why this mapping (manifest format 1.11, decision 0003): Iceberg has no 8- or 16-bit integers and
+no unsigned types; Delta has no unsigned, `time` or `uuid` types. So
+every integer is INT32 or INT64 with no width annotation (unsigned ones widened, `uint64` as
+`decimal(20,0)`), and `time` and `uuid` are their canonical text. Values are unchanged; a reader
+that wants the plan type casts (`verify_data` does). Before 1.11 plain Parquet kept the narrow,
+unsigned, TIME and UUID types.
+
+**Field ids.** Every field carries its Iceberg field id (`PARQUET:field_id`): column i is i + 1,
+nested fields from n + 1 on (table-formats.md, "Table metadata"). Plain Parquet readers ignore
+them.
+
+**Partition columns** are not in the files: their values are in the folder names (Hive
+convention), and Iceberg and Delta readers take them from the partition values in the table
+metadata.
+
+**Per-file statistics.** The engine records each Parquet file's row count and its Iceberg metrics
+and Delta statistics (from the footer, NaNs counted while writing) in the manifest
+(`rows`, `iceberg_stats`, `delta_stats`), which is all `add_table_metadata` needs.
 
 **Nested columns** are native Parquet nested columns (written by arrow-rs with the standard
 definition and repetition levels):
@@ -72,7 +89,7 @@ definition and repetition levels):
   Entries keep the order of the canonical JSON (generator-semantics.md 4.7); keys are typed (an
   `int32` key is an INT32, not text).
 - `struct<..>` is a group with one OPTIONAL field per struct field, in declaration order.
-- Leaves map as the flat types above (a `uuid` field is FLBA(16) with the UUID type, and so on).
+- Leaves map as the flat types above (a `uuid` field is its text, a `uint64` a decimal, and so on).
 
 Nulls are kept at every level: a null list, map or struct, a null element, map value or field.
 The engine builds a nested cell from its canonical JSON text (generated, pinned by a witness, or

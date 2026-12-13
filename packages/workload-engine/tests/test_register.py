@@ -98,8 +98,9 @@ def test_trino_and_snowflake_iceberg(iceberg):
     paths = {
         p.this.name for s in tables_sql for p in s.find_all(exp.Property) if p.name.upper() == "METADATA_FILE_PATH"
     }
+    text = "\n".join(sf)
     assert paths == {f"{t.iceberg.folder}/metadata/v1.metadata.json" for t in m.tables} or all(
-        "METADATA_FILE_PATH = 'shop/" in s or "METADATA_FILE_PATH = 'lake/" in s for s in sf if "ICEBERG" in s
+        f"METADATA_FILE_PATH = '{t.iceberg.folder}/metadata/v1.metadata.json'" in text for t in m.tables
     )
     with pytest.raises(ValueError, match="not under the external volume"):
         register_statements(root, "snowflake", external_volume="v", catalog_integration="c", volume_location="s3://x")
@@ -158,7 +159,7 @@ def test_errors(tmp_path):
         register_statements(tmp_path / "ice", "trino")
     with pytest.raises(ValueError, match="not 'athena'"):
         register_statements(tmp_path / "ice", "athena", catalog="c")
-    assert m.table_format is None
+    assert m.formats() == []
 
 
 @pytest.mark.engine

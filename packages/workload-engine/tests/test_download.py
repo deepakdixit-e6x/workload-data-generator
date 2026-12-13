@@ -134,8 +134,8 @@ def test_relocate_tables_points_iceberg_at_the_copy(tmp_path, remote):
     # relocating gives what generating into that folder gives
     direct = generate(plan, tmp_path / "direct", format="parquet", table_format="iceberg")
     assert relocated.model_copy(update={"metadata_files": None}) == direct.model_copy(update={"metadata_files": None})
-    meta = json.loads((copy / "default/nation/metadata/v1.metadata.json").read_text())
-    assert meta["location"] == f"{copy.as_uri()}/default/nation"
+    meta = json.loads((copy / "nation/metadata/v1.metadata.json").read_text())
+    assert meta["location"] == f"{copy.as_uri()}/nation"
 
 
 def test_relocate_tables_checks_its_input(tmp_path):

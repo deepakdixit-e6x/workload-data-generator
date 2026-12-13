@@ -52,17 +52,17 @@ def test_tpch_warehouse_through_the_catalog(tmp_path):
     m = generate(plan, tmp_path, format="parquet", table_format="iceberg", layout=TPCH_LAYOUT)
     assert m.iceberg_catalog.model_dump() == {"type": "sqlite", "file": "catalog.db", "name": "wdg"}
     nation = next(t for t in m.tables if t.name == "nation")
-    assert nation.iceberg.model_dump() == {"namespace": ["default"], "name": "nation", "folder": "default/nation"}
-    assert all(f.path.startswith("default/nation/data/n_regionkey=") for f in nation.files)  # partitioned
+    assert nation.iceberg.model_dump() == {"namespace": ["default"], "name": "nation", "folder": "nation"}
+    assert all(f.path.startswith("nation/n_regionkey=") for f in nation.files)  # partitioned
     cat = _catalog(tmp_path)
     assert cat.list_namespaces() == [("default",)]
     assert sorted(cat.list_tables("default")) == sorted(("default", t["name"]) for t in plan["tables"])
     assert cat.load_namespace_properties("default") == {"exists": "true"}
     _check_tables(cat, plan, m)
-    # the table metadata is where the catalog says, and the Hadoop layout (version-hint) is kept
-    assert (tmp_path / "default/nation/metadata/version-hint.text").read_text() == "1"
+    # the table metadata is in the table's Parquet folder, where the catalog says (with a version-hint)
+    assert (tmp_path / "nation/metadata/version-hint.text").read_text() == "1"
     loc = cat.load_table(("default", "nation")).metadata_location
-    assert loc == (tmp_path / "default/nation/metadata/v1.metadata.json").resolve().as_uri()
+    assert loc == (tmp_path / "nation/metadata/v1.metadata.json").resolve().as_uri()
 
 
 def test_namespaces_from_schemas_and_catalogs(tmp_path):
@@ -71,10 +71,10 @@ def test_namespaces_from_schemas_and_catalogs(tmp_path):
     # two source catalogs (shop, lake): the catalog is a first namespace level
     got = {t.name: (t.iceberg.namespace, t.iceberg.name, t.iceberg.folder) for t in m.tables}
     assert got == {
-        "customer": (["shop", "sales"], "customer", "shop/sales/customer"),
-        "sales.orders": (["shop", "sales"], "orders", "shop/sales/orders"),
-        "archive.orders": (["shop", "archive"], "orders", "shop/archive/orders"),
-        "events": (["lake", "raw"], "events", "lake/raw/events"),
+        "customer": (["shop", "sales"], "customer", "customer"),
+        "sales.orders": (["shop", "sales"], "orders", "sales.orders"),
+        "archive.orders": (["shop", "archive"], "orders", "archive.orders"),
+        "events": (["lake", "raw"], "events", "events"),
     }
     cat = _catalog(tmp_path / "wh")
     assert sorted(cat.list_namespaces()) == [("lake",), ("shop",)]
@@ -84,12 +84,7 @@ def test_namespaces_from_schemas_and_catalogs(tmp_path):
     # one source catalog: the schema alone is the namespace
     one = _two_schemas(tmp_path, DDL.replace("lake.raw.events", "shop.raw.events"))
     m1 = generate(one, tmp_path / "one", format="parquet", table_format="iceberg")
-    assert sorted(t.iceberg.folder for t in m1.tables) == [
-        "archive/orders",
-        "raw/events",
-        "sales/customer",
-        "sales/orders",
-    ]
+    assert sorted(t.iceberg.folder for t in m1.tables) == ["archive.orders", "customer", "events", "sales.orders"]
     assert sorted(_catalog(tmp_path / "one").list_namespaces()) == [("archive",), ("raw",), ("sales",)]
 
 
@@ -160,7 +155,7 @@ def test_catalog_options(tmp_path):
     plan = _plan("small_plan.json")
     m = generate(plan, tmp_path / "none", format="parquet", table_format="iceberg", iceberg_catalog=None)
     assert m.iceberg_catalog is None and not (tmp_path / "none/catalog.db").exists()
-    assert all(t.iceberg.folder == f"default/{t.name}" for t in m.tables)  # the same layout
+    assert all(t.iceberg.folder == t.name for t in m.tables)  # the same layout
     m = generate(
         plan, tmp_path / "named", format="parquet", table_format="iceberg", catalog_name="c1", catalog_file="cat/x.db"
     )
@@ -194,4 +189,4 @@ def test_namespace_with_a_dot_is_refused(tmp_path):
     with pytest.raises(ValueError, match="splits on"):
         generate(p, tmp_path / "wh", format="parquet", table_format="iceberg")
     m = generate(p, tmp_path / "wh", format="parquet", table_format="iceberg", iceberg_catalog=None)
-    assert sorted(t.iceberg.folder for t in m.tables) == ["a.b/t", "c/u"]
+    assert sorted(t.iceberg.folder for t in m.tables) == ["t", "u"]
