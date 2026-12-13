@@ -441,8 +441,24 @@ with bounded deterministic selection, maximum depth 8. Implemented in plan
 format 1.1 (`generator-semantics.md` 4.7): lists and maps of 0..8 entries
 (fixed-size arrays: their size), elements, map values and nullable struct
 fields null at 1/20, map keys never null and never nested; an entry whose key
-repeats an earlier one is left out. Predicates on struct fields, list elements
-and map values are not witnessed yet: such queries are `approximate`.
+repeats an earlier one is left out.
+
+Predicates inside nested columns are witnessed: comparisons, IN, LIKE and IS
+[NOT] NULL on struct fields (`a.b`, `a['b']`, `struct_extract`, ClickHouse
+`tupleElement`), list elements by position (`x[i]`, `element_at`; each
+dialect's first index, read through sqlglot) and map entries (`m[k]`,
+`element_at`, Snowflake `m['k']`); "some element" predicates
+(`array_contains` / `contains` / `has` / `list_contains`, `exists(x, e -> ..)`,
+`v = ANY(x)`); `map_contains_key`; and sizes (`size`, `cardinality`, `len`,
+`ARRAY_SIZE`). The witness row pins the whole column as its canonical JSON
+text (4.7), built to satisfy all of them: the constrained parts take values
+that satisfy their predicates, every other part a non-null value of its node's
+domain, lists and maps their shortest length that fits. No generator change:
+both generators write a pinned nested value as it is. Not witnessed
+(`approximate`): negated nested predicates, negative list positions, filters on
+rows made by `UNNEST` / `LATERAL VIEW explode`, and predicates that compare
+nested values with other columns. Literals inside nested values do not feed
+the nested generators' domains, so only witness rows are sure to match them.
 
 ## Witness rows (L0 guarantee)
 

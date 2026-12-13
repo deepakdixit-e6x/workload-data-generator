@@ -12,6 +12,8 @@ from collections import defaultdict
 from typing import Any
 
 import sqlglot
+from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 
 from ..generate.reference import ReferenceGenerator
 
@@ -104,6 +106,32 @@ class Materializer:
                     needed[t] |= rows
                     changed = True
         return out
+
+
+def duckdb_sql(stmt: exp.Expression, dialect: str, plan: dict[str, Any]) -> str:
+    """The query in DuckDB SQL. Fixes what sqlglot's translation gets wrong for nested values:
+    it moves an integer map key like a list subscript (codes[1] is the entry with key 1, not the
+    first element), writes map_contains_key with its arguments swapped and size(map) as a list
+    length, and keeps ClickHouse's tupleElement, which DuckDB lacks."""
+    tree = sqlglot.parse_one(stmt.sql(dialect), read=dialect)
+    maps = {c["name"] for t in plan["tables"] for c in t["columns"] if c["type"].startswith("map<")}
+    shift = Dialect.get_or_raise(dialect).INDEX_OFFSET - Dialect.get_or_raise("duckdb").INDEX_OFFSET
+    for b in list(tree.find_all(exp.Bracket)):
+        if not (isinstance(b.this, exp.Column) and b.this.name in maps) or b.args.get("offset") is not None:
+            continue
+        if len(b.expressions) == 1 and isinstance(b.expressions[0], exp.Literal) and b.expressions[0].is_int:
+            b.expressions[0].replace(exp.Literal.number(int(b.expressions[0].this) + shift))
+    for z in list(tree.find_all(exp.ArraySize)):
+        if isinstance(z.this, exp.Column) and z.this.name in maps:
+            z.replace(exp.Anonymous(this="cardinality", expressions=[z.this]))
+    for m in list(tree.find_all(exp.MapContainsKey)):
+        m.replace(exp.Anonymous(this="map_contains", expressions=[m.this, m.args["key"]]))
+    for f in list(tree.find_all(exp.Anonymous)):
+        if f.name.lower() == "tupleelement" and len(f.expressions) == 2:
+            arg = f.expressions[1]
+            name = "struct_extract" if isinstance(arg, exp.Literal) and arg.is_string else "struct_extract_at"
+            f.replace(exp.Anonymous(this=name, expressions=list(f.expressions)))
+    return tree.sql("duckdb")
 
 
 def _q(name: str) -> str:
@@ -208,11 +236,10 @@ def verify(
     status = {q["id"]: q["l0"] for q in plan["queries"]["items"]}
     results = []
     for qid, source, stmt in statements:
-        sql = stmt.sql(dialect)
         try:
             if located:
                 _use(con, (sessions or {}).get(source, (None, None)), located)
-            duck_sql = sqlglot.transpile(sql, read=dialect, write="duckdb")[0]
+            duck_sql = duckdb_sql(stmt, dialect, plan)
             n = len(con.execute(duck_sql).fetchall())
             results.append({"id": qid, "l0": status.get(qid), "rows": n})
         except Exception as e:  # report any engine error per query

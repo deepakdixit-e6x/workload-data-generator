@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
@@ -39,11 +41,20 @@ class Instance:
     negated: bool
 
 
+# A step into a nested value: ("field", name) of a struct, ("index", i) of a list (0-based),
+# ("key", k) of a map, or ("any", g): some element of a list, the same one for every predicate
+# of group g (array_contains, exists(list, x -> ...), x = ANY(list)).
+Step = tuple[str, Any]
+
+
 @dataclass
 class Pred:
     cell: Cell
-    op: str  # eq ne lt le gt ge in like not_like is_null not_null prefix prefix_in year_in
+    op: str  # eq ne lt le gt ge in like not_like is_null not_null prefix prefix_in year_in size present
     value: Any = None
+    # where inside a nested column the predicate applies; () is the column itself. "size" (value:
+    # (comparison op, n)) applies to a list or map, "present" to a map entry (its key exists).
+    path: tuple[Step, ...] = ()
 
 
 @dataclass
@@ -120,8 +131,12 @@ def inline_ctes(stmt: exp.Expression) -> exp.Expression:
 
 
 class _Analyzer:
-    def __init__(self, qa: QueryAnalysis, schema: Schema, scopes: list[Scope]):
+    def __init__(self, qa: QueryAnalysis, schema: Schema, scopes: list[Scope], index_offset: int = 0):
         self.qa = qa
+        # the dialect's first array index: sqlglot parses x[i] as x[i - index_offset]
+        self.index_offset = index_offset
+        self.lambda_vars: dict[str, tuple[Cell, tuple[Step, ...], dict]] = {}
+        self.any_groups = 0
         self.schema = schema
         self.scopes = scopes
         self.scope_index = {id(s): i for i, s in enumerate(scopes)}
@@ -198,6 +213,9 @@ class _Analyzer:
         """('cell', Cell, transform) | ('const', value) | None"""
         while isinstance(node, exp.Paren):
             node = node.this
+        nested = self.nested_operand(scope, node)
+        if nested is not None:
+            return nested
         if isinstance(node, exp.Column):
             c = self.resolve(scope, node)
             return ("cell", c, None) if c else None
@@ -231,6 +249,194 @@ class _Analyzer:
         except NotConst:
             return None
 
+    # ---- nested values ---------------------------------------------------------------
+    def nested_operand(self, scope: Scope, node: exp.Expression):
+        """A value inside a nested column, ('cell', cell, ('path', steps, leaf type)), or the size
+        of a list or map, ('cell', cell, ('size', steps)). None if the node is neither."""
+        if isinstance(node, (exp.Cast, exp.TryCast)):  # info:city::string
+            inner = self.nested_operand(scope, node.this)
+            if inner is not None and inner[2][0] == "path":
+                return inner
+            return None
+        if isinstance(node, (exp.ArraySize, exp.Length)):  # size(x), cardinality(x), len(x)
+            target = self.path_of(scope, node.this)
+            if target is not None and target[2]["kind"] in ("list", "map"):
+                return ("cell", target[0], ("size", target[1]))
+            return None
+        if not isinstance(node, (exp.Dot, exp.Bracket, exp.StructExtract, exp.JSONExtract, exp.Anonymous)):
+            if not (isinstance(node, (exp.Column, exp.Identifier)) and node.name in self.lambda_vars):
+                return None
+        target = self.path_of(scope, node)
+        if target is None or not target[1]:
+            return None
+        return ("cell", target[0], ("path", target[1], target[2]))
+
+    def path_of(self, scope: Scope, node: exp.Expression) -> tuple[Cell, tuple[Step, ...], dict] | None:
+        """(cell, steps, type at the end of the steps) of a nested column or a value inside one."""
+        while isinstance(node, exp.Paren):
+            node = node.this
+        if isinstance(node, (exp.Column, exp.Identifier)):
+            table = node.table if isinstance(node, exp.Column) else ""
+            if not table and node.name in self.lambda_vars:
+                return self.lambda_vars[node.name]
+            if table in self.lambda_vars and isinstance(node, exp.Column):  # x.field in a lambda
+                base = self.lambda_vars[table]
+                return self.step(base, ("field", node.name))
+            if not isinstance(node, exp.Column):
+                return None
+            c = self.resolve(scope, node)
+            if c is None:
+                return None
+            t = self.coltype(c)
+            return (c, (), t) if t["kind"] in ("list", "map", "struct") else None
+        if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Identifier):
+            base = self.path_of(scope, node.this)
+            return self.step(base, ("field", node.expression.name)) if base else None
+        if isinstance(node, exp.StructExtract):
+            base = self.path_of(scope, node.this)
+            name = node.expression
+            if base and isinstance(name, exp.Literal) and name.is_string:
+                return self.step(base, ("field", name.this))
+            return None
+        if isinstance(node, exp.Anonymous) and node.name.lower() == "tupleelement" and len(node.expressions) == 2:
+            base = self.path_of(scope, node.expressions[0])
+            arg = node.expressions[1]
+            if base is None or base[2]["kind"] != "struct" or not isinstance(arg, exp.Literal):
+                return None
+            if arg.is_string:
+                return self.step(base, ("field", arg.this))
+            i = int(arg.this) - 1  # ClickHouse tuple positions start at 1
+            fields = base[2]["fields"]
+            return self.step(base, ("field", fields[i]["name"])) if 0 <= i < len(fields) else None
+        if isinstance(node, exp.Bracket) and len(node.expressions) == 1:
+            base = self.path_of(scope, node.this)
+            if base is None:
+                return None
+            try:
+                v = evaluate(node.expressions[0])
+            except NotConst:
+                self.qa.note(f"non-constant subscript: {node.sql()[:80]}")
+                return None
+            kind = base[2]["kind"]
+            offset = node.args.get("offset")
+            if kind == "struct" and isinstance(v, str):
+                return self.step(base, ("field", v))
+            if kind == "list" and isinstance(v, (int, Fraction)) and not isinstance(v, bool):
+                # element_at keeps the written index and records its base; a subscript was moved
+                # to base 0 by the parser
+                i = int(v) - (int(offset) if offset is not None else 0)
+                if v != int(v) or i < 0:
+                    self.qa.note(f"list subscript not used for witnesses: {node.sql()[:80]}")
+                    return None
+                return self.step(base, ("index", i))
+            if kind == "map":
+                if offset is None and isinstance(v, int) and not isinstance(v, bool):
+                    v += self.index_offset  # the parser took the key for a list index
+                return self.step(base, ("key", v))
+            return None
+        if isinstance(node, exp.JSONExtract) and isinstance(node.expression, exp.JSONPath):
+            cur = self.path_of(scope, node.this)
+            for part in node.expression.expressions:
+                if cur is None:
+                    return None
+                if isinstance(part, exp.JSONPathRoot):
+                    continue
+                if isinstance(part, exp.JSONPathKey):
+                    k = part.this
+                    cur = self.step(cur, ("key", k) if cur[2]["kind"] == "map" else ("field", k))
+                elif isinstance(part, exp.JSONPathSubscript) and isinstance(part.this, int):
+                    cur = self.step(cur, ("index", part.this) if cur[2]["kind"] == "list" else ("key", part.this))
+                else:
+                    return None
+            return cur
+        return None
+
+    def step(self, base: tuple[Cell, tuple[Step, ...], dict], s: Step) -> tuple[Cell, tuple[Step, ...], dict] | None:
+        """One step further into a nested value, checked against its type."""
+        cell, steps, t = base
+        kind = t["kind"]
+        if s[0] == "field" and kind == "struct":
+            fields = t["fields"]
+            f = next((f for f in fields if f["name"] == s[1]), None)
+            if f is None:  # names compare exactly, then case-folded
+                f = next((f for f in fields if f["name"].casefold() == str(s[1]).casefold()), None)
+            return (cell, (*steps, ("field", f["name"])), f["type"]) if f else None
+        if s[0] in ("index", "any") and kind == "list":
+            return (cell, (*steps, s), t["element"])
+        if s[0] == "key" and kind == "map":
+            try:
+                k = coerce(s[1], t["key"])
+            except NotConst:
+                return None
+            return (cell, (*steps, ("key", k)), t["value"])
+        return None
+
+    def nested_pred(self, witness: bool, cell: Cell, op: str, value: Any, steps: tuple, leaf: dict | None) -> None:
+        """A predicate inside a nested column: its literal is coerced to the type it is compared
+        with. Literals inside nested values do not feed the column's generator."""
+        self.use(cell, "filtered")
+        if leaf is not None and op not in ("is_null", "not_null", "like", "not_like", "prefix", "prefix_in", "year_in"):
+            try:
+                value = [coerce(v, leaf) for v in value] if op == "in" else coerce(value, leaf)
+            except NotConst as e:
+                self.qa.note(f"literal {value!r} not coercible to a nested field: {e}")
+                return
+            if value is NULL:
+                return
+        self.pred(witness, cell, op, value, steps)
+
+    def handle_contains(self, scope: Scope, c: exp.Expression, witness: bool) -> bool:
+        """array_contains / has / list_contains, map_contains_key and exists(list, x -> ...)."""
+        if isinstance(c, exp.ArrayContains):
+            target = self.path_of(scope, c.this)
+            val = c.expression
+            while isinstance(val, (exp.Cast, exp.TryCast)) and val.to.this == exp.DataType.Type.VARIANT:
+                val = val.this  # Snowflake: ARRAY_CONTAINS(5::variant, a)
+            try:
+                v = evaluate(val)
+            except NotConst:
+                v = None
+            if target is None or target[2]["kind"] != "list" or v is None or v is NULL:
+                return False
+            g = self.new_any_group()
+            self.nested_pred(witness, target[0], "eq", v, (*target[1], ("any", g)), target[2]["element"])
+            return True
+        if isinstance(c, exp.MapContainsKey):
+            target = self.path_of(scope, c.this)
+            try:
+                k = evaluate(c.args["key"])
+            except NotConst:
+                return False
+            entry = self.step(target, ("key", k)) if target else None
+            if entry is None:
+                return False
+            self.nested_pred(witness, entry[0], "present", None, entry[1], None)
+            return True
+        if isinstance(c, exp.Exists) and isinstance(c.args.get("expression"), exp.Lambda):
+            lam = c.expression
+            target = self.path_of(scope, c.this)
+            if target is None or target[2]["kind"] != "list" or len(lam.expressions) != 1:
+                return False
+            g = self.new_any_group()
+            elem = self.step(target, ("any", g))
+            name = lam.expressions[0].name
+            saved = self.lambda_vars.get(name)
+            self.lambda_vars[name] = elem
+            try:
+                for part in self.conjuncts(lam.this):
+                    self.handle_one(scope, part, witness)
+            finally:
+                if saved is None:
+                    del self.lambda_vars[name]
+                else:
+                    self.lambda_vars[name] = saved
+            return True
+        return False
+
+    def new_any_group(self) -> int:
+        self.any_groups += 1
+        return self.any_groups
+
     # ---- recording -------------------------------------------------------------------
     def tc(self, cell: Cell) -> tuple[str, str]:
         return self.qa.instances[cell.inst].table, cell.col
@@ -257,9 +463,9 @@ class _Analyzer:
         self.qa.literals.append((t, c, op, v))
         return v
 
-    def pred(self, witness: bool, cell: Cell, op: str, value: Any = None) -> None:
+    def pred(self, witness: bool, cell: Cell, op: str, value: Any = None, path: tuple = ()) -> None:
         if witness and not self.qa.instances[cell.inst].negated:
-            self.qa.preds.append(Pred(cell, op, value))
+            self.qa.preds.append(Pred(cell, op, value, path))
 
     def equal(self, witness: bool, a: Cell, b: Cell) -> None:
         ta, tb = self.tc(a), self.tc(b)
@@ -322,8 +528,10 @@ class _Analyzer:
             o = self.operand(scope, c.this)
             if o and o[0] == "cell" and isinstance(c.expression, exp.Null):
                 self.use(o[1], "is_null")
-                self.pred(witness, o[1], "is_null")
+                self.null_pred(witness, o, "is_null")
                 return
+        if self.handle_contains(scope, c, witness):
+            return
         if isinstance(c, exp.Exists):
             return  # correlation predicates live in the subquery scope
         if isinstance(c, exp.Boolean):
@@ -342,7 +550,7 @@ class _Analyzer:
                 o = self.operand(scope, inner.this)
                 if o and o[0] == "cell":
                     self.use(o[1], "is_null")
-                    self.pred(witness, o[1], "is_null")
+                    self.null_pred(witness, o, "is_null")
             else:
                 self.handle_like(scope, inner, witness, negated=False)
             return
@@ -357,7 +565,7 @@ class _Analyzer:
             o = self.operand(scope, inner.this)
             if o and o[0] == "cell":
                 self.use(o[1], "not_null")
-                self.pred(witness, o[1], "not_null")
+                self.null_pred(witness, o, "not_null")
         elif isinstance(inner, exp.Exists):
             self.qa.note("NOT EXISTS: anti-join not guaranteed by witnesses")
         elif type(inner) in _CMP:
@@ -366,7 +574,26 @@ class _Analyzer:
         else:
             self.qa.note(f"negated predicate not used for witnesses: {inner.sql()[:80]}")
 
+    def null_pred(self, witness: bool, o: tuple, op: str) -> None:
+        if o[2] is not None and o[2][0] == "path":
+            self.nested_pred(witness, o[1], op, None, o[2][1], None)
+        elif o[2] is not None and o[2][0] == "size":
+            self.qa.note(f"{op} on a size is not used for witnesses")
+        else:
+            self.pred(witness, o[1], op)
+
     def handle_cmp(self, scope: Scope, op: str, left: exp.Expression, right: exp.Expression, witness: bool) -> None:
+        for a, b, o in ((left, right, op), (right, left, _FLIP[op])):  # x = ANY(list)
+            if isinstance(b, exp.Any) and o == "eq":
+                target = self.path_of(scope, b.this)
+                try:
+                    v = evaluate(a)
+                except NotConst:
+                    v = None
+                if target is not None and target[2]["kind"] == "list" and v is not None and v is not NULL:
+                    g = self.new_any_group()
+                    self.nested_pred(witness, target[0], "eq", v, (*target[1], ("any", g)), target[2]["element"])
+                    return
         if isinstance(right, exp.Subquery) or isinstance(left, exp.Subquery):
             self.qa.note("comparison with a scalar subquery is not guaranteed")
             return
@@ -396,6 +623,15 @@ class _Analyzer:
             self.qa.note("comparison with NULL")
             return
         self.use(cell, "filtered")
+        if transform is not None and transform[0] == "path":
+            self.nested_pred(witness, cell, op, value, transform[1], transform[2])
+            return
+        if transform is not None and transform[0] == "size":
+            if isinstance(value, bool) or not isinstance(value, (int, Fraction)) or value != int(value):
+                self.qa.note(f"size compared with {value!r} is not used for witnesses")
+                return
+            self.pred(witness, cell, "size", (op, int(value)), transform[1])
+            return
         if transform is None:
             self.use(cell, "eq" if op == "eq" else ("ne" if op == "ne" else "range"))
             v = self.literal(cell, op, value)
@@ -454,6 +690,13 @@ class _Analyzer:
         if not values:
             return
         self.use(cell, "filtered")
+        if transform is not None and transform[0] == "path":
+            if negated:
+                for v in values:
+                    self.nested_pred(witness, cell, "ne", v, transform[1], transform[2])
+            else:
+                self.nested_pred(witness, cell, "in", values, transform[1], transform[2])
+            return
         if transform is None:
             self.use(cell, "eq")
             coerced = [
@@ -479,8 +722,12 @@ class _Analyzer:
             pattern = evaluate(c.expression)
         except NotConst:
             pattern = None
-        if o is None or o[0] != "cell" or o[2] is not None or not isinstance(pattern, str):
+        nested = o is not None and o[0] == "cell" and o[2] is not None and o[2][0] == "path"
+        if o is None or o[0] != "cell" or (o[2] is not None and not nested) or not isinstance(pattern, str):
             self.qa.note(f"LIKE predicate not used for witnesses: {c.sql()[:80]}")
+            return
+        if nested:
+            self.nested_pred(witness, o[1], "not_like" if negated else "like", pattern, o[2][1], o[2][2])
             return
         cell = o[1]
         self.use(cell, "filtered")
@@ -513,7 +760,9 @@ class _Analyzer:
 
     def drop_anti_joins(self, nullable_insts: set[int]) -> None:
         """LEFT JOIN r ... WHERE r.col IS NULL keeps rows without a match: no witness for r."""
-        anti = {p.cell.inst for p in self.qa.preds if p.op == "is_null" and p.cell.inst in nullable_insts}
+        anti = {
+            p.cell.inst for p in self.qa.preds if p.op == "is_null" and not p.path and p.cell.inst in nullable_insts
+        }
         if not anti:
             return
         for i in anti:
@@ -566,6 +815,11 @@ class _Analyzer:
                     if cell:
                         self.use(cell, "aggregated")
         self.drop_anti_joins(nullable_insts)
+
+
+def index_offset(dialect: str) -> int:
+    """The dialect's first list index (1 in DuckDB, Trino, ClickHouse; 0 in Spark, Snowflake)."""
+    return Dialect.get_or_raise(dialect).INDEX_OFFSET
 
 
 def is_full_scan(stmt: exp.Expression) -> bool:
@@ -700,7 +954,7 @@ def analyze_workload(
             qa.note(f"could not resolve columns: {str(e).splitlines()[0][:160]}")
             diags.warn("workload.qualify_failed", f"{qid}: could not resolve columns", error=str(e)[:200])
             continue
-        _Analyzer(qa, schema, scopes).run()
+        _Analyzer(qa, schema, scopes, index_offset(dialect)).run()
     return out
 
 

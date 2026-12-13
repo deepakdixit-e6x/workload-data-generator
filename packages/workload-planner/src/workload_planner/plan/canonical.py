@@ -11,6 +11,8 @@ import math
 from fractions import Fraction
 from typing import Any
 
+from ..generate.reference import json_string
+
 CANONICAL_CSV = {
     "delimiter": "|",
     "line_terminator": "\\n",
@@ -75,9 +77,30 @@ def int_width(v: int) -> int:
     return len(str(v))
 
 
+def json_text(value: Any, t: dict[str, Any]) -> str:
+    """Canonical JSON text of a value (generator semantics 6.1). Lists are Python lists, maps
+    lists of (key, value) pairs, structs lists of field values in declaration order."""
+    if value is None:
+        return "null"
+    k = t["kind"]
+    if k == "list":
+        return "[" + ",".join(json_text(e, t["element"]) for e in value) + "]"
+    if k == "map":
+        return "{" + ",".join(json_string(text(a, t["key"])) + ":" + json_text(b, t["value"]) for a, b in value) + "}"
+    if k == "struct":
+        parts = (
+            json_string(f["name"]) + ":" + json_text(x, f["type"]) for f, x in zip(t["fields"], value, strict=True)
+        )
+        return "{" + ",".join(parts) + "}"
+    s = text(value, t)
+    return s if k in ("int", "decimal", "float", "bool") else json_string(s)
+
+
 def text(value: Any, t: dict[str, Any]) -> str:
     """Canonical text of a non-null value, before CSV quoting (what plan.json stores for values)."""
     k = t["kind"]
+    if k in ("list", "map", "struct") and not isinstance(value, str):
+        return json_text(value, t)
     if k == "int":
         return str(int(value))
     if k == "decimal":

@@ -26,6 +26,7 @@ from ..normalize.constfold import NotConst, coerce
 from .canonical import text as value_text
 from .domains import ColumnPlan
 from .keys import IntKey, composite_components, first_child, lead_row, max_group
+from .nested import NestedUnsat, build_value
 
 _MAX_GROUP_SEARCH = 4096
 _ROW_DETERMINED = {
@@ -282,6 +283,10 @@ class _Chooser:
         return (cands[0] if cands else None), False
 
 
+def _choose(t: dict[str, Any], nullable: bool, gen: dict[str, Any], preds: list[Pred], h: int) -> tuple[Any, bool]:
+    return _Chooser(t, nullable, gen, h).choose(preds)
+
+
 class WitnessPlanner:
     def __init__(
         self,
@@ -320,6 +325,9 @@ class WitnessPlanner:
         members: dict[Cell, list[Cell]] = defaultdict(list)
         cons: dict[Cell, list[Pred]] = defaultdict(list)
         cells: set[Cell] = set()
+        # predicates inside nested columns pin the whole value (below), apart from the classes
+        plain = [p for p in qa.preds if not p.path and p.op != "size"]
+        inside = [p for p in qa.preds if p.path or p.op == "size"]
         for a, b in qa.equalities:
             uf.union(a, b)
             cells |= {a, b}
@@ -327,7 +335,7 @@ class WitnessPlanner:
             cells.add(p.cell)
         for c in sorted(cells, key=lambda c: (c.inst, c.col)):
             members[uf.find(c)].append(c)
-        for p in qa.preds:
+        for p in plain:
             cons[uf.find(p.cell)].append(p)
         inst_of = {i.id: i for i in qa.instances}
         used_insts = sorted({c.inst for c in cells})
@@ -540,9 +548,31 @@ class WitnessPlanner:
                         )
                         if msg not in st.notes:
                             st.notes.append(msg)
+        self._nested_values(qa, st, inside, specs, canon, inst_of, uf, members, cons)
         self._column_comparisons(qa, st, specs, canon, inst_of)
         tables = {canon(i): inst_of[i].table for i in used_insts}
         return modes, specs, tables
+
+    def _nested_values(self, qa, st, inside: list[Pred], specs, canon, inst_of, uf, members, cons) -> None:
+        """Pin a whole nested value satisfying the predicates on paths inside the column."""
+        groups: dict[tuple[int, str], list[Pred]] = defaultdict(list)
+        for p in inside:
+            groups[(canon(p.cell.inst), p.cell.col)].append(p)
+        for (i, col), preds in sorted(groups.items()):
+            t = inst_of[i].table
+            cells = sorted({p.cell for p in preds}, key=lambda c: (c.inst, c.col))
+            roots = {uf.find(c) for c in cells}
+            if any(len(members[r]) > 1 or any(p.op != "not_null" for p in cons.get(r, [])) for r in roots):
+                st.risks.append(f"conditions on {t}.{col} and inside it are not guaranteed together")
+                continue
+            column = self.schema.tables[t].column(col)
+            gen = self.cols[(t, col)].generator
+            try:
+                v = build_value(column.type, gen, False, preds, _choose, _hash(qa.id, i, col), f"{t}.{col}")
+            except NestedUnsat as e:
+                st.risks.append(f"nested predicates on {e}")
+                continue
+            specs[i][col] = ("value", v)
 
     def _column_comparisons(self, qa: QueryAnalysis, st: QueryStatus, specs, canon, inst_of) -> None:
         """a < b style predicates between columns: pin one side, then set the other relative to it.
