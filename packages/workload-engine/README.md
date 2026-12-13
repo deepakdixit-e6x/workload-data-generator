@@ -67,6 +67,10 @@ Build: `uv sync` builds the extension with maturin (needs a Rust toolchain). Rus
 
 ## Wheels
 
+Test build 0.1.0rc1 is available as a container image and as wheels on a GitHub pre-release:
+[docs/ext/container-and-wheels.md](../../docs/ext/container-and-wheels.md). The image is built from
+the repository's `Dockerfile`.
+
 The engine ships as one binary wheel per platform. Each wheel is `abi3` (tag `cp312-abi3`), so the
 same file works on CPython 3.12 and every later version. Supported platforms:
 

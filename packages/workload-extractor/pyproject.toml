@@ -1,13 +1,13 @@
 [project]
 name = "workload-extractor"
-version = "0.1.0"
+version = "0.1.0rc1"
 description = "Extracts DDL, query history and column statistics from supported query engines into a bundle"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = [
-    "workload-models",
+    "workload-models>=0.1.0rc1,<0.2",
     "jinja2>=3.1",
     "sqlglot==30.40.0",  # same pin as the planner: identifier quoting and the read-only check
 ]  # engine drivers come per engine, as extras

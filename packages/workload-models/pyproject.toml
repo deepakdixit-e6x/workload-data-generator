@@ -1,6 +1,6 @@
 [project]
 name = "workload-models"
-version = "0.1.0"
+version = "0.1.0rc1"
 description = "Shared contracts (Pydantic models + JSON Schemas): extraction bundle, workload profile, plan, manifest"
 readme = "README.md"
 requires-python = ">=3.12"

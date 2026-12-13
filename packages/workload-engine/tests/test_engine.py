@@ -161,5 +161,7 @@ def test_package_and_engine_versions_agree():
     root = Path(__file__).resolve().parents[3]
     py = tomllib.loads((root / "packages/workload-engine/pyproject.toml").read_text())["project"]["version"]
     rust = tomllib.loads((root / "engine/Cargo.toml").read_text())["workspace"]["package"]["version"]
-    assert py == rust == workload_engine.ENGINE_VERSION == workload_engine.__version__
+    assert rust == workload_engine.ENGINE_VERSION
+    assert py == workload_engine.__version__  # PEP 440 spelling of the Cargo version
+    assert py == rust.replace("-rc.", "rc").replace("-a.", "a").replace("-b.", "b")
     assert importlib.metadata.version("workload-engine") == py
