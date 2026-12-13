@@ -55,19 +55,21 @@ NESTED = ("list", "map", "struct")
 _FIXED_SIZE = re.compile(r">\[([0-9]+)\]$")
 
 
-def column_type(c: dict[str, Any], inside: bool = False) -> str:
+def column_type(c: dict[str, Any], inside: bool = False, binary_text: bool = True) -> str:
     """DuckDB type of a plan column (or nested node): nested types from their generator's nodes.
-    Binary values inside nested values stay hex text (VARCHAR)."""
+    Binary values inside nested values stay hex text (VARCHAR) when `binary_text` (as canonical
+    JSON has them); typed formats (Parquet) store them as bytes (BLOB)."""
     g = c["generator"]
     k = g["kind"]
     if k == "list":
         m = _FIXED_SIZE.search(c["type"])
-        return f"{column_type(g['element'], True)}[{m.group(1) if m else ''}]"
+        return f"{column_type(g['element'], True, binary_text)}[{m.group(1) if m else ''}]"
     if k == "map":
-        return f"MAP({column_type(g['key'], True)}, {column_type(g['value'], True)})"
+        return f"MAP({column_type(g['key'], True, binary_text)}, {column_type(g['value'], True, binary_text)})"
     if k == "struct":
-        return "STRUCT(" + ", ".join(f"{_q(f['name'])} {column_type(f, True)}" for f in g["fields"]) + ")"
-    if inside and c["type"].startswith("binary"):
+        fields = (f"{_q(f['name'])} {column_type(f, True, binary_text)}" for f in g["fields"])
+        return "STRUCT(" + ", ".join(fields) + ")"
+    if inside and binary_text and c["type"].startswith("binary"):
         return "VARCHAR"
     return duck_type(c["type"])
 

@@ -234,15 +234,6 @@ def test_layout(tmp_path):
         assert "i_flag" not in names
 
 
-def test_verify_data_refuses_parquet_for_now(tmp_path):
-    from workload_planner.verify.data import DataError, verify_data
-
-    plan = _plan("small_plan.json")
-    generate(plan, tmp_path, format="parquet")
-    with pytest.raises(DataError, match="parquet"):
-        verify_data(plan, [], "duckdb", tmp_path)
-
-
 def test_nested_columns_are_native(tmp_path):
     generate(_plan("nested_plan.json"), tmp_path, format="parquet")
     con = _con()

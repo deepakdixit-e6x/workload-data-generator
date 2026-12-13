@@ -297,6 +297,9 @@ class DataVerifyResult:
     # history result sizes (L1): per template target, estimate, actual and |ln((actual+1)/(target+1))|,
     # and the median of that error; reported, not part of `ok`
     cardinality: dict[str, Any] = field(default_factory=dict)
+    # format of the files verified ("csv", "parquet"); sizing.planned_bytes are canonical CSV bytes
+    # whatever the format, sizing.bytes what was written
+    data_format: str = "csv"
 
     @property
     def ok(self) -> bool:
@@ -320,8 +323,8 @@ def verify_data(
     *,
     check_files: bool = True,
 ) -> DataVerifyResult:
-    """Load the generated CSV in `data_dir` (written by workload_engine.generate for this plan) into
-    DuckDB and run the workload on the full data. Reports planned against actual bytes, primary key
+    """Load the generated data in `data_dir` (CSV or Parquet, written by workload_engine.generate
+    for this plan) into DuckDB and run the workload on the full data. Reports planned against actual bytes, primary key
     duplicates and nulls, foreign keys without a parent, and the rows each query returns.
 
     `check_files` compares every file's SHA-256 with manifest.json (sizes are always compared).
@@ -344,4 +347,5 @@ def verify_data(
         res["guaranteed_failures"],
         res["results"],
         res["cardinality"],
+        res["data_format"],
     )

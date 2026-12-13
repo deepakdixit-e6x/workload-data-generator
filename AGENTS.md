@@ -32,6 +32,7 @@ uv sync                       # install all packages + dev tools (one workspace,
 scripts/check.sh              # lint + format check + tests (Python and Rust): run before every commit
 uv run python scripts/run_benchmarks.py   # plan + verify the three benchmarks into out/benchmarks/
 uv run python scripts/run_benchmarks.py --data-sf 1   # also generate + verify full CSV at SF1 (max SF10; deleted after)
+uv run python scripts/run_benchmarks.py --data-sf 1 --data-format parquet   # the same as Parquet
 ```
 
 ## Rules that must not break

@@ -39,7 +39,7 @@ generate(p, "out/tpch_1gb_pq", format="parquet")  # same values, typed; zstd lev
   value, texts bytewise), then by row number. Tables not in `layout` use their DDL partition
   columns (`PARTITIONED BY`), if any; give `{"partition_by": []}` to turn that off. Partition
   values that differ only in letter case are refused (one folder on macOS and Windows). Layout
-  never changes values; `verify_data` loads laid-out folders.
+  never changes values; `verify_data` loads laid-out folders, CSV or Parquet.
 - `generate(..., format="parquet", compression="zstd", compression_level=3,
   row_group_rows=1_048_576)` writes the same values as Parquet (`<table>/part-<chunk:05>.parquet`;
   compression `zstd` (levels 1..22), `snappy` or `none`). Files are byte-identical for any thread
