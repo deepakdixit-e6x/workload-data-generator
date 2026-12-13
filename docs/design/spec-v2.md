@@ -544,8 +544,19 @@ in `plan.json` reports its target, estimate and status (solved, compromise,
 not_modeled with a reason); `verify_data` adds actual rows and the median
 absolute log-ratio error. Rows scanned (L2) are reported only: generated files
 have no pruning layout. Region LPs for jointly constrained ranges are not
-implemented yet. The acceptance threshold stays open; the error is reported
-and does not fail verification.
+implemented yet.
+
+Also modeled (decision 0002, amended): OR (branches independent: 1 - product of
+the branches' miss chances; ORs of literals on one column are one exact literal
+union), IN lists, `<>` / NOT IN / NOT LIKE (the rows that avoid the values;
+the values' mixture weights are solved down), and ranges on string columns
+(their share of background strings counted exactly in byte order; not a
+variable). Join fan-out stays fixed at one parent per child row: a skewed
+foreign-key distribution would change the generators and is not done.
+
+Acceptance: a template passes when |ln((actual + 1) / (target + 1))| ≤ ln 2
+(within a factor of two), a run when the median over its targeted templates
+does. `verify_data` reports pass / warn; it does not fail verification.
 
 ## Determinism contract
 
@@ -700,8 +711,8 @@ widths, explicit float operations, and no dependence on NumPy version changes.
 9. Every supported query in the test workloads returns ≥ 1 row (L0), verified
    by running the workload on generated data.
 10. With history, L1/L2 per-query error is reported, and on the reference test
-    workloads the median absolute log-ratio error meets a threshold set after
-    the first benchmark.
+    workloads the median absolute log-ratio error is at most ln 2 (a factor of
+    two; decision 0002).
 11. Primary keys are unique and non-null; foreign keys resolve except for the
     configured orphan rate.
 12. Unsupported types, lossy sink mappings, unparseable DDL, cyclic
@@ -732,7 +743,6 @@ widths, explicit float operations, and no dependence on NumPy version changes.
 - Whether complex types (struct, array, map) are required in M1 or can follow
   in M5.
 - Handling of CTAS in DDL: currently ignored for generation.
-- L1/L2 error threshold for acceptance criterion 10.
 - Default orphan rate when the workload uses outer joins.
 
 ## Changes from v1

@@ -166,3 +166,107 @@ def test_integer_roots_on_the_grid():
         for k in (1, 2, 3, 5):
             x = root(r, k)
             assert x**k <= r < (x + Fraction(1, 2**32)) ** k or k == 1
+
+
+# ---- OR, IN, NOT, string ranges ------------------------------------------------------------------------
+def _sel(r: dict) -> Fraction:
+    return Fraction(r["estimate_rows"]) / Fraction(r["target_rows"])
+
+
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        ("SELECT o_id FROM orders WHERE o_status = 'F' OR o_status = 'O'", 30000),  # one column: a literal union
+        ("SELECT o_id FROM orders WHERE o_status = 'F' OR o_total > 500", 40000),  # across columns
+        ("SELECT o_id FROM orders WHERE o_status IN ('F', 'O', 'P')", 45000),
+        ("SELECT o_id FROM orders WHERE o_status <> 'F'", 80000),
+        ("SELECT o_id FROM orders WHERE o_status NOT IN ('F', 'O')", 70000),
+    ],
+)
+def test_or_in_and_not_targets_are_solved(query, rows):
+    p = _plan([("q", query, rows)])
+    r = _results(p)["q"]
+    assert r["status"] == "solved", r
+    assert abs(_sel(r) - 1) < Fraction(1, 50), r
+    assert "orders.o_status" in p["queries"]["solver"]["columns_changed"]
+
+
+def test_or_across_columns_shares_the_correction_between_branches():
+    p = _plan([("q", "SELECT o_id FROM orders WHERE o_status = 'F' OR o_total > 500", 40000)])
+    changed = p["queries"]["solver"]["columns_changed"]
+    assert changed == ["orders.o_status", "orders.o_total"]
+
+
+def test_or_with_a_join_inside_a_branch_is_not_modeled():
+    q = "SELECT o_id FROM orders, customer WHERE o_cust = c_id AND (o_status = 'F' OR c_segment = 'AUTO')"
+    r = _results(_plan([("q", q, 30000)]))["q"]
+    assert r["status"] == "solved"  # branches on two joined tables are still single-column filters
+    q2 = "SELECT o_id FROM orders, customer WHERE o_status = 'F' OR o_cust = c_id"
+    r2 = _plan([("q", q2, 30000)])["queries"]["templates"][0]["cardinality"]["result_rows"]
+    assert r2["status"] == "not_modeled"  # a join condition inside an OR
+
+
+def test_not_like_without_a_pattern_entry_is_estimated_not_solved():
+    # NOT LIKE literals are values the data should avoid: no mixture entry, nothing to solve
+    p = _plan([("q", "SELECT o_id FROM orders WHERE o_status NOT LIKE 'F%'", 75000)])
+    r = _results(p)["q"]
+    g = _gen(p, "orders", "o_status")
+    rows = next(t["rows"] for t in p["tables"] if t["name"] == "orders")
+    assert r["status"] == "compromise" and Fraction(r["estimate_rows"]) == rows * (1 - Fraction(g["null_fraction"]))
+
+
+def test_string_range_is_estimated_exactly():
+    from workload_planner.plan.solver import string_share
+
+    p = _plan([("q", "SELECT c_id FROM customer WHERE c_segment >= 'M' AND c_segment < 'm'", 5000)])
+    r = _results(p)["q"]
+    assert r["status"] in ("solved", "compromise"), r
+    g = _gen(p, "customer", "c_segment")
+    bg = g["generator"].get("background", g["generator"])
+    keep = 1 - Fraction(g["null_fraction"])
+    share = string_share(bg["length"]["min"], bg["length"]["max"], [("ge", "M"), ("lt", "m")])
+    rows = next(t["rows"] for t in p["tables"] if t["name"] == "customer")
+    assert Fraction(r["estimate_rows"]) == rows * keep * share
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        [("ge", "M")],
+        [("lt", "m")],
+        [("gt", "B2"), ("le", "x")],
+        [("ge", "0"), ("lt", "0")],
+        [("le", "~")],
+        [("gt", "")],
+    ],
+)
+def test_string_share_matches_brute_force(bounds):
+    from itertools import product
+
+    from workload_planner.plan.solver import ALNUM, string_share
+
+    chars = [bytes([c]) for c in ALNUM]
+    hits = Fraction(0)
+    for n in range(3):
+        strings = [b"".join(t) for t in product(chars, repeat=n)]
+        ok = sum(
+            1
+            for s in strings
+            if all({"lt": s < b, "le": s <= b, "gt": s > b, "ge": s >= b}[op] for op, v in bounds for b in [v.encode()])
+        )
+        hits += Fraction(ok, len(strings))
+    assert string_share(0, 2, bounds) == hits / 3
+
+
+def test_contradicting_literal_and_not_targets_get_a_compromise():
+    p = _plan(
+        [
+            ("a", "SELECT o_id FROM orders WHERE o_status = 'F'", 10000),  # F on 10%
+            ("b", "SELECT o_id FROM orders WHERE o_status <> 'F'", 50000),  # but not-F on only 50%
+        ]
+    )
+    res = _results(p)
+    assert {res["a"]["status"], res["b"]["status"]} == {"compromise"} or "compromise" in {
+        res["a"]["status"],
+        res["b"]["status"],
+    }

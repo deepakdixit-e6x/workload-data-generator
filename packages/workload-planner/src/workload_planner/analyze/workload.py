@@ -69,6 +69,11 @@ class QueryAnalysis:
     join_pairs: list[tuple[str, str, str, str]] = field(default_factory=list)
     preds: list[Pred] = field(default_factory=list)
     col_cmps: list[tuple[Cell, str, Cell]] = field(default_factory=list)  # a op b between columns
+    # OR conditions of the WHERE, for the result-size solver: per OR, the predicates of each branch
+    # (None: a branch that is not a conjunction of single-column filters); `or_first` holds the
+    # indices in `preds` of the first branches' predicates, which witness rows also use
+    or_groups: list[list[list[Pred]] | None] = field(default_factory=list)
+    or_first: set[int] = field(default_factory=set)
     literals: list[tuple[str, str, str, Any]] = field(default_factory=list)
     # literals of filters inside nested columns: (table, column, node path, op, value); the node
     # path names a node of the column's generator ("element", "map_key", "map_value", "field", f)
@@ -93,6 +98,7 @@ class QueryAnalysis:
         return sorted({i.table for i in self.instances})
 
 
+OR_NOTE = "OR: witness rows satisfy the first branch"
 _CMP = {exp.EQ: "eq", exp.NEQ: "ne", exp.LT: "lt", exp.LTE: "le", exp.GT: "gt", exp.GTE: "ge"}
 _FLIP = {"eq": "eq", "ne": "ne", "lt": "gt", "le": "ge", "gt": "lt", "ge": "le"}
 
@@ -153,6 +159,7 @@ class _Analyzer:
         self.unnest_vars: dict[tuple[str, str], tuple[Cell, tuple[Step, ...], dict]] = {}
         self.unnest_bare: dict[str, tuple[Cell, tuple[Step, ...], dict]] = {}
         self.any_groups = 0
+        self.capture: list[Pred] | None = None  # when set, predicates go here instead of qa.preds
         self.schema = schema
         self.scopes = scopes
         self.scope_index = {id(s): i for i, s in enumerate(scopes)}
@@ -619,7 +626,7 @@ class _Analyzer:
 
     def pred(self, witness: bool, cell: Cell, op: str, value: Any = None, path: tuple = ()) -> None:
         if witness and not self.qa.instances[cell.inst].negated:
-            self.qa.preds.append(Pred(cell, op, value, path))
+            (self.capture if self.capture is not None else self.qa.preds).append(Pred(cell, op, value, path))
 
     def equal(self, witness: bool, a: Cell, b: Cell) -> None:
         ta, tb = self.tc(a), self.tc(b)
@@ -639,6 +646,42 @@ class _Analyzer:
             return self.conjuncts(node.this) + self.conjuncts(node.expression)
         return [node]
 
+    def _marks(self) -> tuple[int, int, int]:
+        """What a filter on single columns does not add to: equalities, column comparisons, notes."""
+        return len(self.qa.equalities), len(self.qa.col_cmps), len(self.qa.notes)
+
+    def _capture(self, scope: Scope, branch: exp.Expression) -> list[Pred] | None:
+        """The predicates a later OR branch would give witness rows, with every other effect of
+        analyzing it again undone (the branch was analyzed already, without witnesses). None if
+        the branch is more than filters on single columns (joins, column comparisons, notes)."""
+        qa = self.qa
+        saved = (
+            len(qa.literals),
+            len(qa.nested_literals),
+            len(qa.equalities),
+            len(qa.col_cmps),
+            list(qa.notes),
+            set(qa.usage),
+            self.any_groups,
+            len(qa.preds),
+        )
+        mark = self._marks()
+        self.capture = []
+        try:
+            self.handle(scope, branch, True)
+            out = self.capture if self._marks() == mark and len(qa.preds) == saved[7] else None
+        finally:
+            self.capture = None
+            del qa.literals[saved[0] :]
+            del qa.nested_literals[saved[1] :]
+            del qa.equalities[saved[2] :]
+            del qa.col_cmps[saved[3] :]
+            qa.notes[:] = saved[4]
+            qa.usage.clear()
+            qa.usage.update(saved[5])
+            self.any_groups = saved[6]
+        return out
+
     def disjuncts(self, node: exp.Expression) -> list[exp.Expression]:
         while isinstance(node, exp.Paren):
             node = node.this
@@ -653,11 +696,22 @@ class _Analyzer:
     def handle_one(self, scope: Scope, c: exp.Expression, witness: bool) -> None:
         if isinstance(c, exp.Or):
             branches = self.disjuncts(c)
+            mark = self._marks()
+            first = len(self.qa.preds)
             self.handle(scope, branches[0], witness)
+            groups: list[list[Pred]] | None = [self.qa.preds[first:]] if self._marks() == mark else None
             for b in branches[1:]:
                 self.handle(scope, b, False)
-            if witness:
-                self.qa.note("OR: witness rows satisfy the first branch")
+            if self.capture is not None:  # an OR inside a captured branch: the solver does not model it
+                self.capture.append(Pred(Cell(0, ""), "or_inside_or"))
+            if witness and self.capture is None:
+                self.qa.note(OR_NOTE)
+                for b in branches[1:]:
+                    captured = self._capture(scope, b) if groups is not None else None
+                    groups = None if captured is None else [*groups, captured]
+                self.qa.or_groups.append(groups)
+                if groups is not None:
+                    self.qa.or_first.update(range(first, first + len(groups[0])))
             return
         if isinstance(c, exp.Not):
             self.handle_not(scope, c.this, witness)

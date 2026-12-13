@@ -236,6 +236,12 @@ def verify_data(
     }
 
 
+# Acceptance of result sizes (ADR 0002): a template passes when |ln((actual + 1) / (target + 1))|
+# is at most ln 2 (actual within a factor of two of the target); the run passes when the median
+# over the targeted templates does. Reported as pass / warn: it never changes `ok`.
+ACCEPT_ABS_LOG_RATIO = round(math.log(2), 6)
+
+
 def log_ratio(actual: Fraction, target: Fraction) -> float:
     """|ln((actual + 1) / (target + 1))|: 0 when equal, defined for empty results (a report number)."""
     return abs(math.log((actual + 1) / (target + 1)))
@@ -265,9 +271,15 @@ def result_sizes(plan: dict[str, Any], results: list[dict[str, Any]]) -> dict[st
                 "abs_log_ratio": round(log_ratio(actual, target), 6),
             }
         )
+        out[-1]["acceptance"] = "pass" if out[-1]["abs_log_ratio"] <= ACCEPT_ABS_LOG_RATIO else "warn"
     errors = sorted(x["abs_log_ratio"] for x in out)
     median = None
     if errors:
         mid = len(errors) // 2
         median = errors[mid] if len(errors) % 2 else round((errors[mid - 1] + errors[mid]) / 2, 6)
-    return {"templates": out, "median_abs_log_ratio": median}
+    return {
+        "templates": out,
+        "median_abs_log_ratio": median,
+        "threshold_abs_log_ratio": ACCEPT_ABS_LOG_RATIO,
+        "acceptance": None if median is None else ("pass" if median <= ACCEPT_ABS_LOG_RATIO else "warn"),
+    }

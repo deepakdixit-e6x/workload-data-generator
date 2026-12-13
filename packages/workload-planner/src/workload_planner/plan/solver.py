@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
 
+from ..analyze.workload import OR_NOTE
 from .canonical import iroot
 
 SWEEPS = 32
@@ -42,6 +43,7 @@ _EPOCH = dt.date(1970, 1, 1)
 _RANGE_OPS = ("lt", "le", "gt", "ge", "year_in")
 _UNIFORM = ("uniform_int", "uniform_decimal", "uniform_date", "uniform_timestamp")
 CUSTOMER_COUNT_SOURCES = ("given", "table_stats", "history_estimate")
+ALNUM = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"  # byte order (4.4)
 
 
 class NotModeled(Exception):
@@ -54,13 +56,20 @@ class Factor:
 
     table: str
     column: str
-    kind: str  # literal | range | fixed
+    kind: str  # literal | literal_not | range | string_range | or | fixed
     null_keep: Fraction  # 1 - null fraction of the column
     entries: list[int] = field(default_factory=list)  # literal: mixture entries the predicate matches
     lo: int | None = None  # range: inclusive bounds in the column's units (None: unbounded)
     hi: int | None = None
     fixed: Fraction = Fraction(1)  # fixed: the selectivity
     free: bool = True
+    values: list[Any] = field(default_factory=list)  # literal_not: the values the column must differ from
+    bounds: list[tuple[str, Any]] = field(default_factory=list)  # string_range: (op, value) comparisons
+    branches: list[list[Factor]] = field(default_factory=list)  # or: each branch's factors (a conjunction)
+
+    def leaves(self) -> list[Factor]:
+        """This factor, or the factors of an OR's branches."""
+        return [x for b in self.branches for f in b for x in f.leaves()] if self.kind == "or" else [self]
 
 
 @dataclass
@@ -261,15 +270,39 @@ class Model:
     def factors(self, qa) -> list[Factor]:
         if qa.col_cmps:
             raise NotModeled("comparison between columns")
-        groups: dict[tuple[int, str], list] = {}
-        if any(p.path or p.op == "size" for p in qa.preds):
-            raise NotModeled("predicate inside a nested value")
-        for p in qa.preds:
-            groups.setdefault((p.cell.inst, p.cell.col), []).append(p)
-        out = []
-        for (inst, col), preds in sorted(groups.items()):
-            out.append(self.factor(qa.instances[inst].table, col, preds))
+        plain = [p for i, p in enumerate(qa.preds) if i not in qa.or_first]
+        out = self._conjunction(qa, plain)
+        for group in qa.or_groups:
+            if group is None:
+                raise NotModeled("OR with a branch that is not filters on single columns")
+            out.append(self.or_factor(qa, group))
         return out
+
+    def _conjunction(self, qa, preds: list) -> list[Factor]:
+        if any(p.op == "or_inside_or" for p in preds):
+            raise NotModeled("OR inside an OR branch")
+        if any(p.path or p.op == "size" for p in preds):
+            raise NotModeled("predicate inside a nested value")
+        groups: dict[tuple[int, str], list] = {}
+        for p in preds:
+            groups.setdefault((p.cell.inst, p.cell.col), []).append(p)
+        return [self.factor(qa.instances[inst].table, col, ps) for (inst, col), ps in sorted(groups.items())]
+
+    def or_factor(self, qa, group: list[list]) -> Factor:
+        """An OR of conjunctions: 1 - product over branches of (1 - the branch's selectivity),
+        branches independent. Branches that are each one literal filter on the same column are
+        one literal factor (their mixture entries are disjoint): exact, and solved."""
+        branches = [self._conjunction(qa, b) for b in group]
+        if any(not b for b in branches):
+            raise NotModeled("OR branch without a filter")
+        one = [b[0] for b in branches if len(b) == 1 and b[0].kind == "literal"]
+        if len(one) == len(branches) and len({(f.table, f.column, f.null_keep) for f in one}) == 1:
+            f0 = one[0]
+            entries = sorted({i for f in one for i in f.entries})
+            return Factor(f0.table, f0.column, "literal", f0.null_keep, entries=entries, free=all(f.free for f in one))
+        f0 = branches[0][0]
+        free = any(x.free and x.kind != "fixed" for b in branches for x in b)
+        return Factor(f0.table, f0.column, "or", Fraction(1), branches=branches, free=free)
 
     def factor(self, table: str, column: str, preds: list) -> Factor:
         p = self.col[(table, column)]
@@ -298,6 +331,22 @@ class Model:
                 raise NotModeled(f"{table}.{column}: literal not in the column's mixture")
             free = free and "frequent_values" not in p.stats_sources
             return Factor(table, column, "literal", keep, entries=idx, free=free)
+        if ops <= {"ne", "not_like"}:
+            values = [x.value for x in preds if x.op == "ne"]
+            pats = [x.value for x in preds if x.op == "not_like"]
+            entries = g["entries"] if k == "mixture" else []
+            idx = [
+                i
+                for i, e in enumerate(entries)
+                if ("value" in e and e["value"] in values) or ("pattern" in e and e["pattern"] in pats)
+            ]
+            free = free and bool(idx) and "frequent_values" not in p.stats_sources
+            return Factor(table, column, "literal_not", keep, entries=idx, free=free, values=values)
+        bg0 = g["background"] if k == "mixture" else g
+        if ops <= {"lt", "le", "gt", "ge"} and bg0["kind"] == "string" and "distinct" not in bg0:
+            if any("pattern" in e for e in (g["entries"] if k == "mixture" else [])):
+                raise NotModeled(f"{table}.{column}: range on a string column with LIKE pattern entries")
+            return Factor(table, column, "string_range", keep, bounds=[(x.op, x.value) for x in preds], free=False)
         if ops <= set(_RANGE_OPS):
             bg = g["background"] if k == "mixture" else g
             if bg["kind"] not in _UNIFORM or "distinct" in bg:
@@ -330,10 +379,30 @@ class Model:
     def selectivity(self, f: Factor, weights: dict, uppers: dict) -> Fraction:
         if f.kind == "fixed":
             return f.fixed
+        if f.kind == "or":
+            miss = Fraction(1)
+            for b in f.branches:
+                hit = Fraction(1)
+                for x in b:
+                    hit *= self.selectivity(x, weights, uppers)
+                miss *= 1 - hit
+            return 1 - miss
         g = self.col[(f.table, f.column)].generator
         if f.kind == "literal":
             return f.null_keep * sum((weights[(f.table, f.column, i)] for i in f.entries), Fraction(0))
+        if f.kind == "literal_not":
+            out = 1 - sum((weights[(f.table, f.column, i)] for i in f.entries), Fraction(0))
+            return f.null_keep * max(Fraction(0), out - self.background_hits(f, weights, uppers))
         bg = g["background"] if g["kind"] == "mixture" else g
+        if f.kind == "string_range":
+            inside, total = Fraction(0), Fraction(0)
+            for i, e in enumerate(g.get("entries", []) if g["kind"] == "mixture" else []):
+                w = weights.get((f.table, f.column, i), e["weight"])
+                total += w
+                if "value" in e and all(_compare(str(e["value"]).encode(), op, str(v).encode()) for op, v in f.bounds):
+                    inside += w
+            lo_len, hi_len = int(bg["length"]["min"]), int(bg["length"]["max"])
+            return f.null_keep * (inside + (1 - total) * string_share(lo_len, hi_len, f.bounds))
         lo, _ = _bounds(bg)
         hi = uppers.get((f.table, f.column), _bounds(bg)[1])
         inside, total = Fraction(0), Fraction(0)
@@ -343,6 +412,84 @@ class Model:
             if "value" in e and _in(_units(bg, e["value"]), f.lo, f.hi):
                 inside += w
         return f.null_keep * (inside + (1 - total) * coverage(lo, hi, f.lo, f.hi))
+
+    def background_hits(self, f: Factor, weights: dict, uppers: dict) -> Fraction:
+        """Share of rows whose background value equals one of `f.values` (literal_not)."""
+        g = self.col[(f.table, f.column)].generator
+        bg = g["background"] if g["kind"] == "mixture" else g
+        total = sum(
+            (weights.get((f.table, f.column, i), e["weight"]) for i, e in enumerate(g.get("entries", []))),
+            Fraction(0),
+        )
+        if g["kind"] != "mixture":
+            total = Fraction(0)
+        p = sum((background_chance(bg, v, uppers.get((f.table, f.column))) for v in set(f.values)), Fraction(0))
+        return (1 - total) * p
+
+
+def background_chance(bg: dict[str, Any], v: Any, upper: int | None = None) -> Fraction:
+    """Chance that a background generator's value is v (exact for uniform values and strings;
+    0 where it is not modeled: distinct, floats, binary)."""
+    k = bg["kind"]
+    if "distinct" in bg:
+        return Fraction(0)
+    if k in _UNIFORM:
+        lo, hi = _bounds(bg)
+        hi = hi if upper is None else upper
+        u = _units(bg, v)
+        return Fraction(1, hi - lo + 1) if u.denominator == 1 and lo <= u <= hi else Fraction(0)
+    if k == "string" and isinstance(v, str):
+        b = v.encode()
+        lo, hi = int(bg["length"]["min"]), int(bg["length"]["max"])
+        if not lo <= len(b) <= hi or any(c not in ALNUM for c in b):
+            return Fraction(0)
+        return Fraction(1, (hi - lo + 1) * 62 ** len(b))
+    if k == "bool" and isinstance(v, bool):
+        pt = Fraction(bg["p_true"])
+        return pt if v else 1 - pt
+    return Fraction(0)
+
+
+def _compare(a: bytes, op: str, b: bytes) -> bool:
+    return {"lt": a < b, "le": a <= b, "gt": a > b, "ge": a >= b}[op]
+
+
+def _below(L: int, x: bytes, strict: bool) -> Fraction:
+    """P(s < x) (strict) or P(s <= x) for s a string of L uniform ALNUM characters, byte order."""
+    out, eq = Fraction(0), Fraction(1)
+    for i in range(min(L, len(x))):
+        out += eq * Fraction(sum(1 for c in ALNUM if c < x[i]), 62)
+        if x[i] not in ALNUM:
+            return out
+        eq /= 62
+    if L < len(x):
+        return out + eq  # s is a proper prefix of x
+    if L == len(x) and not strict:
+        return out + eq  # s == x
+    return out
+
+
+def string_share(lo_len: int, hi_len: int, bounds: list[tuple[str, Any]]) -> Fraction:
+    """Share of background strings (length uniform in lo_len..hi_len, ALNUM characters) inside the
+    comparisons `bounds` ((op, value), all to hold), compared byte by byte like DuckDB's VARCHAR."""
+    lower = upper = None  # (bytes, strict)
+    for op, v in bounds:
+        b = str(v).encode()
+        if op in ("gt", "ge"):
+            cand = (b, op == "gt")
+            if lower is None or b > lower[0] or (b == lower[0] and cand[1]):
+                lower = cand
+        else:
+            cand = (b, op == "lt")
+            if upper is None or b < upper[0] or (b == upper[0] and cand[1]):
+                upper = cand
+    total = Fraction(0)
+    for L in range(lo_len, hi_len + 1):
+        below_upper = Fraction(1) if upper is None else _below(L, upper[0], upper[1])
+        # rows failing the lower bound: s < a for ">= a", s <= a for "> a"
+        below_lower = Fraction(0) if lower is None else _below(L, lower[0], not lower[1])
+        total += max(Fraction(0), below_upper - below_lower)
+    return total / (hi_len - lo_len + 1)
 
 
 def _calendar_value(g: dict[str, Any], d: dt.date) -> Any:
@@ -413,8 +560,9 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
             try:
                 if not qa.ok or not qa.row_query:
                     raise NotModeled("result rows are not the qualifying rows (aggregate, DISTINCT, LIMIT, ...)")
-                if qa.notes:
-                    raise NotModeled(qa.notes[0])
+                notes = [n for n in qa.notes if n != OR_NOTE]  # ORs are modeled by their branches
+                if notes:
+                    raise NotModeled(notes[0])
                 root_table, edges = m.root_and_edges(qa)
                 if count_sources.get(root_table) not in CUSTOMER_COUNT_SOURCES:
                     raise NotModeled(f"no customer row count for {root_table}")
@@ -434,15 +582,17 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
     weights: dict[tuple[str, str, int], Fraction] = {}
     uppers: dict[tuple[str, str], int] = {}
     for c in constraints:
-        for f in c.factors:
+        for f in (leaf for top in c.factors for leaf in top.leaves()):
+            if f.kind == "fixed":
+                continue
             g = m.col[(f.table, f.column)].generator
             if g["kind"] == "mixture":
                 for i, e in enumerate(g["entries"]):
                     weights.setdefault((f.table, f.column, i), e["weight"])
     free_vars: set = set()
     for c in constraints:
-        for f in c.factors:
-            if f.free and f.kind == "literal":
+        for f in (leaf for top in c.factors for leaf in top.leaves()):
+            if f.free and f.kind in ("literal", "literal_not"):
                 free_vars |= {(f.table, f.column, i) for i in f.entries}
             elif f.free and f.kind == "range":
                 free_vars.add((f.table, f.column))
@@ -461,15 +611,7 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
                 continue  # a fixed factor is 0: nothing to scale
             share = root(c.target / est, len(free))
             for f, s in free:
-                want = min(Fraction(1), s * share)
-                if f.kind == "literal":
-                    cur = sum((weights[(f.table, f.column, i)] for i in f.entries), Fraction(0))
-                    want_sum = want / f.null_keep if f.null_keep else Fraction(0)
-                    for i in f.entries:
-                        w = weights[(f.table, f.column, i)]
-                        asks.setdefault((f.table, f.column, i), []).append((w * want_sum / cur, c.runs))
-                else:
-                    asks.setdefault((f.table, f.column), []).append((m_upper(m, f, weights, want), c.runs))
+                _ask(m, f, s, min(Fraction(1), s * share), c.runs, weights, uppers, asks)
         if not asks:
             break
         for var in sorted(asks, key=repr):
@@ -517,6 +659,48 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
         selectivity=sel_of,
         roots={c.query: c.root for c in constraints},
     )
+
+
+def _ask(m: Model, f: Factor, s: Fraction, want: Fraction, runs: int, weights, uppers, asks) -> None:
+    """Record what a free factor's variables should be for the factor to have selectivity `want`
+    (it has `s`). An OR shares its correction among its branches: each keeps the same factor r of
+    its miss chance, (1 - want) = product of (1 - s_b) * r; a branch then shares its own correction
+    among its free factors like a constraint."""
+    if f.kind == "or":
+        sels = [[m.selectivity(x, weights, uppers) for x in b] for b in f.branches]
+        hits = []
+        for bs in sels:
+            h = Fraction(1)
+            for x in bs:
+                h *= x
+            hits.append(h)
+        miss = Fraction(1)
+        for h in hits:
+            miss *= 1 - h
+        if miss == 0 or want >= 1:
+            return
+        r = root((1 - want) / miss, len(f.branches))
+        for b, bs, h in zip(f.branches, sels, hits, strict=True):
+            free = [(x, xs) for x, xs in zip(b, bs, strict=True) if x.free and x.kind != "fixed"]
+            if not free or h == 0:
+                continue
+            want_b = min(Fraction(1), max(Fraction(0), 1 - (1 - h) * r))
+            share = root(want_b / h, len(free))
+            for x, xs in free:
+                _ask(m, x, xs, min(Fraction(1), xs * share), runs, weights, uppers, asks)
+        return
+    if f.kind in ("literal", "literal_not"):
+        cur = sum((weights[(f.table, f.column, i)] for i in f.entries), Fraction(0))
+        want_sum = want / f.null_keep if f.null_keep else Fraction(0)
+        if f.kind == "literal_not":  # rows avoid the entries: their weights take the rest
+            want_sum = max(Fraction(0), 1 - m.background_hits(f, weights, uppers) - want_sum)
+        if cur == 0:
+            return
+        for i in f.entries:
+            w = weights[(f.table, f.column, i)]
+            asks.setdefault((f.table, f.column, i), []).append((w * want_sum / cur, runs))
+        return
+    asks.setdefault((f.table, f.column), []).append((m_upper(m, f, weights, want), runs))
 
 
 def m_upper(m: Model, f: Factor, weights: dict, want: Fraction) -> int:
