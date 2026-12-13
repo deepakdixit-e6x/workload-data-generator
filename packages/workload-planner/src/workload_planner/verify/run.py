@@ -114,7 +114,7 @@ def duckdb_sql(stmt: exp.Expression, dialect: str, plan: dict[str, Any]) -> str:
     """The query in DuckDB SQL. Fixes what sqlglot's translation gets wrong for nested values:
     it moves an integer map key like a list subscript (codes[1] is the entry with key 1, not the
     first element), writes map_contains_key with its arguments swapped and size(map) as a list
-    length, and keeps ClickHouse's tupleElement, which DuckDB lacks."""
+    length, and keeps ClickHouse's tupleElement, which DuckDB lacks, and ARRAY JOIN and FLATTEN."""
     tree = sqlglot.parse_one(stmt.sql(dialect), read=dialect)
     maps = {c["name"] for t in plan["tables"] for c in t["columns"] if c["type"].startswith("map<")}
     shift = Dialect.get_or_raise(dialect).INDEX_OFFSET - Dialect.get_or_raise("duckdb").INDEX_OFFSET
@@ -133,7 +133,35 @@ def duckdb_sql(stmt: exp.Expression, dialect: str, plan: dict[str, Any]) -> str:
             arg = f.expressions[1]
             name = "struct_extract" if isinstance(arg, exp.Literal) and arg.is_string else "struct_extract_at"
             f.replace(exp.Anonymous(this=name, expressions=list(f.expressions)))
+    _unnest_joins(tree)
     return tree.sql("duckdb")
+
+
+def _unnest_joins(tree: exp.Expression) -> None:
+    """ClickHouse ARRAY JOIN x AS s and Snowflake LATERAL FLATTEN(input => x) f as DuckDB
+    unnest(x) AS u(s): sqlglot keeps both as they are, which DuckDB cannot parse. FLATTEN becomes
+    unnest(x) AS f(value) only when no column other than VALUE is read from it."""
+    for j in list(tree.find_all(exp.Join)):
+        src = j.this
+        if (j.args.get("kind") or "").upper() == "ARRAY":
+            if isinstance(src, exp.Alias):
+                lst, name = src.this, src.alias
+            elif isinstance(src, exp.Column):
+                lst, name = src, src.name
+            else:
+                continue
+            alias = exp.TableAlias(this=exp.to_identifier(f"_aj_{name}"), columns=[exp.to_identifier(name)])
+            j.replace(exp.Join(this=exp.Unnest(expressions=[lst.copy()], alias=alias)))
+        elif isinstance(src, exp.Lateral) and isinstance(src.this, exp.Explode):
+            arg, alias = src.this.this, src.args.get("alias")
+            if not (isinstance(arg, exp.Kwarg) and arg.this.name.lower() == "input" and alias is not None):
+                continue
+            f = alias.name.lower()
+            used = {c.name.lower() for c in tree.find_all(exp.Column) if c.table.lower() == f}
+            if used - {"value"}:
+                continue
+            ta = exp.TableAlias(this=exp.to_identifier(alias.name), columns=[exp.to_identifier("value")])
+            j.replace(exp.Join(this=exp.Unnest(expressions=[arg.expression.copy()], alias=ta)))
 
 
 def _q(name: str) -> str:

@@ -131,11 +131,24 @@ def inline_ctes(stmt: exp.Expression) -> exp.Expression:
 
 
 class _Analyzer:
-    def __init__(self, qa: QueryAnalysis, schema: Schema, scopes: list[Scope], index_offset: int = 0):
+    def __init__(
+        self,
+        qa: QueryAnalysis,
+        schema: Schema,
+        scopes: list[Scope],
+        index_offset: int = 0,
+        negative_subscripts: bool = False,
+    ):
         self.qa = qa
         # the dialect's first array index: sqlglot parses x[i] as x[i - index_offset]
         self.index_offset = index_offset
+        # x[-k] is the k-th element from the end (DuckDB, ClickHouse); elsewhere it is NULL or an error
+        self.negative_subscripts = negative_subscripts
         self.lambda_vars: dict[str, tuple[Cell, tuple[Step, ...], dict]] = {}
+        # elements of unnested lists (UNNEST, LATERAL VIEW explode, ARRAY JOIN, FLATTEN): by
+        # (source alias, column) and by column alone
+        self.unnest_vars: dict[tuple[str, str], tuple[Cell, tuple[Step, ...], dict]] = {}
+        self.unnest_bare: dict[str, tuple[Cell, tuple[Step, ...], dict]] = {}
         self.any_groups = 0
         self.schema = schema
         self.scopes = scopes
@@ -265,7 +278,8 @@ class _Analyzer:
             return None
         if not isinstance(node, (exp.Dot, exp.Bracket, exp.StructExtract, exp.JSONExtract, exp.Anonymous)):
             if not (isinstance(node, (exp.Column, exp.Identifier)) and node.name in self.lambda_vars):
-                return None
+                if not (isinstance(node, exp.Column) and self.unnested(node) is not None):
+                    return None
         target = self.path_of(scope, node)
         if target is None or not target[1]:
             return None
@@ -275,6 +289,8 @@ class _Analyzer:
         """(cell, steps, type at the end of the steps) of a nested column or a value inside one."""
         while isinstance(node, exp.Paren):
             node = node.this
+        if isinstance(node, exp.Column) and self.unnested(node) is not None:
+            return self.unnested(node)
         if isinstance(node, (exp.Column, exp.Identifier)):
             table = node.table if isinstance(node, exp.Column) else ""
             if not table and node.name in self.lambda_vars:
@@ -325,6 +341,10 @@ class _Analyzer:
                 # element_at keeps the written index and records its base; a subscript was moved
                 # to base 0 by the parser
                 i = int(v) - (int(offset) if offset is not None else 0)
+                # the index as written: element_at keeps it, a subscript was moved by the base
+                written = int(v) if offset is not None else int(v) + self.index_offset
+                if v == int(v) and written < 0 and (offset is not None or self.negative_subscripts):
+                    return self.step(base, ("index_end", -written))  # -1: the last element
                 if v != int(v) or i < 0:
                     self.qa.note(f"list subscript not used for witnesses: {node.sql()[:80]}")
                     return None
@@ -361,7 +381,7 @@ class _Analyzer:
             if f is None:  # names compare exactly, then case-folded
                 f = next((f for f in fields if f["name"].casefold() == str(s[1]).casefold()), None)
             return (cell, (*steps, ("field", f["name"])), f["type"]) if f else None
-        if s[0] in ("index", "any") and kind == "list":
+        if s[0] in ("index", "index_end", "any") and kind == "list":
             return (cell, (*steps, s), t["element"])
         if s[0] == "key" and kind == "map":
             try:
@@ -430,6 +450,97 @@ class _Analyzer:
                     del self.lambda_vars[name]
                 else:
                     self.lambda_vars[name] = saved
+            return True
+        return False
+
+    def unnested(self, col: exp.Column) -> tuple[Cell, tuple[Step, ...], dict] | None:
+        """The list element an unnested column stands for (u.s, s), or a struct field of one
+        (t.it.qty, it.qty); None for other columns."""
+        name, table, db = col.name.lower(), col.table.lower(), (col.args.get("db") and col.db.lower()) or ""
+        if (table, name) in self.unnest_vars:
+            return self.unnest_vars[(table, name)]
+        if not table and name in self.unnest_bare:
+            return self.unnest_bare[name]
+        base = self.unnest_vars.get((db, table)) if db else self.unnest_bare.get(table) if table else None
+        if base is not None and base[2]["kind"] == "struct":
+            return self.step(base, ("field", col.name))
+        return None
+
+    def bind_unnests(self, scope: Scope, sel: exp.Select) -> None:
+        """Bind the columns of unnested lists in a SELECT's FROM to an element of the list: UNNEST(x)
+        AS u(s), LATERAL VIEW explode(x) t AS s, ARRAY JOIN x AS s, LATERAL FLATTEN(input => x) f
+        (its VALUE). A filter on the column then needs one element that satisfies it."""
+        sources: list[tuple[exp.Expression, str, str]] = []  # (list expression, alias, element column)
+        for lat in sel.args.get("laterals") or []:
+            sources.extend(self._lateral(lat))
+        for j in sel.args.get("joins") or []:
+            src = j.this
+            if (j.args.get("kind") or "").upper() == "ARRAY":  # ClickHouse ARRAY JOIN x [AS s]
+                if isinstance(src, exp.Alias):
+                    sources.append((src.this, "", src.alias))
+                elif isinstance(src, exp.Column):
+                    sources.append((src, "", src.name))
+            elif isinstance(src, exp.Lateral):
+                sources.extend(self._lateral(src))
+            elif isinstance(src, exp.Unnest) and len(src.expressions) == 1:
+                alias = src.args.get("alias")
+                cols = alias.columns if alias is not None else []
+                if len(cols) == 1:
+                    sources.append((src.expressions[0], alias.name, cols[0].name))
+        for expr, alias, col in sources:
+            target = self.path_of(scope, expr)
+            if target is None or target[2]["kind"] != "list":
+                continue
+            elem = self.step(target, ("any", self.new_any_group()))
+            if elem is None:
+                continue
+            self.unnest_vars[(alias.lower(), col.lower())] = elem
+            self.unnest_bare[col.lower()] = elem
+
+    @staticmethod
+    def _lateral(lat: exp.Expression) -> list[tuple[exp.Expression, str, str]]:
+        inner, alias = lat.this, lat.args.get("alias")
+        if not isinstance(inner, exp.Explode) or alias is None:
+            return []
+        arg, cols = inner.this, [c.name for c in alias.columns]
+        if isinstance(arg, exp.Kwarg):  # Snowflake FLATTEN(input => x): the element is VALUE
+            value = next((c for c in cols if c.lower() == "value"), None)
+            return [(arg.expression, alias.name, value)] if value and arg.this.name.lower() == "input" else []
+        return [(arg, alias.name, cols[0])] if len(cols) == 1 else []
+
+    def handle_not_contains(self, scope: Scope, c: exp.Expression, witness: bool) -> bool:
+        """NOT array_contains(x, v): a non-null list none of whose elements is null or v; NOT
+        map_contains_key(m, k): a non-null map without key k."""
+        if isinstance(c, exp.ArrayContains):
+            target = self.path_of(scope, c.this)
+            val = c.expression
+            while isinstance(val, (exp.Cast, exp.TryCast)) and val.to.this == exp.DataType.Type.VARIANT:
+                val = val.this
+            try:
+                v = evaluate(val)
+            except NotConst:
+                return False
+            if target is None or target[2]["kind"] != "list" or v is NULL:
+                return False
+            every = (*target[1], ("every", None))
+            self.nested_pred(witness, target[0], "not_null", None, target[1], None)
+            self.nested_pred(witness, target[0], "not_null", None, every, None)
+            self.nested_pred(witness, target[0], "ne", v, every, target[2]["element"])
+            return True
+        if isinstance(c, exp.MapContainsKey):
+            target = self.path_of(scope, c.this)
+            try:
+                k = evaluate(c.args["key"])
+            except NotConst:
+                return False
+            if target is None or target[2]["kind"] != "map" or k is NULL:
+                return False
+            try:
+                k = coerce(k, target[2]["key"])
+            except NotConst:
+                return False
+            self.nested_pred(witness, target[0], "not_null", None, target[1], None)
+            self.nested_pred(witness, target[0], "absent", None, (*target[1], ("absent", k)), None)
             return True
         return False
 
@@ -568,6 +679,8 @@ class _Analyzer:
                 self.null_pred(witness, o, "not_null")
         elif isinstance(inner, exp.Exists):
             self.qa.note("NOT EXISTS: anti-join not guaranteed by witnesses")
+        elif self.handle_not_contains(scope, inner, witness):
+            return
         elif type(inner) in _CMP:
             op = {"eq": "ne", "ne": "eq", "lt": "ge", "le": "gt", "gt": "le", "ge": "lt"}[_CMP[type(inner)]]
             self.handle_cmp(scope, op, inner.this, inner.expression, witness)
@@ -782,6 +895,7 @@ class _Analyzer:
                 continue
             witness = True
             nullable_insts |= self.null_supplying(s)
+            self.bind_unnests(s, sel)
             conds = []
             where = sel.args.get("where")
             if where is not None:
@@ -954,7 +1068,7 @@ def analyze_workload(
             qa.note(f"could not resolve columns: {str(e).splitlines()[0][:160]}")
             diags.warn("workload.qualify_failed", f"{qid}: could not resolve columns", error=str(e)[:200])
             continue
-        _Analyzer(qa, schema, scopes, index_offset(dialect)).run()
+        _Analyzer(qa, schema, scopes, index_offset(dialect), dialect in ("duckdb", "clickhouse")).run()
     return out
 
 

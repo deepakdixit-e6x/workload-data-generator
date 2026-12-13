@@ -142,38 +142,62 @@ def build_value(
     if k == "list":
         elem, enode = t["element"], gen["element"]
         idx: dict[int, list[Pred]] = {}
+        ends: dict[int, list[Pred]] = {}  # k: the k-th element from the end
         anys: dict[Any, list[Pred]] = {}
+        every: list[Pred] = []  # every element (NOT array_contains)
         for p in deeper:
             s = p.path[0]
             if s[0] == "index":
                 idx.setdefault(s[1], []).append(_strip(p))
+            elif s[0] == "index_end":
+                ends.setdefault(s[1], []).append(_strip(p))
             elif s[0] == "any":
                 anys.setdefault(s[1], []).append(_strip(p))
+            elif s[0] == "every":
+                every.append(_strip(p))
             else:
                 raise NestedUnsat(f"{what}: step {s} into a list")
-        need = max(max(idx) + 1 if idx else 0, len(idx) + len(anys))
-        n = _length(gen, t, need, sizes, what)
-        free = [i for i in range(n) if i not in idx]
-        slots: dict[int, list[Pred]] = dict(idx)
-        for i, g in zip(free, sorted(anys), strict=False):
+        need = max(max(idx) + 1 if idx else 0, max(ends) if ends else 0, len(idx) + len(anys))
+        if idx and ends:  # positions from the end after the fixed ones: they are other elements
+            need = max(need, max(idx) + 1 + max(ends))
+        while True:  # the least length whose positions leave a free element for each "any" group
+            n = _length(gen, t, need, sizes, what)
+            slots: dict[int, list[Pred]] = {i: list(ps) for i, ps in idx.items()}
+            for k, ps in ends.items():
+                slots.setdefault(n - k, []).extend(ps)
+            free = [i for i in range(n) if i not in slots]
+            if len(free) >= len(anys):
+                break
+            if "size" in t or need > n + _SIZE_SEARCH:
+                raise NestedUnsat(f"{what}: no length leaves room for every element condition")
+            need = n + 1
+        for i, g in zip(free, sorted(anys, key=str), strict=False):
             slots[i] = anys[g]
         en = _node_nullable(enode)
         return [
-            build_value(elem, enode["generator"], en, slots.get(i, []), choose, _h(h, "element", i), f"{what}[{i}]")
+            build_value(
+                elem, enode["generator"], en, slots.get(i, []) + every, choose, _h(h, "element", i), f"{what}[{i}]"
+            )
             for i in range(n)
         ]
     # map
     kt, knode, vt, vnode = t["key"], gen["key"], t["value"], gen["value"]
     keyed: dict[str, tuple[Any, list[Pred]]] = {}
+    absent: set[str] = set()  # keys the map must not have (NOT map_contains_key)
     for p in deeper:
         s = p.path[0]
+        if s[0] == "absent":
+            absent.add(value_text(s[1], kt))
+            continue
         if s[0] != "key":
             raise NestedUnsat(f"{what}: step {s} into a map")
         kt_text = value_text(s[1], kt)
         keyed.setdefault(kt_text, (s[1], []))[1].append(_strip(p))
+    if absent & set(keyed):
+        raise NestedUnsat(f"{what}: a key that must be both present and absent")
     n = _length(gen, t, len(keyed), sizes, what)
     keys = [v for v, _ in keyed.values()]
-    seen = set(keyed)
+    seen = set(keyed) | absent
     attempt = 0
     while len(keys) < n:
         if attempt >= _KEY_SEARCH:
