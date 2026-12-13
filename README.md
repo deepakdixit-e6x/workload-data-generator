@@ -7,9 +7,9 @@ reproducible data at a requested size or scale factor, on which the workload ret
 | Module | Status |
 |---|---|
 | [`packages/workload-extractor`](packages/workload-extractor) | Extracts DDL, query history and stats. DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark and ClickHouse implemented (Snowflake, Databricks and Galaxy not yet checked on a live account) |
-| [`packages/workload-planner`](packages/workload-planner) | DDL + workload → `plan.json`, plus witness verification in DuckDB. Prototype |
+| [`packages/workload-planner`](packages/workload-planner) | DDL + workload or query history (or an extracted bundle) → `plan.json`: sizing, keys, literal domains, column statistics, views, nested types, skewed foreign keys, result-size solver fitted to history; witness verification in DuckDB, and `verify_data` on full generated data |
 | [`packages/workload-models`](packages/workload-models) | Shared Pydantic contracts: bundle, plan, generation manifest |
-| [`engine`](engine), [`packages/workload-engine`](packages/workload-engine) | Rust generator reading `plan.json`, with a Python API: canonical CSV or Parquet on local disk, sharding, resume, partition layout |
+| [`engine`](engine), [`packages/workload-engine`](packages/workload-engine) | Rust generator reading `plan.json`, with a Python API: CSV, Parquet, Arrow IPC or Avro; Iceberg (with a SQLite JDBC catalog) and Delta tables; local disk or S3, GCS and Azure (GCS not tested); sharding, resume, partition layout; statements to register tables in Spark, Trino, Snowflake, Glue, Iceberg REST catalogs and Databricks (Delta) |
 
 ## Layout
 
