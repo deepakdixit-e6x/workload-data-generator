@@ -1,8 +1,8 @@
 # Table formats: Iceberg and Delta
 
 `generate(plan, out, format="parquet", table_format=...)` writes each table as Parquet data files
-(as for `format="parquet"`) plus the table format's metadata, in the table's folder
-(`<out>/<table>/`). The folder can be local or an object-store URL (`docs/design/sinks.md`).
+(as for `format="parquet"`) plus the table format's metadata, in the table's folder: `<out>/<table>/`
+for Delta, `<out>/<namespace>/<table>/` for Iceberg (below). The folder can be local or an object-store URL (`docs/design/sinks.md`).
 Metadata is written after every data file, just before `manifest.json`. A sharded run writes it
 in `merge_shards`. `manifest.json` records `table_format`, and each file's `rows`.
 
@@ -14,20 +14,77 @@ the table name.
 
 ## Iceberg (`table_format="iceberg"`)
 
-Iceberg v2, catalog-less, in the version-hint layout:
+The output folder is an Iceberg warehouse. Each table is an Iceberg v2 table in the layout of
+Iceberg's Hadoop and JDBC catalogs (`<warehouse>/<namespace levels>/<table>`), with a version hint:
 
 ```
-<table>/part-00000.parquet ...           data files (Hive folders when partitioned)
-<table>/metadata/v1.metadata.json        table metadata (one snapshot, "append")
-<table>/metadata/version-hint.text       "1"
-<table>/metadata/snap-<id>-1-<uuid>.avro manifest list
-<table>/metadata/<uuid>-m0.avro          manifest (every data file, with partition values and row count)
+catalog.db                                           SQLite catalog (JDBC catalog tables; below)
+<namespace>/<table>/data/part-00000.parquet ...      data files (Hive folders under data/ when partitioned)
+<namespace>/<table>/metadata/v1.metadata.json        table metadata (one snapshot, "append")
+<namespace>/<table>/metadata/version-hint.text       "1"
+<namespace>/<table>/metadata/snap-<id>-1-<uuid>.avro manifest list
+<namespace>/<table>/metadata/<uuid>-m0.avro          manifest (every data file, with partition values and row count)
 ```
 
-Open it with any reader that takes a metadata file or a table folder: for example pyiceberg's
-`StaticTable.from_metadata(".../metadata/v1.metadata.json")`, DuckDB's
-`iceberg_scan('.../<table>')`, or Spark/Trino `register_table` (those two not tested yet). A REST or Glue catalog is not
-written (later).
+- **Namespace:** the table's schema in the plan (`tables[].location.schema`). When the plan's
+  tables come from more than one catalog, the catalog is a first level (`shop/sales/orders` is
+  namespace `shop.sales`, table `orders`). Tables without a location, or without a schema, are in
+  namespace `default`. The table's name is its name in its location (not the plan's key, which may
+  carry a schema prefix). Folder names are %-encoded like table folders. Two tables that would be
+  the same Iceberg table (letter case aside) are refused.
+- **Manifest:** each table's `iceberg` records its namespace, name and folder;
+  `iceberg_catalog` records the catalog file (manifest format 1.9).
+
+Before this change (manifest 1.8) Iceberg tables were at `<out>/<table>/`, data files next to
+`metadata/`; output of that version is not resumed into the new layout (its files are written
+again).
+
+### SQLite catalog (`iceberg_catalog="sqlite"`, the default)
+
+After the table metadata, `generate` (or `merge_shards`, for sharded runs) writes `catalog_file`
+(default `catalog.db`, a path inside the warehouse): a SQLite database with the two tables
+Iceberg's JDBC catalog creates, in its schema V1 (`JdbcUtil` in Iceberg's core module):
+
+```sql
+CREATE TABLE iceberg_tables(catalog_name VARCHAR(255) NOT NULL, table_namespace VARCHAR(255) NOT NULL,
+  table_name VARCHAR(255) NOT NULL, metadata_location VARCHAR(1000), previous_metadata_location VARCHAR(1000),
+  iceberg_type VARCHAR(5), PRIMARY KEY (catalog_name, table_namespace, table_name))
+CREATE TABLE iceberg_namespace_properties(catalog_name VARCHAR(255) NOT NULL, namespace VARCHAR(255) NOT NULL,
+  property_key VARCHAR(255), property_value VARCHAR(1000), PRIMARY KEY (catalog_name, namespace, property_key))
+```
+
+- One `iceberg_tables` row per table: `catalog_name`, the namespace levels joined by `.`, the
+  table name, the absolute URI of `metadata/v1.metadata.json` (`file:///...` on local disk, the
+  URL in an object store), no previous metadata, `iceberg_type` `TABLE`.
+- One `iceberg_namespace_properties` row per namespace that holds tables: property `exists` =
+  `true`, as both catalogs write for a created namespace. Parent namespaces are not listed
+  separately (both catalogs find them from their children).
+- `catalog_name` (default `wdg`) is in every row: a reader's catalog must have that name
+  (`SqlCatalog("wdg", ...)`, `spark.sql.catalog.wdg`).
+- A namespace level containing `.` cannot be stored (the catalogs split on it): `generate` refuses
+  it unless `iceberg_catalog=None`.
+- In an object store, the file is built locally and uploaded like the metadata files.
+- **Determinism:** SQLite does not fix its file bytes, so determinism is of the content: rows are
+  inserted in sorted order, nothing carries a time, and `workload_engine.catalog_rows(path)` gives
+  the rows of both tables, sorted (what the tests compare).
+- Metadata locations are absolute (Iceberg requires it): a warehouse moved elsewhere needs its
+  metadata and catalog written again (generate into the final location).
+
+Readers:
+
+| Reader | How | Tested |
+|---|---|---|
+| pyiceberg | `SqlCatalog("wdg", uri="sqlite:///<warehouse>/catalog.db", warehouse="file:///<warehouse>")` (extra `pyiceberg[sql-sqlite]`) | yes |
+| Spark | `spark.sql.catalog.wdg=org.apache.iceberg.spark.SparkCatalog`, `.type=jdbc`, `.uri=jdbc:sqlite:<warehouse>/catalog.db`, `.warehouse=<warehouse>`, `.jdbc.schema-version=V1`, sqlite-jdbc on the classpath | no (draft) |
+| Spark / Flink, Hadoop catalog | `.type=hadoop`, `.warehouse=<warehouse>` (reads the version hints; ignores catalog.db) | no (draft) |
+| Java `JdbcCatalog` | properties `uri=jdbc:sqlite:...`, `warehouse`, `jdbc.schema-version=V1` | no (draft) |
+| DuckDB | `iceberg_scan('<warehouse>/<namespace>/<table>')` per table (no SQLite catalog support) | no |
+| Trino | its JDBC catalog supports PostgreSQL, MySQL and Oracle, not SQLite; register tables in another catalog with `register_table` | no |
+
+The schema was checked against Iceberg's `JdbcUtil` source and pyiceberg's `SqlCatalog` models.
+Java JdbcCatalog has not been run against a generated warehouse yet.
+
+### Table metadata
 
 - **Schema:** column i gets field id i + 1. Nested fields get ids from n + 1 on (n columns), column
   by column, depth first: a list's element; a map's key, then value; all fields of a struct before

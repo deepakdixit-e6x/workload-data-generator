@@ -29,6 +29,8 @@ from workload_models.manifest import (
     BatchOutput,
     ChunkFile,
     GenerationManifest,
+    IcebergCatalog,
+    IcebergTable,
     ParquetOutput,
     Shard,
     TableOutput,
@@ -37,13 +39,14 @@ from workload_models.manifest import (
 )
 from workload_models.plan import Plan, dump_plan, load_plan
 
-from . import _engine, tables
+from . import _engine, catalog, tables
 
 __all__ = [
     "FORMATS",
     "ENGINE_VERSION",
     "__version__",
     "GenerationManifest",
+    "catalog_rows",
     "chunk_path",
     "csv_rows",
     "download",
@@ -64,6 +67,8 @@ _COMPRESSIONS = {
     "avro": ("deflate", "snappy", "zstd", "none"),
 }
 Output = ParquetOutput | tuple[str, BatchOutput] | None  # Parquet options, (format, options), or CSV
+catalog_rows = catalog.catalog_rows
+Refs = dict[str, IcebergTable] | None  # Iceberg tables' namespaces and folders, or None
 OBJECT_SCHEMES = ("s3", "s3a", "gs", "az", "abfs", "abfss", "azure")
 
 
@@ -286,6 +291,8 @@ def _done_files(
     shard: tuple[int, int] | None,
     pq: Output = None,
     tf: str | None = None,
+    refs: Refs = None,
+    cat: IcebergCatalog | None = None,
 ) -> dict[tuple[str, int], list[ChunkFile]]:
     """Chunks an earlier run of the same plan and layout finished, from its manifest and its
     journal; a chunk counts only if all its files are there with the recorded sizes (and, in an
@@ -305,6 +312,8 @@ def _done_files(
             for t in m.tables:
                 if (t.partition_by or [], t.sort_by or []) != tuple(layouts.get(t.name, ([], []))):
                     continue
+                if t.iceberg != (refs or {}).get(t.name):  # files in another folder
+                    continue
                 for f in t.files:
                     found.setdefault((t.name, f.chunk), []).append(f)
     lines = out.journal_lines(shard)
@@ -313,7 +322,7 @@ def _done_files(
             header = json.loads(lines[0]) if lines else {}
         except json.JSONDecodeError:
             header = {}
-        if header == _journal_header(plan_sha, layouts, pq, tf):
+        if header == _journal_header(plan_sha, layouts, pq, tf, refs, cat):
             for line in lines[1:]:
                 try:
                     d = json.loads(line)
@@ -419,10 +428,21 @@ def _engine_options(o: Output) -> dict[str, Any]:
     return {"format": o[0], "compression": o[1].compression, "row_group_rows": o[1].batch_rows}
 
 
-def _journal_header(plan_sha: str, layouts: Layouts, pq: Output = None, tf: str | None = None) -> dict[str, Any]:
+def _journal_header(
+    plan_sha: str,
+    layouts: Layouts,
+    pq: Output = None,
+    tf: str | None = None,
+    refs: Refs = None,
+    cat: IcebergCatalog | None = None,
+) -> dict[str, Any]:
     h = {"plan_sha256": plan_sha, "layout": {t: [p, s] for t, (p, s) in sorted(layouts.items())}}
     if pq is not None:
         h["output"] = _format_of(pq, tf)
+    if refs is not None:
+        h["folders"] = catalog.data_folders(refs)
+    if cat is not None:
+        h["catalog"] = cat.model_dump()
     return h
 
 
@@ -435,6 +455,8 @@ def _manifest(
     pq: Output = None,
     location: str | None = None,
     tf: str | None = None,
+    refs: Refs = None,
+    cat: IcebergCatalog | None = None,
 ) -> GenerationManifest:
     by_table: dict[str, list[ChunkFile]] = {}
     for (table, _), fs in sorted(files.items(), key=lambda kv: kv[0][1]):
@@ -453,6 +475,7 @@ def _manifest(
                 files=by_table[t.name],
                 **({"partition_by": part} if part else {}),
                 **({"sort_by": sort} if sort else {}),
+                **({"iceberg": refs[t.name]} if refs is not None else {}),
             )
         )
     return GenerationManifest(
@@ -466,6 +489,7 @@ def _manifest(
         **({"shard": Shard(index=shard[0], count=shard[1])} if shard is not None else {}),
         **_format_of(pq, tf),
         **({"location": location} if location is not None else {}),
+        **({"iceberg_catalog": cat} if cat is not None else {}),
     )
 
 
@@ -485,6 +509,9 @@ def generate(
     batch_rows: int | None = None,
     part_size: int | None = None,
     table_format: str | None = None,
+    iceberg_catalog: str | None = "sqlite",
+    catalog_name: str | None = None,
+    catalog_file: str | None = None,
 ) -> GenerationManifest:
     """Write every chunk of the plan's tables (or of `tables`) under out_dir:
     <table>/part-<chunk:05>.<csv|parquet|arrow|avro>, plus manifest.json. Returns the manifest (rows,
@@ -506,10 +533,16 @@ def generate(
     `part_size` bytes, default 16 MiB) and removed; the manifest is written last and records the URL
     (without credentials) as `location`. Resume skips objects whose size and recorded SHA-256 match.
 
-    `table_format="iceberg"` (with format="parquet"): each table is also an Iceberg v2 table (catalog-
-    less: <table>/metadata/v1.metadata.json and version-hint.text, manifests in Avro), its partition
-    spec the layout's partition_by (identity); the Parquet files use Iceberg's types and field ids.
-    Table metadata is written with the manifest (by merge_shards for sharded runs); see
+    `table_format="iceberg"` (with format="parquet"): out_dir is an Iceberg warehouse. Each table is an
+    Iceberg v2 table at <namespace>/<table>/ (data files under data/, metadata/v1.metadata.json and
+    version-hint.text, manifests in Avro); the namespace is the table's schema in the plan (with its
+    catalog as a first level when the plan has several catalogs; "default" without a location). Its
+    partition spec is the layout's partition_by (identity); the Parquet files use Iceberg's types and
+    field ids. `iceberg_catalog="sqlite"` (the default) also writes a catalog file, `catalog_file`
+    (default catalog.db), with the tables of Iceberg's JDBC catalog, which Java's JdbcCatalog and
+    pyiceberg's SqlCatalog read; its rows carry `catalog_name` (default "wdg"), which must be the
+    reader's catalog name. `iceberg_catalog=None`: no catalog file. Table metadata and the catalog
+    are written with the manifest (by merge_shards for sharded runs); see
     docs/design/table-formats.md.
 
     `table_format="delta"` (with format="parquet"): each table is also a Delta table
@@ -536,6 +569,7 @@ def generate(
     pq = _output(format, compression, compression_level, row_group_rows, batch_rows)
     layouts = _layouts(p, layout)
     tf = _table_format(table_format, format, p, layouts)
+    refs, cat = _iceberg(tf, p, iceberg_catalog, catalog_name, catalog_file)
     names = list(tables) if tables is not None else None
     if names is not None:
         unknown = sorted(set(names) - {t.name for t in p.tables})
@@ -547,14 +581,16 @@ def generate(
     out = _folder(out_dir, part_size)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
     wanted = set(work)
-    found = _done_files(out, plan_sha, layouts, sh, pq, tf) if resume else {}
+    found = _done_files(out, plan_sha, layouts, sh, pq, tf, refs, cat) if resume else {}
     done = {w: fs for w, fs in found.items() if w in wanted}
     todo = [w for w in work if w not in done]
-    header = json.dumps(_journal_header(plan_sha, layouts, pq, tf))
+    header = json.dumps(_journal_header(plan_sha, layouts, pq, tf, refs, cat))
     engine = _engine.Engine(text)
     opts = _engine_options(pq)
     if tf is not None:
         opts["table_format"] = tf
+    if refs is not None:
+        opts["folders"] = catalog.data_folders(refs)
     if isinstance(out, _Remote):
         out.clear_journal(sh)  # what this run keeps from the earlier one, for a later resume
         out.write_text(f"{_journal_prefix(sh)}/header.json", header)
@@ -594,7 +630,7 @@ def generate(
         )
     files = {w: fs for w, fs in files.items() if fs}  # a partitioned chunk always has rows; kept safe
     _check_folder_case(files)
-    manifest = _manifest(p, text, files, layouts, sh, pq, out.location, tf)
+    manifest = _manifest(p, text, files, layouts, sh, pq, out.location, tf, refs, cat)
     if tf is not None and sh is None:
         _write_table_metadata(out, p, manifest)
     out.write_text(manifest_name(sh), dump_manifest(manifest))  # the run is done once this is written
@@ -618,6 +654,7 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
     layouts: Layouts = {}
     seen: dict[str, tuple[list[str], list[str]]] = {}
     output: list[GenerationManifest] = []
+    expected = catalog.iceberg_tables(p)
     for k in range(count):
         name = manifest_name((k, count))
         mtext = out.read_text(name)
@@ -626,13 +663,17 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
         m = load_manifest(mtext)
         if m.plan_sha256 != plan_sha or m.shard != Shard(index=k, count=count):
             raise ValueError(f"{name} is not shard {k} of {count} of this plan")
-        if output and _format_of(_manifest_output(m), m.table_format) != _format_of(
-            _manifest_output(output[0]), output[0].table_format
+        if output and (
+            _format_of(_manifest_output(m), m.table_format)
+            != _format_of(_manifest_output(output[0]), output[0].table_format)
+            or m.iceberg_catalog != output[0].iceberg_catalog
         ):
             raise ValueError("shards wrote different formats or format options")
         output.append(m)
         for t in m.tables:
             lay = (t.partition_by or [], t.sort_by or [])
+            if t.iceberg is not None and t.iceberg != expected.get(t.name):
+                raise ValueError(f"shards wrote {t.name} to another folder than this version does")
             if seen.setdefault(t.name, lay) != lay:
                 raise ValueError(f"shards wrote {t.name} with different layouts")
             if lay != ([], []):
@@ -644,7 +685,9 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
         t, k = missing[0]
         raise ValueError(f"{len(missing)} chunks are missing, e.g. chunk {k} of {t}")
     tf = output[0].table_format
-    manifest = _manifest(p, text, files, layouts, None, _manifest_output(output[0]), out.location, tf)
+    refs = catalog.iceberg_tables(p) if tf == "iceberg" else None
+    cat = output[0].iceberg_catalog
+    manifest = _manifest(p, text, files, layouts, None, _manifest_output(output[0]), out.location, tf, refs, cat)
     if tf is not None:
         _write_table_metadata(out, p, manifest)
     out.write_text(MANIFEST_FILE, dump_manifest(manifest))
@@ -667,10 +710,37 @@ def _table_format(tf: str | None, format: str, p: Plan, layouts: Layouts) -> str
     return tf
 
 
+def _iceberg(
+    tf: str | None, p: Plan, kind: str | None, name: str | None, file: str | None
+) -> tuple[Refs, IcebergCatalog | None]:
+    """The Iceberg tables' namespaces and folders, and the catalog to write (None for other table
+    formats, or with iceberg_catalog=None)."""
+    if kind is not None and kind not in catalog.CATALOG_TYPES:
+        raise ValueError(f"iceberg_catalog must be one of {', '.join(catalog.CATALOG_TYPES)} or None, not {kind!r}")
+    if tf != "iceberg":
+        if name is not None or file is not None:
+            raise ValueError("catalog_name and catalog_file apply to table_format='iceberg' only")
+        return None, None
+    refs = catalog.iceberg_tables(p)
+    if kind is None:
+        if name is not None or file is not None:
+            raise ValueError("catalog_name and catalog_file need iceberg_catalog='sqlite'")
+        return refs, None
+    cat = IcebergCatalog(
+        type=kind, file=file or catalog.DEFAULT_CATALOG_FILE, name=name or catalog.DEFAULT_CATALOG_NAME
+    )
+    catalog.check_catalog(refs, cat.name, cat.file)
+    return refs, cat
+
+
 def _write_table_metadata(out: _Local | _Remote, p: Plan, m: GenerationManifest) -> None:
     base = out.location if out.location is not None else out.root.resolve().as_uri()
     for name, data in tables.table_files(m.table_format, p, m, base, ENGINE_VERSION).items():
         out.write_bytes(name, data)
+    c = m.iceberg_catalog
+    if c is not None:  # after the tables: the catalog points at their metadata
+        refs = {t.name: t.iceberg for t in m.tables if t.iceberg is not None}
+        out.write_bytes(c.file, catalog.catalog_db(c.name, base, refs, tables.ICEBERG_METADATA))
 
 
 def download(url: str, local_dir: str | os.PathLike, threads: int = 8) -> GenerationManifest:

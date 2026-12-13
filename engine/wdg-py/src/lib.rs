@@ -135,7 +135,7 @@ impl Engine {
     /// chunk).
     /// `format`: "csv", "parquet", "arrow" or "avro"; `compression` (zstd at `compression_level`
     /// for Parquet), `row_group_rows`: rows per Parquet row group, Arrow batch or Avro block.
-    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None, store=None, table_format=None))]
+    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None, store=None, table_format=None, folders=None))]
     #[allow(clippy::too_many_arguments)]
     fn generate_chunks(
         &self,
@@ -151,6 +151,7 @@ impl Engine {
         row_group_rows: Option<usize>,
         store: Option<PyRef<'_, ObjectStore>>,
         table_format: Option<&str>,
+        folders: Option<HashMap<String, String>>,
     ) -> PyResult<Vec<FileTuple>> {
         let mut fmt = output_format(format, compression, compression_level, row_group_rows)?;
         if let Some(tf) = table_format {
@@ -183,8 +184,27 @@ impl Engine {
             let layout = wdg_core::Layout {
                 partition: partition.iter().map(col).collect::<PyResult<_>>()?,
                 sort: sort.iter().map(col).collect::<PyResult<_>>()?,
+                folder: None,
             };
             by_index.insert(t, layout);
+        }
+        // `folders`: table -> folder relative to out_dir, instead of the table's name
+        for (table, folder) in folders.unwrap_or_default() {
+            let t = self
+                .plan
+                .table(&table)
+                .ok_or_else(|| PyValueError::new_err(format!("unknown table {table}")))?;
+            let ok = !folder.is_empty()
+                && folder
+                    .split('/')
+                    .all(|p| !p.is_empty() && p != "." && p != "..")
+                && !folder.contains('\\');
+            if !ok {
+                return Err(PyValueError::new_err(format!(
+                    "bad folder {folder:?} for {table}"
+                )));
+            }
+            by_index.entry(t).or_default().folder = Some(folder);
         }
         let out = Path::new(out_dir).to_path_buf();
         let sink = store.as_ref().map(|s| &s.sink);
@@ -318,6 +338,12 @@ fn output_format(
     })
 }
 
+/// Folder name of a table (bytes outside [A-Za-z0-9._-] as %XX), as chunk files use it.
+#[pyfunction]
+fn table_dir(name: &str) -> String {
+    wdg_core::write::table_dir(name)
+}
+
 #[pyfunction]
 #[pyo3(signature = (table, chunk, format="csv"))]
 fn chunk_file(table: &str, chunk: u64, format: &str) -> PyResult<String> {
@@ -336,6 +362,7 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
     m.add_class::<ObjectStore>()?;
     m.add_function(wrap_pyfunction!(chunk_file, m)?)?;
+    m.add_function(wrap_pyfunction!(table_dir, m)?)?;
     m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
     m.add("CREATED_BY", wdg_core::write::created_by())?;
     m.add("DEFAULT_ZSTD_LEVEL", wdg_core::write::DEFAULT_ZSTD_LEVEL)?;

@@ -25,7 +25,7 @@ TPCH_LAYOUT = {k: v for k, v in LAYOUT.items() if k != "lineitem"}
 
 
 def _folder(m, table: str) -> str:
-    return next(t for t in m.tables if t.name == table).files[0].path.split("/")[0]
+    return next(t for t in m.tables if t.name == table).iceberg.folder
 
 
 def _scan(root, m, table: str):
@@ -70,9 +70,9 @@ def test_values_equal_the_reference(tmp_path, name):
 def test_metadata(tmp_path):
     plan = _plan("tpch_2mb.json")
     m = generate(plan, tmp_path, format="parquet", table_format="iceberg", layout=TPCH_LAYOUT)
-    meta = json.loads((tmp_path / "nation/metadata/v1.metadata.json").read_text())
-    assert (tmp_path / "nation/metadata/version-hint.text").read_text() == "1"
-    assert meta["format-version"] == 2 and meta["location"] == (tmp_path / "nation").resolve().as_uri()
+    meta = json.loads((tmp_path / "default/nation/metadata/v1.metadata.json").read_text())
+    assert (tmp_path / "default/nation/metadata/version-hint.text").read_text() == "1"
+    assert meta["format-version"] == 2 and meta["location"] == (tmp_path / "default/nation").resolve().as_uri()
     spec = meta["partition-specs"][0]["fields"]
     assert [(f["name"], f["transform"], f["source-id"]) for f in spec] == [
         ("n_regionkey", "identity", 3),
@@ -83,15 +83,15 @@ def test_metadata(tmp_path):
     assert snap["summary"]["total-records"] == "25"
     # the same plan gives the same ids and metadata; the paths follow the folder
     m2 = generate(plan, tmp_path / "again", format="parquet", table_format="iceberg", layout=TPCH_LAYOUT)
-    again = json.loads((tmp_path / "again/nation/metadata/v1.metadata.json").read_text())
+    again = json.loads((tmp_path / "again/default/nation/metadata/v1.metadata.json").read_text())
     assert (again["current-snapshot-id"], again["table-uuid"]) == (meta["current-snapshot-id"], meta["table-uuid"])
     assert m2.model_copy(update={"location": None}) == m
     # field ids in the data files are the schema's
-    schema = pq.read_schema(next((tmp_path / "customer").rglob("*.parquet")))
-    cust = json.loads((tmp_path / "customer/metadata/v1.metadata.json").read_text())["schemas"][0]["fields"]
+    schema = pq.read_schema(next((tmp_path / "default/customer").rglob("*.parquet")))
+    cust = json.loads((tmp_path / "default/customer/metadata/v1.metadata.json").read_text())["schemas"][0]["fields"]
     ids = {f["name"]: f["id"] for f in cust}
     assert {f.name: int(f.metadata[b"PARQUET:field_id"]) for f in schema} == ids
-    with (tmp_path / "nation/metadata").glob("snap-*.avro").__next__().open("rb") as f:
+    with (tmp_path / "default/nation/metadata").glob("snap-*.avro").__next__().open("rb") as f:
         r = fastavro.reader(f)
         (entry,) = list(r)
         assert entry["added_rows_count"] == 25 and r.metadata["format-version"] == "2"
@@ -99,7 +99,7 @@ def test_metadata(tmp_path):
 
 def test_nested_field_ids(tmp_path):
     m = generate(_plan("nested_plan.json"), tmp_path, format="parquet", table_format="iceberg")
-    meta = json.loads((tmp_path / "doc/metadata/v1.metadata.json").read_text())
+    meta = json.loads((tmp_path / "default/doc/metadata/v1.metadata.json").read_text())
     schema = pq.read_schema(tmp_path / m.tables[0].files[0].path)
 
     def ice_ids(t, out):
@@ -136,9 +136,9 @@ def test_shards_and_resume(tmp_path):
     one = generate(plan, tmp_path / "one", format="parquet", table_format="iceberg")
     for k in range(2):
         generate(plan, tmp_path / "sh", format="parquet", table_format="iceberg", shard=(k, 2))
-    assert not (tmp_path / "sh/nation/metadata").exists()  # written by merge_shards
+    assert not (tmp_path / "sh/default/nation/metadata").exists()  # written by merge_shards
     assert merge_shards(plan, tmp_path / "sh", 2) == one
-    assert (tmp_path / "sh/nation/metadata/v1.metadata.json").is_file()
+    assert (tmp_path / "sh/default/nation/metadata/v1.metadata.json").is_file()
     assert generate(plan, tmp_path / "one", format="parquet", table_format="iceberg", resume=True) == one
     plain = generate(plan, tmp_path / "one", format="parquet", resume=True)  # other options: all written again
     assert plain.table_format is None

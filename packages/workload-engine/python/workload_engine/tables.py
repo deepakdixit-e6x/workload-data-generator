@@ -21,6 +21,7 @@ from workload_models.plan import Plan
 TABLE_FORMATS = ("iceberg", "delta")
 TIMESTAMP_MS = 1767225600000  # 2026-01-01T00:00:00Z: commit / snapshot time of every table written
 ICEBERG_VERSION = 1
+ICEBERG_METADATA = f"metadata/v{ICEBERG_VERSION}.metadata.json"  # in the table folder
 DELTA_LOG = "_delta_log/00000000000000000000.json"
 
 
@@ -196,7 +197,7 @@ def _sid(seed: Any, table: str, what: str) -> bytes:
     return hashlib.sha256(json.dumps(["wdg-table", str(seed), table, what]).encode()).digest()
 
 
-def _iceberg_table(plan: Plan, t: TableOutput, root: str) -> dict[str, bytes]:
+def _iceberg_table(plan: Plan, t: TableOutput, root: str, folder: str) -> dict[str, bytes]:
     """Metadata files of one table, by path relative to the table folder."""
     pt = next(x for x in plan.tables if x.name == t.name)
     schema, last_id = iceberg_schema(pt.columns)
@@ -225,7 +226,7 @@ def _iceberg_table(plan: Plan, t: TableOutput, root: str) -> dict[str, bytes]:
             {"name": "file_size_in_bytes", "type": "long", "field-id": 104}]}}]}  # fmt: skip
     entries = [
         {"status": 1, "snapshot_id": snapshot, "sequence_number": 1, "file_sequence_number": 1,
-         "data_file": {"content": 0, "file_path": f"{root}/{_in_table(f)}", "file_format": "PARQUET",
+         "data_file": {"content": 0, "file_path": f"{root}/{f.path[len(folder) + 1 :]}", "file_format": "PARQUET",
                        "partition": {n: _partition_value((f.partition or {}).get(n), types[n]) for n in part},
                        "record_count": f.rows, "file_size_in_bytes": f.bytes}}
         for f in t.files
@@ -278,7 +279,7 @@ def _iceberg_table(plan: Plan, t: TableOutput, root: str) -> dict[str, bytes]:
     return {
         manifest_name: manifest,
         mlist_name: mlist,
-        f"metadata/v{ICEBERG_VERSION}.metadata.json": (json.dumps(meta, indent=2, sort_keys=True) + "\n").encode(),
+        ICEBERG_METADATA: (json.dumps(meta, indent=2, sort_keys=True) + "\n").encode(),
         "metadata/version-hint.text": f"{ICEBERG_VERSION}".encode(),
     }
 
@@ -353,10 +354,13 @@ def table_files(fmt: str, plan: Plan, m: GenerationManifest, base: str, version:
     is the folder's URI (Iceberg metadata holds absolute paths)."""
     out: dict[str, bytes] = {}
     for t in m.tables:
-        folder = t.files[0].path.split("/", 1)[0] if t.files else None
-        if folder is None:
+        if not t.files:
             continue
-        files = _iceberg_table(plan, t, f"{base}/{folder}") if fmt == "iceberg" else _delta_table(plan, t, version)
+        folder = t.iceberg.folder if t.iceberg is not None else t.files[0].path.split("/", 1)[0]
+        if fmt == "iceberg":
+            files = _iceberg_table(plan, t, f"{base}/{folder}", folder)
+        else:
+            files = _delta_table(plan, t, version)
         out.update({f"{folder}/{k}": v for k, v in files.items()})
     return out
 

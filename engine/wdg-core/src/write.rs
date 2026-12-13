@@ -197,6 +197,14 @@ pub fn table_dir(name: &str) -> String {
     out
 }
 
+/// Folder of a table's files: the layout's folder, else `table_dir(name)`.
+pub fn table_folder(name: &str, layout: Option<&Layout>) -> String {
+    match layout.and_then(|l| l.folder.as_ref()) {
+        Some(f) => f.clone(),
+        None => table_dir(name),
+    }
+}
+
 pub fn chunk_file(name: &str, k: u64) -> String {
     chunk_file_as(name, k, Format::Csv)
 }
@@ -364,6 +372,7 @@ fn write_chunk(
 ) -> Result<Vec<FileResult>, String> {
     let tab = &plan.tables[t];
     let (start, end) = tab.chunk_range(k);
+    let folder = table_folder(&tab.name, layout);
     let file =
         |rel: String, partition: Vec<(String, Option<String>)>, rows: u64, (bytes, sha256)| {
             FileResult {
@@ -382,7 +391,7 @@ fn write_chunk(
     let layout = match layout {
         Some(l) if !(l.partition.is_empty() && l.sort.is_empty()) => l,
         _ => {
-            let rel = chunk_file_as(&tab.name, k, fmt);
+            let rel = format!("{folder}/part-{k:05}.{}", fmt.extension());
             let mut stats = None;
             let w = match fmt {
                 Format::Csv => {
@@ -464,9 +473,9 @@ fn write_chunk(
             j += 1;
         }
         let rel = if dir.is_empty() {
-            chunk_file_as(&tab.name, k, fmt)
+            format!("{folder}/part-{k:05}.{}", fmt.extension())
         } else {
-            let d = format!("{}/{dir}", table_dir(&tab.name));
+            let d = format!("{folder}/{dir}");
             fs::create_dir_all(out.join(&d)).map_err(|e| format!("{d}: {e}"))?;
             format!("{d}/part-{k:05}.{}", fmt.extension())
         };
@@ -579,7 +588,7 @@ pub fn generate_chunks(
     dirs.sort_unstable();
     dirs.dedup();
     for t in dirs {
-        let dir = out.join(table_dir(&plan.tables[t].name));
+        let dir = out.join(table_folder(&plan.tables[t].name, layouts.get(&t)));
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let journal_prefix = journal.map(|p| p.to_string_lossy().into_owned());

@@ -17,8 +17,8 @@ from .plan import Int, Model
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
 # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro;
-# 1.6: location; 1.7: table_format, rows; 1.8: stats
-MANIFEST_FORMAT_MINOR = 8
+# 1.6: location; 1.7: table_format, rows; 1.8: stats; 1.9: iceberg (table), iceberg_catalog
+MANIFEST_FORMAT_MINOR = 9
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -40,6 +40,24 @@ class ChunkFile(Model):
     stats: str | None = None  # Delta data files: the add action's statistics (JSON)
 
 
+class IcebergTable(Model):
+    """Where an Iceberg table is: its namespace and name in the catalog, and its folder (relative to
+    the output folder; data files under <folder>/data/, metadata under <folder>/metadata/)."""
+
+    namespace: list[str]
+    name: str
+    folder: str
+
+
+class IcebergCatalog(Model):
+    """An Iceberg catalog written with the tables: a SQLite file with the tables of Iceberg's JDBC
+    catalog (schema V1), which pyiceberg's SqlCatalog also reads."""
+
+    type: Literal["sqlite"]
+    file: str  # relative to the output folder
+    name: str  # the catalog_name its rows carry; a reader's catalog must have this name
+
+
 class TableOutput(Model):
     name: str
     rows: Int
@@ -48,6 +66,7 @@ class TableOutput(Model):
     files: list[ChunkFile]
     partition_by: list[str] | None = None  # Hive-style folders <column>=<value>/
     sort_by: list[str] | None = None  # row order inside each file (nulls first), then row number
+    iceberg: IcebergTable | None = None  # set when table_format is "iceberg"
 
 
 class ParquetOutput(Model):
@@ -95,6 +114,8 @@ class GenerationManifest(Model):
     location: str | None = None
     # Parquet output that is also an Iceberg or Delta table (docs/design/table-formats.md)
     table_format: Literal["iceberg", "delta"] | None = None
+    # the catalog file written with Iceberg tables; None when none was asked for
+    iceberg_catalog: IcebergCatalog | None = None
 
     @field_validator("manifest_format")
     @classmethod
