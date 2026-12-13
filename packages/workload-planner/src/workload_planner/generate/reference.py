@@ -113,13 +113,7 @@ class FkChoice:
             acc += w
             self.live.append((a, b))
             self.thresholds.append(int(acc * self.d))
-        if n == 1:
-            self.a, self.b = 1, 0
-        else:
-            a = 1 + draw(k_hot, 0, 0) % (n - 1)
-            while math.gcd(a, n) != 1:
-                a = 1 if a == n - 1 else a + 1
-            self.a, self.b = a, draw(k_hot, 0, 1) % n
+        self.a, self.b = rank_permutation(k_hot, n)
 
     def parent_row(self, row: int) -> int:
         if not self.live:
@@ -129,6 +123,39 @@ class FkChoice:
         lo, hi = self.live[j]
         rank = lo + bounded(hi - lo, self.k, row, 2)  # draws 0 and 1 may go to the tier choice
         return (self.a * rank + self.b) % self.n
+
+
+def rank_permutation(k_hot: int, n: int) -> tuple[int, int]:
+    """The affine permutation rank -> (a * rank + b) mod n of a skewed foreign key (4.2)."""
+    if n <= 1:
+        return 1, 0
+    a = 1 + draw(k_hot, 0, 0) % (n - 1)
+    while math.gcd(a, n) != 1:
+        a = 1 if a == n - 1 else a + 1
+    return a, draw(k_hot, 0, 1) % n
+
+
+def tier_bounds(n: int, parents: list[Fraction]) -> list[int]:
+    """B_1 .. B_k of 4.2: tier i holds the ranks B_(i-1) .. B_i - 1."""
+    out, cum = [], Fraction(0)
+    for i, f in enumerate(parents):
+        cum += f
+        out.append(n if i == len(parents) - 1 else min(n, -((-cum.numerator * n) // cum.denominator)))
+    return out
+
+
+class TierOf:
+    """The tier of a parent row under a skewed foreign key (4.6, by_tier): its hot rank's tier."""
+
+    def __init__(self, k_hot: int, n: int, parents: list[Fraction]):
+        a, self.b = rank_permutation(k_hot, n)
+        self.n = n
+        self.a_inv = pow(a, -1, n) if n > 1 else 0
+        self.bounds = tier_bounds(n, parents)
+
+    def tier(self, row: int) -> int:
+        rank = ((row - self.b) % self.n) * self.a_inv % self.n if self.n > 1 else 0
+        return next(i for i, hi in enumerate(self.bounds) if rank < hi)
 
 
 def string_at(kl: int, kv: int, row: int, lo: int, hi: int) -> str:
@@ -371,15 +398,20 @@ class _Node:
             self.children = [_Node(seed, table, column, (*path, "field", f["name"]), f) for f in g["fields"]]
 
 
-def _mixture_setup(c: _Col | _Node) -> None:
-    """Cumulative weights over their least common denominator, and the entries' typed values."""
-    ws = [Fraction(e["weight"]) for e in c.gen["entries"]]
+def _cumulative(ws: list[Fraction]) -> tuple[int, list[int]]:
+    """Weights as running sums over their least common denominator (4.6)."""
     d = math.lcm(*(w.denominator for w in ws)) if ws else 1
     acc, cum = Fraction(0), []
     for w in ws:
         acc += w
         cum.append(int(acc * d))
-    c.mix_d, c.mix_cum = d, cum
+    return d, cum
+
+
+def _mixture_setup(c: _Col | _Node) -> None:
+    """Cumulative weights over their least common denominator, and the entries' typed values."""
+    c.mix_d, c.mix_cum = _cumulative([Fraction(e["weight"]) for e in c.gen["entries"]])
+    c.tier_of, c.tier_mix = None, []
     c.entry_values = [parse_text(e["value"], c.type) if "value" in e else None for e in c.gen["entries"]]
 
 
@@ -439,6 +471,17 @@ class ReferenceGenerator:
                     if (n, rel) in self.fk and self.fk_dist[(n, rel)] != g.get("distribution", "uniform"):
                         raise GenerationError(f"columns of relationship {rel} have different distributions")
                     self.fk[(n, rel)], self.fk_dist[(n, rel)] = choice, g.get("distribution", "uniform")
+        for n, cols in self.cols.items():  # by_tier mixtures (4.6): the tiers of a child's foreign key
+            for c in cols.values():
+                bt = c.gen.get("by_tier") if c.gen["kind"] == "mixture" else None
+                if bt is None:
+                    continue
+                dist = self.fk_dist.get((bt["table"], bt["relationship"]))
+                if not isinstance(dist, Mapping) or dist.get("kind") != "tiers":
+                    raise GenerationError(f"{n}.{c.name}: by_tier needs a skewed foreign key {bt['relationship']}")
+                parents = [Fraction(t["parents"]) for t in dist["tiers"]]
+                c.tier_of = TierOf(stream_key(seed, bt["table"], bt["relationship"], "hot"), self.n_rows[n], parents)
+                c.tier_mix = [_cumulative([Fraction(w) for w in row]) for row in bt["weights"]]
         self._cache: dict[tuple[str, int, str], Any] = {}
         self.touched: dict[str, set[int]] = {}  # rows of other tables read while computing values
 
@@ -532,9 +575,11 @@ class ReferenceGenerator:
         return self._base(row, c, g)
 
     def _mixture(self, row: int, c: _Col | _Node, g: dict[str, Any]) -> Any:
-        """4.6: an entry by its cumulative weight, else the background (row: a row or a position)."""
-        u = bounded(c.mix_d, c.k_choice, row, 0)
-        for j, cut in enumerate(c.mix_cum):
+        """4.6: an entry by its cumulative weight, else the background (row: a row or a position).
+        With by_tier, the weights of the row's tier."""
+        d, cum = (c.mix_d, c.mix_cum) if getattr(c, "tier_of", None) is None else c.tier_mix[c.tier_of.tier(row)]
+        u = bounded(d, c.k_choice, row, 0)
+        for j, cut in enumerate(cum):
             if u < cut:
                 e = g["entries"][j]
                 if "value" in e:

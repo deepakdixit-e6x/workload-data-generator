@@ -74,8 +74,24 @@ exact numbers in `plan.json`.
   dimension foreign keys get a default skew, and column statistics (distinct count, frequent
   values) shape it. The skew is not correlated with parent filters, so the expected share of
   children whose parent passes a filter is still the filter's selectivity: the solver's model is
-  unchanged. Fitting skew to history (parents that match a filter receiving more or fewer
-  children) is not done.
+  unchanged for them.
+- **Correlated parents (amended, plan format 1.5).** History often shows a filtered parent group
+  with far more (or fewer) children than its share of parents (5% of customers placing 30% of
+  orders). When a query rooted at the child filters a mixture column of a parent joined directly
+  through a skewed foreign key, each literal of that column gets a second variable: its
+  child-weighted share `v`, next to its parent share `w`. Parent-only queries ask for `w`, joined
+  ones for `v`. The generator then gives the column a weight per tier (mixture `by_tier`,
+  generator-semantics.md 4.6) with `sum p_i x_i = w` and `sum s_i x_i = v` (`p_i`, `s_i`: the
+  tier's shares of parents and children). Each literal's tier weights are a mix of its two extreme
+  allocations within the tiers' remaining room (busiest tiers first, quietest first), so every `v`
+  between them is reached exactly; one outside is clamped each sweep (a compromise, reported).
+  Targeted literals are placed first, the others at their parent share spread as evenly as the
+  room allows. Tier weights are floored to the 2^-32 grid. A column joined through several skewed
+  relationships is correlated with the first by id; joins through others see `w`. Not modeled:
+  parents two joins away, `<>` / NOT IN on a correlated column, changing the tiers themselves (the
+  default or statistics-derived tiers bound how far `v` can move: with the default tiers 5% of
+  parents can hold at most about a third of the children, and 10% at least about 5.6%).
+  Uniform foreign keys (`fk_skew="uniform"`) are never correlated.
 - **Acceptance threshold.** A template passes when |ln((actual + 1) / (target + 1))| <= ln 2
   (actual within a factor of two of the target); a run passes when the median over its targeted
   templates does. `verify_data` reports `acceptance` (pass / warn) per template and for the run,

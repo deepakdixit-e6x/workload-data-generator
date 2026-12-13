@@ -12,8 +12,17 @@ predicates are independent. Targets become selectivities with the customer's row
 root, so they hold at any size.
 
 Variables: the weight of each workload literal in its column's mixture (literal weights) and the
-upper bound of a uniform column's domain (range coverage). Join fan-out is not a variable: uniform
-foreign keys give each child row one parent at every size.
+upper bound of a uniform column's domain (range coverage).
+
+Joins through a skewed foreign key (tiers, generator-semantics.md 4.2): a filter on the parent's
+column, in a query rooted at the child, sees the column's values weighted by how many children each
+parent has. When the parent column is a mixture, each of its literals gets a second variable, its
+child-weighted share `v`, next to its parent share `w`; the generator then gives the literal a
+weight per tier (mixture `by_tier`, 4.6) with `sum p_i x_i = w` (p_i: the tier's share of parents)
+and `sum s_i x_i = v` (s_i: its share of children). The per-tier weights are a mix of two extreme
+allocations of `w` (hottest tiers first, coldest first) within the tiers' remaining room, so any
+`v` between the two is reached exactly and one outside is clamped (a compromise). A column is
+correlated with one relationship: the first by id among those its filters are joined through.
 
 Method: `SWEEPS` sweeps in a fixed order. In each, every constraint asks its free factors for an
 equal share (k-th root) of its correction target / estimate; each variable then takes the
@@ -66,6 +75,9 @@ class Factor:
     values: list[Any] = field(default_factory=list)  # literal_not: the values the column must differ from
     bounds: list[tuple[str, Any]] = field(default_factory=list)  # string_range: (op, value) comparisons
     branches: list[list[Factor]] = field(default_factory=list)  # or: each branch's factors (a conjunction)
+    inst: int | None = None  # the table instance of the query the predicates are on
+    via: str | None = None  # literal: correlated through this skewed relationship (child-weighted share)
+    w_free: bool = False  # via: whether the parent share itself may change (no statistics, ...)
 
     def leaves(self) -> list[Factor]:
         """This factor, or the factors of an OR's branches."""
@@ -80,6 +92,8 @@ class Constraint:
     root: str
     target: Fraction  # selectivity on the root table
     factors: list[Factor]
+    root_inst: int = 0
+    parent_rel: dict[int, tuple[int, Any]] = field(default_factory=dict)  # parent inst -> (child inst, rel)
 
 
 # ---- units of uniform domains ----------------------------------------------------------------------
@@ -224,9 +238,14 @@ class Model:
         self.counts = counts
         self.sources = count_sources
         self._calendar_memo: dict[tuple, Fraction] = {}
+        self.childw: dict[tuple[str, str, int], Fraction] = {}  # child-weighted literal shares (v)
+        self.w_targeted: set = set()  # parent shares asked for by parent-side (unweighted) filters
+        self.w_follow: set = set()  # parent shares only joined filters ask for: they move with v
 
     def root_and_edges(self, qa) -> tuple[str, list[tuple[str, list[str]]]]:
-        """The root table, and per join (child table, child columns) for null foreign keys."""
+        """The root table, and per join (child table, child columns) for null foreign keys.
+        `self.parents` keeps, per parent instance, (child instance, relationship); `self.root_inst`
+        the root instance."""
         if not qa.instances:
             raise NotModeled("no table")
         if any(i.scope != 0 or i.negated for i in qa.instances):
@@ -239,6 +258,7 @@ class Model:
             x, y = (a, b) if a.inst == key[0] else (b, a)
             pairs.setdefault(key, []).append((x.col, y.col))
         parent_of: dict[int, int] = {}
+        rel_of: dict[int, tuple[int, Any]] = {}
         edges = []
         for (i, j), cols in sorted(pairs.items()):
             ti, tj = qa.instances[i].table, qa.instances[j].table
@@ -261,10 +281,12 @@ class Model:
             if parent in parent_of:
                 raise NotModeled("a table joined as parent twice")
             parent_of[parent] = child
+            rel_of[parent] = (child, r)
             edges.append((r.child, r.child_cols))
         roots = [i.id for i in qa.instances if i.id not in parent_of]
         if len(roots) != 1 or len(edges) != len(qa.instances) - 1:
             raise NotModeled("joins do not form a tree from one table")
+        self.parents, self.root_inst = rel_of, roots[0]
         return qa.instances[roots[0]].table, edges
 
     def factors(self, qa) -> list[Factor]:
@@ -286,7 +308,12 @@ class Model:
         groups: dict[tuple[int, str], list] = {}
         for p in preds:
             groups.setdefault((p.cell.inst, p.cell.col), []).append(p)
-        return [self.factor(qa.instances[inst].table, col, ps) for (inst, col), ps in sorted(groups.items())]
+        out = []
+        for (inst, col), ps in sorted(groups.items()):
+            f = self.factor(qa.instances[inst].table, col, ps)
+            f.inst = inst
+            out.append(f)
+        return out
 
     def or_factor(self, qa, group: list[list]) -> Factor:
         """An OR of conjunctions: 1 - product over branches of (1 - the branch's selectivity),
@@ -299,7 +326,10 @@ class Model:
         if len(one) == len(branches) and len({(f.table, f.column, f.null_keep) for f in one}) == 1:
             f0 = one[0]
             entries = sorted({i for f in one for i in f.entries})
-            return Factor(f0.table, f0.column, "literal", f0.null_keep, entries=entries, free=all(f.free for f in one))
+            inst = f0.inst if len({f.inst for f in one}) == 1 else None
+            return Factor(
+                f0.table, f0.column, "literal", f0.null_keep, entries=entries, free=all(f.free for f in one), inst=inst
+            )
         f0 = branches[0][0]
         free = any(x.free and x.kind != "fixed" for b in branches for x in b)
         return Factor(f0.table, f0.column, "or", Fraction(1), branches=branches, free=free)
@@ -389,7 +419,8 @@ class Model:
             return 1 - miss
         g = self.col[(f.table, f.column)].generator
         if f.kind == "literal":
-            return f.null_keep * sum((weights[(f.table, f.column, i)] for i in f.entries), Fraction(0))
+            ws = self.childw if f.via else weights
+            return f.null_keep * sum((ws[(f.table, f.column, i)] for i in f.entries), Fraction(0))
         if f.kind == "literal_not":
             out = 1 - sum((weights[(f.table, f.column, i)] for i in f.entries), Fraction(0))
             return f.null_keep * max(Fraction(0), out - self.background_hits(f, weights, uppers))
@@ -575,7 +606,7 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
                 continue
             n, _, _, total = obs
             target = min(Fraction(1), Fraction(total, n) / counts[root_table])
-            cons.append(Constraint(ti, qa.id, n, root_table, target, fs))
+            cons.append(Constraint(ti, qa.id, n, root_table, target, fs, m.root_inst, dict(m.parents)))
         templates[ti] = {"reason": reason, "constraints": cons}
         constraints += cons
 
@@ -589,13 +620,30 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
             if g["kind"] == "mixture":
                 for i, e in enumerate(g["entries"]):
                     weights.setdefault((f.table, f.column, i), e["weight"])
+    corr = _correlations(m, constraints)  # (parent table, column) -> (relationship, tier profile)
+    for (t, col), _ in sorted(corr.items()):
+        for i, _e in enumerate(m.col[(t, col)].generator["entries"]):
+            m.childw[(t, col, i)] = weights.get((t, col, i), _e["weight"])
+            weights.setdefault((t, col, i), _e["weight"])
     free_vars: set = set()
     for c in constraints:
         for f in (leaf for top in c.factors for leaf in top.leaves()):
+            if f.via:
+                free_vars |= {("v", f.table, f.column, i) for i in f.entries}
+    for c in constraints:
+        for f in (leaf for top in c.factors for leaf in top.leaves()):
+            if f.via:
+                continue
             if f.free and f.kind in ("literal", "literal_not"):
+                m.w_targeted |= {(f.table, f.column, i) for i in f.entries}
                 free_vars |= {(f.table, f.column, i) for i in f.entries}
             elif f.free and f.kind == "range":
                 free_vars.add((f.table, f.column))
+    for c in constraints:  # a joined filter moves a parent share no parent-only query constrains
+        for f in (leaf for top in c.factors for leaf in top.leaves()):
+            if f.via and f.w_free:
+                m.w_follow |= {(f.table, f.column, i) for i in f.entries if (f.table, f.column, i) not in m.w_targeted}
+    free_vars |= m.w_follow
 
     for _ in range(SWEEPS if free_vars else 0):
         asks: dict[Any, list[tuple[Fraction, int]]] = {}
@@ -616,11 +664,17 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
             break
         for var in sorted(asks, key=repr):
             v = _median(asks[var])
-            if len(var) == 3:
+            if var[0] == "v":
+                m.childw[var[1:]] = _grid(v)
+            elif len(var) == 3:
                 weights[var] = _grid(v)
             else:
                 uppers[var] = int(v)
         _cap_columns(m, weights, free_vars)
+        for (t, col), (_, prof) in sorted(corr.items()):  # clamp v to what the tiers can give
+            _, got = allocate_column(prof, *_column_shares(m, weights, t, col, free_vars))
+            for i, v in enumerate(got):
+                m.childw[(t, col, i)] = v
 
     # write the solution into the column generators
     changed: set[tuple[str, str]] = set()
@@ -640,6 +694,22 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
     for t, c in sorted(changed):
         p = m.col[(t, c)]
         p.rules.append("literal weights and range coverage set by the result-size solver")
+    correlated = []
+    for (t, col), (rel, prof) in sorted(corr.items()):
+        ws, vs, targeted = _column_shares(m, weights, t, col, free_vars)
+        if not targeted:
+            continue
+        per_tier, _ = allocate_column(prof, ws, vs, targeted)
+        rows = [[Fraction(int(x * GRID), GRID) for x in row] for row in per_tier]
+        if all(row == rows[0] for row in rows):
+            continue  # no lean: the entries' own weights do
+        g = m.col[(t, col)].generator
+        g["by_tier"] = {"table": rel.child, "relationship": rel.id, "weights": rows}
+        m.col[(t, col)].rules.append(
+            f"literal weights per tier of {rel.id} set by the result-size solver: "
+            "joined filters see busier or quieter parents"
+        )
+        correlated.append(f"{t}.{col}")
 
     sel_of: dict[str, Fraction] = {}
     for c in constraints:
@@ -655,6 +725,7 @@ def solve(analyses_by_template: list[list], observed: dict[str, dict], schema, r
             "constraints": len(constraints),
             "variables": len(free_vars),
             "columns_changed": [f"{t}.{c}" for t, c in sorted(changed)],
+            **({"columns_correlated": correlated} if correlated else {}),
         },
         selectivity=sel_of,
         roots={c.query: c.root for c in constraints},
@@ -688,6 +759,18 @@ def _ask(m: Model, f: Factor, s: Fraction, want: Fraction, runs: int, weights, u
             share = root(want_b / h, len(free))
             for x, xs in free:
                 _ask(m, x, xs, min(Fraction(1), xs * share), runs, weights, uppers, asks)
+        return
+    if f.via:  # child-weighted shares of a column correlated with a skewed foreign key
+        cur = sum((m.childw[(f.table, f.column, i)] for i in f.entries), Fraction(0))
+        want_sum = want / f.null_keep if f.null_keep else Fraction(0)
+        if cur == 0:
+            return
+        for i in f.entries:
+            w = m.childw[(f.table, f.column, i)]
+            asks.setdefault(("v", f.table, f.column, i), []).append((w * want_sum / cur, runs))
+            if (f.table, f.column, i) in m.w_follow:
+                pw = weights[(f.table, f.column, i)]
+                asks.setdefault((f.table, f.column, i), []).append((pw * want_sum / cur, runs))
         return
     if f.kind in ("literal", "literal_not"):
         cur = sum((weights[(f.table, f.column, i)] for i in f.entries), Fraction(0))
@@ -737,3 +820,84 @@ def _cap_columns(m: Model, weights: dict, free_vars: set) -> None:
         for i in idx:
             if (t, c, i) in free_vars:
                 weights[(t, c, i)] = _grid(weights[(t, c, i)] * room / free)
+
+
+# ---- correlation with skewed foreign keys ----------------------------------------------------------
+def _correlations(m: Model, constraints: list[Constraint]) -> dict[tuple[str, str], tuple[Any, tuple]]:
+    """Parent columns whose literal filters are joined from the root through a skewed foreign key:
+    (table, column) -> (relationship, (parent shares p_i, child shares s_i)). Marks those factors
+    `via`. A column joined through several such relationships takes the first by id."""
+    cand: dict[tuple[str, str], list] = {}
+    for c in constraints:
+        for f in (leaf for top in c.factors for leaf in top.leaves()):
+            if f.kind != "literal" or f.inst is None or f.inst not in c.parent_rel:
+                continue
+            child_inst, r = c.parent_rel[f.inst]
+            if child_inst != c.root_inst:
+                continue  # only a parent joined directly from the root
+            g = m.col[(f.table, f.column)].generator
+            fk = m.col.get((r.child, r.child_cols[0]))
+            dist = fk.generator.get("distribution") if fk and fk.generator.get("kind") == "foreign_key" else None
+            if g["kind"] != "mixture" or "domain_group" in g or not isinstance(dist, dict):
+                continue
+            cand.setdefault((f.table, f.column), []).append((r.id, r, f))
+    out = {}
+    for key, xs in sorted(cand.items()):
+        rid = min(x[0] for x in xs)
+        r = next(x[1] for x in xs if x[0] == rid)
+        for x in xs:
+            if x[0] == rid:
+                x[2].via, x[2].w_free, x[2].free = rid, x[2].free, True  # v moves even when w is fixed
+        dist = m.col[(r.child, r.child_cols[0])].generator["distribution"]
+        prof = ([Fraction(t["parents"]) for t in dist["tiers"]], [Fraction(t["share"]) for t in dist["tiers"]])
+        out[key] = (r, prof)
+    return out
+
+
+def _column_shares(m: Model, weights: dict, t: str, col: str, free_vars: set) -> tuple[list, list, list]:
+    """Per entry of a correlated column: parent share w, child-weighted share v, and whether a
+    joined filter targets it (its v is a variable)."""
+    entries = m.col[(t, col)].generator["entries"]
+    ws = [weights.get((t, col, i), Fraction(e["weight"])) for i, e in enumerate(entries)]
+    vs = [m.childw.get((t, col, i), ws[i]) for i in range(len(entries))]
+    targeted = [("v", t, col, i) in free_vars for i in range(len(entries))]
+    return ws, vs, targeted
+
+
+def _extreme(p: list, s: list, w: Fraction, room: list, hot_first: bool) -> list[Fraction]:
+    """Allocate parent share `w` to the tiers, busiest (child share per parent) first or last."""
+    order = sorted(range(len(p)), key=lambda i: (-(s[i] / p[i]) if hot_first else s[i] / p[i], i))
+    x = [Fraction(0)] * len(p)
+    left = w
+    for i in order:
+        if left <= 0:
+            break
+        x[i] = min(room[i], left / p[i])
+        left -= p[i] * x[i]
+    return x
+
+
+def allocate_column(prof: tuple, ws: list, vs: list, targeted: list) -> tuple[list[list[Fraction]], list[Fraction]]:
+    """Per-tier weights of a correlated column (4.6 by_tier), as [tier][entry], and the child-weighted
+    share each entry gets. Targeted entries first (by index), then the others at their parent share
+    spread evenly where room allows; each is a mix of its hottest-first and coldest-first
+    allocations that gives its v exactly, or the nearer end when v is out of reach."""
+    p, s = prof
+    k = len(p)
+    room = [Fraction(1)] * k
+    per = [[Fraction(0)] * len(ws) for _ in range(k)]
+    got = [Fraction(0)] * len(ws)
+    order = [j for j in range(len(ws)) if targeted[j]] + [j for j in range(len(ws)) if not targeted[j]]
+    for j in order:
+        hot = _extreme(p, s, ws[j], room, True)
+        cold = _extreme(p, s, ws[j], room, False)
+        vh = sum((si * x for si, x in zip(s, hot, strict=True)), Fraction(0))
+        vc = sum((si * x for si, x in zip(s, cold, strict=True)), Fraction(0))
+        want = vs[j] if targeted[j] else ws[j]
+        lam = Fraction(0) if vh == vc else min(Fraction(1), max(Fraction(0), (want - vc) / (vh - vc)))
+        x = [lam * a + (1 - lam) * b for a, b in zip(hot, cold, strict=True)]
+        for i in range(k):
+            per[i][j] = x[i]
+            room[i] -= x[i]
+        got[j] = lam * vh + (1 - lam) * vc
+    return per, got

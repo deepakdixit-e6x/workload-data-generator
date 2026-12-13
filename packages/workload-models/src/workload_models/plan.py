@@ -37,9 +37,10 @@ from pydantic import (
 
 PLAN_FORMAT_NAME = "workload-data-generator.plan"
 PLAN_FORMAT_MAJOR = 1
-PLAN_FORMAT_MINOR = 4  # 1.1: nested generators (list, map, struct); 1.2: result-size targets;
+PLAN_FORMAT_MINOR = 5  # 1.1: nested generators (list, map, struct); 1.2: result-size targets;
 # 1.3: mixtures inside nested values (workload literals of filters on fields, elements, map entries);
-# 1.4: skewed foreign keys (foreign_key distribution "tiers"), relationships[].fan_out
+# 1.4: skewed foreign keys (foreign_key distribution "tiers"), relationships[].fan_out;
+# 1.5: mixture by_tier (a parent column's literal weights per tier of a skewed foreign key)
 PLAN_FORMAT = f"{PLAN_FORMAT_NAME}/{PLAN_FORMAT_MAJOR}.{PLAN_FORMAT_MINOR}"
 
 JSON_INT_LIMIT = 2**53  # integers with a larger magnitude are written as strings
@@ -376,6 +377,8 @@ def _unit_fraction(v: Fraction) -> Fraction:
 def _node_generator(g: Any) -> Any:
     if getattr(g, "kind", None) == "mixture" and g.background.kind == "default_complex":
         raise ValueError("a mixture inside a nested value needs a value background, not default_complex")
+    if getattr(g, "kind", None) == "mixture" and g.by_tier is not None:
+        raise ValueError("a mixture inside a nested value cannot have by_tier")
     return g
 
 
@@ -484,11 +487,30 @@ class PatternEntry(Model):
     weight: Exact
 
 
+class ByTier(Model):
+    """Literal weights per tier of a skewed foreign key that references this table
+    (generator-semantics.md 4.6): a parent row's tier (by its hot rank under `relationship` of
+    child table `table`) picks the row of `weights` used instead of the entries' weights."""
+
+    table: str  # the child table of the relationship
+    relationship: str
+    weights: list[list[Exact]]  # per tier of the relationship's distribution: one weight per entry
+
+    @field_validator("weights")
+    @classmethod
+    def _rows(cls, v: list[list[Fraction]]) -> list[list[Fraction]]:
+        for row in v:
+            if any(w < 0 for w in row) or sum(row, Fraction(0)) > 1:
+                raise ValueError("by_tier weights must be non-negative and sum to at most 1 per tier")
+        return v
+
+
 class Mixture(_Gen):
     kind: Literal["mixture"]
     entries: list[ValueEntry | PatternEntry]
     background: Background
     domain_group: Int | None = None
+    by_tier: ByTier | None = None  # plan format 1.5
 
     @field_validator("entries")
     @classmethod
@@ -813,6 +835,7 @@ class SolverSummary(Model):
     constraints: Int
     variables: Int
     columns_changed: list[str]
+    columns_correlated: list[str] | None = None  # 1.5: columns given by_tier weights
 
 
 class Queries(Model):
@@ -882,6 +905,37 @@ class Plan(Model):
         if int(v) >= 2**64:
             raise ValueError("seed must be an unsigned 64-bit integer")
         return v
+
+    @model_validator(mode="after")
+    def _by_tier(self) -> Plan:
+        """A mixture's by_tier names a skewed foreign key of another table that references this
+        table, with one weight row per tier and one weight per entry."""
+        tables = {t.name: t for t in self.tables}
+        for t in self.tables:
+            for c in t.columns:
+                g = c.generator
+                if getattr(g, "kind", None) != "mixture" or g.by_tier is None:
+                    continue
+                bt, where = g.by_tier, f"{t.name}.{c.name}"
+                child = tables.get(bt.table)
+                fk = next(
+                    (
+                        x.generator
+                        for x in (child.columns if child else [])
+                        if getattr(x.generator, "kind", None) == "foreign_key"
+                        and x.generator.relationship == bt.relationship
+                    ),
+                    None,
+                )
+                if fk is None or fk.parent != t.name:
+                    raise ValueError(f"{where}: by_tier names no foreign key {bt.table}.{bt.relationship} to {t.name}")
+                if not isinstance(fk.distribution, FkTiers):
+                    raise ValueError(f"{where}: by_tier needs a foreign key with tiers, not uniform")
+                if len(bt.weights) != len(fk.distribution.tiers) or any(
+                    len(row) != len(g.entries) for row in bt.weights
+                ):
+                    raise ValueError(f"{where}: by_tier needs one weight per entry for each tier")
+        return self
 
     def table(self, name: str) -> Table:
         for t in self.tables:

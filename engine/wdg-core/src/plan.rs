@@ -7,7 +7,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use serde_json::Value as J;
 
-use crate::fk::FkChoice;
+use crate::fk::{FkChoice, TierOf};
 use crate::keys::{IntKey, Size};
 use crate::prng::stream_key;
 use crate::render::{parse_date, parse_decimal, parse_time, parse_timestamp, ColType, Value};
@@ -181,6 +181,8 @@ pub enum Gen {
         cum: Vec<u128>,
         entries: Vec<Entry>,
         bg: Base,
+        /// by_tier (4.6): the row's tier under a child's skewed foreign key, and per tier (d, cum)
+        by_tier: Option<Box<TierMix>>,
     },
     Base(Base),
     Nested(Node),
@@ -565,6 +567,9 @@ fn node(j: &J, seed: &str, table: &str, column: &str, path: &mut Vec<String>) ->
     })
 }
 
+/// A by_tier mixture's tier lookup and per-tier cumulative weights.
+pub type TierMix = (TierOf, Vec<(u128, Vec<u128>)>);
+
 /// A mixture's parts (4.6): weights over the least common denominator `d`, their running sums,
 /// the entries, and the background.
 type MixParts = (u128, Vec<u128>, Vec<Entry>, Base);
@@ -580,22 +585,73 @@ fn mixture(g: &J, ty: ColType) -> R<MixParts> {
             None => Entry::Pattern(pattern(s(e, "pattern")?)),
         });
     }
+    let (d, cum) = cumulative(&ws)?;
+    Ok((d, cum, entries, base(get(g, "background")?, ty)?))
+}
+
+/// Weights as running sums over their least common denominator (4.6).
+fn cumulative(ws: &[(u128, u128)]) -> R<(u128, Vec<u128>)> {
     let mut d: u128 = 1;
-    for (_, q) in &ws {
+    for (_, q) in ws {
         d = (d / gcd(d, *q))
             .checked_mul(*q)
             .ok_or("mixture weights too fine")?;
     }
     let mut cum = Vec::new();
     let mut acc: u128 = 0;
-    for (p, q) in &ws {
+    for (p, q) in ws {
         acc += p * (d / q);
         cum.push(acc);
     }
     if acc > d {
         return Err("mixture weights sum above 1".into());
     }
-    Ok((d, cum, entries, base(get(g, "background")?, ty)?))
+    Ok((d, cum))
+}
+
+/// A mixture's by_tier (4.6): the tiers of the child's skewed foreign key `relationship` that
+/// references this table (`name`, `rows` rows), and the cumulative weights of each tier.
+fn by_tier(bt: &J, tj: &[J], seed: &str, name: &str, rows: u64, entries: usize) -> R<TierMix> {
+    let child = s(bt, "table")?;
+    let rel = s(bt, "relationship")?;
+    let fk = tj
+        .iter()
+        .filter(|t| t.get("name").and_then(|n| n.as_str()) == Some(child))
+        .flat_map(|t| {
+            t.get("columns")
+                .and_then(|c| c.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .map(|c| &c["generator"])
+        .find(|g| {
+            g.get("kind").and_then(|k| k.as_str()) == Some("foreign_key")
+                && g.get("relationship").and_then(|r| r.as_str()) == Some(rel)
+        })
+        .ok_or_else(|| format!("by_tier names no foreign key {child}.{rel}"))?;
+    if s(fk, "parent")? != name {
+        return Err(format!("by_tier: {child}.{rel} does not reference {name}"));
+    }
+    let tiers = fk_tiers(get(fk, "distribution")?)?;
+    if tiers.is_empty() {
+        return Err("by_tier needs a foreign key with tiers".into());
+    }
+    let ws = get(bt, "weights")?.as_array().ok_or("by_tier weights")?;
+    if ws.len() != tiers.len() {
+        return Err("by_tier needs one weight row per tier".into());
+    }
+    let mut mixes = Vec::with_capacity(ws.len());
+    for row in ws {
+        let row = row.as_array().ok_or("by_tier weights")?;
+        if row.len() != entries {
+            return Err("by_tier needs one weight per entry".into());
+        }
+        let row: Vec<(u128, u128)> = row.iter().map(prob).collect::<R<_>>()?;
+        mixes.push(cumulative(&row)?);
+    }
+    let parents: Vec<(u128, u128)> = tiers.iter().map(|(f, _)| *f).collect();
+    let khot = stream_key(&[seed, child, rel, "hot"]);
+    Ok((TierOf::new(khot, rows, &parents)?, mixes))
 }
 
 /// A value as plan.json writes it (witness cells, mixture entries), typed by the column.
@@ -848,11 +904,19 @@ impl Plan {
                     },
                     "mixture" => {
                         let (d, cum, entries, bg) = mixture(g, ty).map_err(at)?;
+                        let by_tier = match g.get("by_tier").filter(|v| !v.is_null()) {
+                            None => None,
+                            Some(bt) => Some(Box::new(
+                                by_tier(bt, tj, &seed, &name, rows[ti], entries.len())
+                                    .map_err(at)?,
+                            )),
+                        };
                         Gen::Mixture {
                             d,
                             cum,
                             entries,
                             bg,
+                            by_tier,
                         }
                     }
                     "list" | "map" | "struct" => {
