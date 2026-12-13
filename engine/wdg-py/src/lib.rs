@@ -83,6 +83,7 @@ type FileTuple = (
     String,
     Vec<(String, Option<String>)>,
     u64,
+    Option<String>,
 );
 
 #[pymethods]
@@ -120,6 +121,7 @@ impl Engine {
                     f.sha256,
                     f.partition,
                     f.rows,
+                    f.stats,
                 )
             })
             .collect())
@@ -157,6 +159,7 @@ impl Engine {
             };
             o.flavor = match tf {
                 "iceberg" => wdg_core::Flavor::Iceberg,
+                "delta" => wdg_core::Flavor::Delta,
                 other => {
                     return Err(PyValueError::new_err(format!(
                         "unknown table format {other:?}"
@@ -215,6 +218,7 @@ impl Engine {
                     f.sha256,
                     f.partition,
                     f.rows,
+                    f.stats,
                 )
             })
             .collect())

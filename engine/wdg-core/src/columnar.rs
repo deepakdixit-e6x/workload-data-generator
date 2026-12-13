@@ -74,6 +74,26 @@ pub fn flavor_type(flavor: crate::write::Flavor, t: &DType) -> DType {
     if flavor == Flavor::Plain {
         return t.clone();
     }
+    if flavor == Flavor::Delta {
+        match t {
+            DType::Int { bits, signed } if !signed => {
+                return if *bits == 64 {
+                    DType::Decimal {
+                        precision: 20,
+                        scale: 0,
+                    }
+                } else {
+                    DType::Int {
+                        bits: bits * 2,
+                        signed: true,
+                    }
+                };
+            }
+            DType::Int { .. } => return t.clone(),
+            DType::Time | DType::Uuid => return DType::Str,
+            _ => {}
+        }
+    }
     match t {
         DType::Int { bits, signed } => match (bits, signed) {
             (64, false) => DType::Decimal {
@@ -128,6 +148,121 @@ pub fn with_field_ids(all: &[Column], cols: &[usize], schema: &SchemaRef) -> Sch
             .map(|&k| fields[k].clone().expect("column in schema"))
             .collect::<Vec<_>>(),
     ))
+}
+
+/// Delta add-action statistics of a written Parquet file (types: the file's column types):
+/// numRecords; nullCount of every flat column; minValues / maxValues of integer, date and string
+/// columns (strings only when the Parquet statistics hold them exactly).
+pub fn delta_stats(
+    meta: &parquet::file::metadata::ParquetMetaData,
+    cs: &[&Column],
+    types: &[DType],
+) -> String {
+    use parquet::file::statistics::Statistics as S;
+    #[derive(PartialEq, PartialOrd, Clone)]
+    enum V {
+        I(i64),
+        D(i64),
+        S(String),
+    }
+    let json = |v: &V| match v {
+        V::I(x) => serde_json::Value::from(*x),
+        V::D(d) => {
+            let (y, m, dd) = crate::render::civil_from_days(*d);
+            serde_json::Value::from(format!("{y:04}-{m:02}-{dd:02}"))
+        }
+        V::S(s) => serde_json::Value::from(s.clone()),
+    };
+    let rows: i64 = meta.row_groups().iter().map(|g| g.num_rows()).sum();
+    let (mut nulls, mut mins, mut maxs) = (
+        serde_json::Map::new(),
+        serde_json::Map::new(),
+        serde_json::Map::new(),
+    );
+    let mut leaf = 0usize;
+    for (c, t) in cs.iter().zip(types) {
+        if t.is_nested() {
+            leaf += leaves(t);
+            continue;
+        }
+        let (mut nc, mut lo, mut hi, mut all_nulls, mut ok) =
+            (0u64, None::<V>, None::<V>, true, true);
+        for g in meta.row_groups() {
+            let Some(st) = g.column(leaf).statistics() else {
+                ok = false;
+                break;
+            };
+            let Some(n) = st.null_count_opt() else {
+                ok = false;
+                break;
+            };
+            nc += n;
+            let pair = match (st, t) {
+                (S::Int32(v), DType::Int { .. }) => v
+                    .min_opt()
+                    .zip(v.max_opt())
+                    .map(|(a, b)| (V::I(*a as i64), V::I(*b as i64))),
+                (S::Int64(v), DType::Int { .. }) => v
+                    .min_opt()
+                    .zip(v.max_opt())
+                    .map(|(a, b)| (V::I(*a), V::I(*b))),
+                (S::Int32(v), DType::Date) => v
+                    .min_opt()
+                    .zip(v.max_opt())
+                    .map(|(a, b)| (V::D(*a as i64), V::D(*b as i64))),
+                (S::ByteArray(v), DType::Str) if v.min_is_exact() && v.max_is_exact() => {
+                    v.min_opt().zip(v.max_opt()).and_then(|(a, b)| {
+                        let a = std::str::from_utf8(a.data()).ok()?;
+                        let b = std::str::from_utf8(b.data()).ok()?;
+                        Some((V::S(a.to_string()), V::S(b.to_string())))
+                    })
+                }
+                _ => None,
+            };
+            match pair {
+                Some((a, b)) => {
+                    all_nulls = false;
+                    if lo.as_ref().is_none_or(|x| a < *x) {
+                        lo = Some(a);
+                    }
+                    if hi.as_ref().is_none_or(|x| b > *x) {
+                        hi = Some(b);
+                    }
+                }
+                None if (g.num_rows() as u64) > n => {
+                    lo = None; // values without bounds in some row group: no bounds at all
+                    hi = None;
+                    all_nulls = true;
+                    ok = ok && !matches!(t, DType::Int { .. } | DType::Date | DType::Str);
+                    if matches!(t, DType::Int { .. } | DType::Date | DType::Str) {
+                        break;
+                    }
+                }
+                None => {}
+            }
+        }
+        if ok {
+            nulls.insert(c.name.clone(), nc.into());
+        }
+        if let (false, Some(a), Some(b)) = (all_nulls, &lo, &hi) {
+            if ok {
+                mins.insert(c.name.clone(), json(a));
+                maxs.insert(c.name.clone(), json(b));
+            }
+        }
+        leaf += 1;
+    }
+    serde_json::json!({"numRecords": rows, "minValues": mins, "maxValues": maxs, "nullCount": nulls})
+        .to_string()
+}
+
+fn leaves(t: &DType) -> usize {
+    match t {
+        DType::List { element, .. } => leaves(element),
+        DType::Map { key, value } => leaves(key) + leaves(value),
+        DType::Struct(fs) => fs.iter().map(|(_, ft)| leaves(ft)).sum(),
+        _ => 1,
+    }
 }
 
 /// The batch under `schema`: the same arrays, their (nested) field metadata taken from the schema.

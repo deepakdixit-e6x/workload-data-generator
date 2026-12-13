@@ -47,3 +47,45 @@ written (later).
 Tests read the tables with pyiceberg (test-only; DuckDB's iceberg extension cannot be installed
 offline). pyiceberg returns null lists and maps nested inside other nested values as empty, so for
 nested columns the tests compare the data files themselves.
+
+## Delta (`table_format="delta"`)
+
+One commit, `<table>/_delta_log/00000000000000000000.json`, with these lines:
+
+- `commitInfo`: timestamp `TIMESTAMP_MS`, operation WRITE, engine version; no wall clock.
+- `protocol`: reader 1 / writer 2, or reader 3 / writer 7 with the `timestampNtz` feature when the
+  table has a `timestamp` (no time zone) column.
+- `metaData`: id from the seed, `schemaString`, and `partitionColumns` (the layout's
+  `partition_by`).
+- One `add` per data file, holding its path (relative, URI-encoded), `partitionValues` (canonical
+  text; null for the default partition), size, `modificationTime` `TIMESTAMP_MS`, and `stats`:
+  - `numRecords`;
+  - `nullCount` for every non-nested column;
+  - `minValues` / `maxValues` for integer, date and string columns, read from the Parquet
+    footer. Strings are included only when the footer holds them exactly; floats, decimals,
+    timestamps and binary are omitted.
+
+The log is the same wherever the table is written: its paths are relative. As in plain Parquet
+output, partition columns are not in the data files; Delta readers take them from
+`partitionValues`.
+
+**Types:**
+
+| Plan type | Delta type |
+|---|---|
+| signed integers | `byte`, `short`, `integer`, `long` |
+| `uint8` | `short` |
+| `uint16` | `integer` |
+| `uint32` | `long` |
+| `uint64` | `decimal(20,0)` |
+| `timestamp` | `timestamp_ntz` |
+| `timestamptz` | `timestamp` |
+| `time` | `string` (canonical text) |
+| `uuid` | `string` (canonical text) |
+| nested types | `array`, `map`, `struct` |
+
+The data files are written with these types.
+
+Tests read the tables with DuckDB's `delta_scan` (the delta extension is available offline) and
+compare every value with the Python reference. `verify_data` reads Delta output like any
+partitioned Parquet output.

@@ -135,3 +135,5 @@ across processes. `download(url, local_dir)` copies the output back (checking ha
 Iceberg v2 table (catalog-less: `<table>/metadata/v1.metadata.json`, `version-hint.text`, Avro
 manifests; identity partition spec from the layout). Fixed timestamps and seed-derived ids:
 `docs/design/table-formats.md`.
+`table_format="delta"` writes `<table>/_delta_log/00000000000000000000.json` instead (protocol,
+metaData, add actions with numRecords, nullCount and min/max statistics).

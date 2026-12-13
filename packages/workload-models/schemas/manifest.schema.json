@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.7",
+ "$comment": "workload-data-generator.manifest/1.8",
  "$defs": {
   "BatchOutput": {
    "additionalProperties": false,
@@ -143,6 +143,18 @@
      ],
      "description": "integer; a decimal string when its magnitude exceeds 2^53",
      "title": "Start Row"
+    },
+    "stats": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Stats"
     }
    },
    "required": [

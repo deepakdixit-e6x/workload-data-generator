@@ -17,8 +17,8 @@ from .plan import Int, Model
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
 # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro;
-# 1.6: location; 1.7: table_format, rows
-MANIFEST_FORMAT_MINOR = 7
+# 1.6: location; 1.7: table_format, rows; 1.8: stats
+MANIFEST_FORMAT_MINOR = 8
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -37,6 +37,7 @@ class ChunkFile(Model):
     # default partition, which holds nulls and empty strings); those columns are not in the file
     partition: dict[str, str | None] | None = None
     rows: Int | None = None  # rows in the file (set for table formats, whose metadata needs them)
+    stats: str | None = None  # Delta data files: the add action's statistics (JSON)
 
 
 class TableOutput(Model):
