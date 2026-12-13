@@ -1,0 +1,16 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Test-only reader: Iceberg's Java JdbcCatalog over a generated warehouse (test_iceberg_java.py). -->
+  <groupId>wdg.test</groupId><artifactId>iceberg-jdbc-check</artifactId><version>1</version>
+  <properties><maven.compiler.release>21</maven.compiler.release><ice>1.10.0</ice><wdg.build>${project.basedir}/target</wdg.build></properties>
+  <dependencies>
+    <dependency><groupId>org.apache.iceberg</groupId><artifactId>iceberg-core</artifactId><version>${ice}</version></dependency>
+    <dependency><groupId>org.apache.iceberg</groupId><artifactId>iceberg-data</artifactId><version>${ice}</version></dependency>
+    <dependency><groupId>org.apache.iceberg</groupId><artifactId>iceberg-parquet</artifactId><version>${ice}</version></dependency>
+    <dependency><groupId>org.xerial</groupId><artifactId>sqlite-jdbc</artifactId><version>3.50.3.0</version></dependency>
+    <dependency><groupId>org.apache.hadoop</groupId><artifactId>hadoop-client-api</artifactId><version>3.4.1</version></dependency>
+    <dependency><groupId>org.apache.hadoop</groupId><artifactId>hadoop-client-runtime</artifactId><version>3.4.1</version></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-nop</artifactId><version>2.0.16</version></dependency>
+  </dependencies>
+  <build><directory>${wdg.build}</directory></build>
+</project>
