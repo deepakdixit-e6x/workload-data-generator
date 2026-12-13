@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Extracts DDL, query history and column statistics from supported query engines into a bundle"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
     "workload-models",
     "jinja2>=3.1",
