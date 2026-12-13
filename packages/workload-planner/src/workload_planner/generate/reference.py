@@ -305,6 +305,9 @@ class _Node:
 
         self.k_null, self.k_len, self.k_val = k("null"), k("length"), k("value")
         self.k_dlen, self.k_dval = k("distinct_length"), k("distinct_value")
+        self.k_choice, self.k_fill = k("choice"), k("fill")
+        if g["kind"] == "mixture":
+            _mixture_setup(self)
         self.children: list[_Node] = []
         self.field_names: list[str] = []
         if g["kind"] == "list":
@@ -317,6 +320,18 @@ class _Node:
         elif g["kind"] == "struct":
             self.field_names = [f["name"] for f in g["fields"]]
             self.children = [_Node(seed, table, column, (*path, "field", f["name"]), f) for f in g["fields"]]
+
+
+def _mixture_setup(c: _Col | _Node) -> None:
+    """Cumulative weights over their least common denominator, and the entries' typed values."""
+    ws = [Fraction(e["weight"]) for e in c.gen["entries"]]
+    d = math.lcm(*(w.denominator for w in ws)) if ws else 1
+    acc, cum = Fraction(0), []
+    for w in ws:
+        acc += w
+        cum.append(int(acc * d))
+    c.mix_d, c.mix_cum = d, cum
+    c.entry_values = [parse_text(e["value"], c.type) if "value" in e else None for e in c.gen["entries"]]
 
 
 def child_position(p: int, j: int) -> int:
@@ -339,16 +354,7 @@ class _Col:
         self.k_dlen = stream_key(seed, table, self.name, "distinct_length")
         self.k_dval = stream_key(seed, table, self.name, "distinct_value")
         if self.gen["kind"] == "mixture":
-            ws = [Fraction(e["weight"]) for e in self.gen["entries"]]
-            d = math.lcm(*(w.denominator for w in ws)) if ws else 1
-            acc, cum = Fraction(0), []
-            for w in ws:
-                acc += w
-                cum.append(int(acc * d))
-            self.mix_d, self.mix_cum = d, cum
-            self.entry_values = [
-                parse_text(e["value"], self.type) if "value" in e else None for e in self.gen["entries"]
-            ]
+            _mixture_setup(self)
         if self.gen["kind"] in NESTED:
             self.node = _Node(seed, table, self.name, (), {"type": c["type"], "generator": self.gen})
         if self.gen["kind"] == "key_unsupported":
@@ -463,15 +469,19 @@ class ReferenceGenerator:
         if k in NESTED:
             return self._json(c.node, self._nested(c.node, row))
         if k == "mixture":
-            u = bounded(c.mix_d, c.k_choice, row, 0)
-            for j, cut in enumerate(c.mix_cum):
-                if u < cut:
-                    e = g["entries"][j]
-                    if "value" in e:
-                        return c.entry_values[j]
-                    return self._pattern(e["pattern"], row, c, g["background"])
-            return self._generated(t, row, c, g["background"], w)
+            return self._mixture(row, c, g)
         return self._base(row, c, g)
+
+    def _mixture(self, row: int, c: _Col | _Node, g: dict[str, Any]) -> Any:
+        """4.6: an entry by its cumulative weight, else the background (row: a row or a position)."""
+        u = bounded(c.mix_d, c.k_choice, row, 0)
+        for j, cut in enumerate(c.mix_cum):
+            if u < cut:
+                e = g["entries"][j]
+                if "value" in e:
+                    return c.entry_values[j]
+                return self._pattern(e["pattern"], row, c, g["background"])
+        return self._base(row, c, g["background"])
 
     def _calendar_source(self, t: str, row: int, source: str) -> dt.date | None:
         w = self.witness.get(t, {}).get(row)
@@ -481,7 +491,7 @@ class ReferenceGenerator:
         sc = self.cols[t][source]
         return self._generated(t, row, sc, sc.gen, w)
 
-    def _pattern(self, pattern: str, row: int, c: _Col, bg: dict[str, Any]) -> str:
+    def _pattern(self, pattern: str, row: int, c: _Col | _Node, bg: dict[str, Any]) -> str:
         out, used_pct, j = [], False, 0
         for ch in pattern:
             if ch == "%":
@@ -566,7 +576,9 @@ class ReferenceGenerator:
         """A node's value at position p: None for null (its own null decision), else as _nested."""
         if n.null_fraction > 0 and chance(n.null_fraction, n.k_null, p, 0):
             return None
-        return self._nested(n, p) if n.gen["kind"] in NESTED else self._base(p, n, n.gen)
+        if n.gen["kind"] in NESTED:
+            return self._nested(n, p)
+        return self._mixture(p, n, n.gen) if n.gen["kind"] == "mixture" else self._base(p, n, n.gen)
 
     def _nested(self, n: _Node, p: int) -> Any:
         """A list as a list of values, a map as (key, value) pairs, a struct as its fields' values."""

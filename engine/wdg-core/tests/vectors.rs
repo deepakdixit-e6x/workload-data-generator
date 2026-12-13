@@ -142,6 +142,11 @@ fn nested_plan_matches_reference() {
 }
 
 #[test]
+fn nested_literals_plan_matches_reference() {
+    check_plan("nested_literals_plan.json");
+}
+
+#[test]
 fn json_strings() {
     let v = vectors("nested_plan.json");
     for c in arr(&v["json_string"]) {

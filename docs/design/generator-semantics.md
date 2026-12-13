@@ -9,7 +9,8 @@ The plan's fields are defined by the models in `packages/workload-models/src/wor
 for the data.
 
 Status: frozen with plan format 1.0; plan format 1.1 adds nested values (4.7, 6.1) and changes
-nothing else; 1.2 adds result-size reports to the query templates and changes nothing here. A change to anything here changes generated data: it needs a new generator version
+nothing else; 1.2 adds result-size reports to the query templates and changes nothing here; 1.3
+allows a `mixture` as a nested node's generator (4.7) and changes nothing else. A change to anything here changes generated data: it needs a new generator version
 and new known-answer vectors.
 
 ## 1. Notation
@@ -217,8 +218,8 @@ the background takes the rest. With `D` the least common multiple of the weights
 
 A **`list`**, **`map`** or **`struct`** generator makes a nested value out of **nodes**: a list's
 `element`, a map's `key` and `value`, each of a struct's `fields`. A node has a type label (`type`),
-a `null_fraction` and a `generator`: one of 4.4 and 4.5 (no `mixture`, no keys), or again a `list`,
-`map` or `struct`.
+a `null_fraction` and a `generator`: one of 4.4 and 4.5, a `mixture` (4.6; plan format 1.3), or
+again a `list`, `map` or `struct`; no keys.
 
 **Streams.** Every node has a path, a list of texts: the column is the empty path; a list's element
 adds `"element"`, a map's key `"map_key"` and its value `"map_value"`, a struct field named `f` adds
@@ -228,6 +229,12 @@ for the column (empty path) these are the column's own streams.
 **Positions.** A node is evaluated at a position `p`, a u64. The column at row `r` is at `p = r`.
 Wherever 4.4 and 4.5 say row `r`, a node's generator uses `p` and the node's streams.
 
+- **Mixture node** (plan format 1.3): 4.6 at position `p` with the node's streams: `u` is
+  `bounded(D, key(.., path.., "choice"), p, 0)`, a pattern's `_` fills use
+  `key(.., path.., "fill")`, a pattern's `%` and the background use the background generator at
+  `p` with the node's streams. Entry values are read as values of the node's type (section 6).
+  Planners write these for workload literals that filters compare a struct field, a list element,
+  a map key or a map value with.
 - **Node value** at `p`: null iff its `null_fraction` is above 0 and
   `chance(null_fraction, key(.., path.., "null"), p, 0)`; else its generator's value at `p`. The
   column itself has no null decision of its own here: section 3 decides its nulls.
@@ -328,7 +335,10 @@ written once by `scripts/build_vectors.py`:
 - `tpch_2mb.json`: the TPC-H plan at 2 MB, with the SHA-256 of every chunk;
 - `nested_plan.json` (plan format 1.1): a plan with nested values of every kind (lists, fixed-size
   lists, maps with repeated keys, structs, nesting in nesting, element and field nulls, a pinned
-  JSON value), its full CSV, and JSON strings with characters that need escapes.
+  JSON value), its full CSV, and JSON strings with characters that need escapes;
+- `nested_literals_plan.json` (plan format 1.3): mixtures inside nested values (value and pattern
+  entries on struct fields of every scalar kind, list elements, map keys and values, fields of
+  list elements), with its full CSV.
 
 `scripts/build_vectors.py` writes only the files that do not exist yet (or the ones it is given):
 planners change, the plans in the vectors do not.

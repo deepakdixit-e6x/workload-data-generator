@@ -37,7 +37,8 @@ from pydantic import (
 
 PLAN_FORMAT_NAME = "workload-data-generator.plan"
 PLAN_FORMAT_MAJOR = 1
-PLAN_FORMAT_MINOR = 2  # 1.1: nested generators (list, map, struct); 1.2: result-size targets
+PLAN_FORMAT_MINOR = 3  # 1.1: nested generators (list, map, struct); 1.2: result-size targets;
+# 1.3: mixtures inside nested values (workload literals of filters on fields, elements, map entries)
 PLAN_FORMAT = f"{PLAN_FORMAT_NAME}/{PLAN_FORMAT_MAJOR}.{PLAN_FORMAT_MINOR}"
 
 JSON_INT_LIMIT = 2**53  # integers with a larger magnitude are written as strings
@@ -341,6 +342,12 @@ def _unit_fraction(v: Fraction) -> Fraction:
     return v
 
 
+def _node_generator(g: Any) -> Any:
+    if getattr(g, "kind", None) == "mixture" and g.background.kind == "default_complex":
+        raise ValueError("a mixture inside a nested value needs a value background, not default_complex")
+    return g
+
+
 class Node(Model):
     """A value inside a nested value: a list element, a map key or value. `type` is its type label;
     `null_fraction` its chance of being null (0 for map keys)."""
@@ -353,6 +360,11 @@ class Node(Model):
     @classmethod
     def _fraction(cls, v: Fraction) -> Fraction:
         return _unit_fraction(v)
+
+    @field_validator("generator")
+    @classmethod
+    def _generator(cls, v: Any) -> Any:
+        return _node_generator(v)
 
 
 class StructField(Model):
@@ -367,6 +379,11 @@ class StructField(Model):
     @classmethod
     def _fraction(cls, v: Fraction) -> Fraction:
         return _unit_fraction(v)
+
+    @field_validator("generator")
+    @classmethod
+    def _generator(cls, v: Any) -> Any:
+        return _node_generator(v)
 
 
 class ListGen(_Gen):
@@ -410,24 +427,6 @@ class StructGen(_Gen):
         return v
 
 
-NodeGenerator = Annotated[
-    UniformInt
-    | UniformDecimal
-    | UniformFloat
-    | UniformDate
-    | UniformTimestamp
-    | UniformTime
-    | Bool
-    | String
-    | Binary
-    | Uuid
-    | ListGen
-    | MapGen
-    | StructGen,
-    Field(discriminator="kind"),
-]
-
-
 Background = Annotated[
     UniformInt
     | UniformDecimal
@@ -466,6 +465,25 @@ class Mixture(_Gen):
         if any(e.weight < 0 for e in v) or sum((e.weight for e in v), Fraction(0)) > 1:
             raise ValueError("mixture weights must be non-negative and sum to at most 1")
         return v
+
+
+NodeGenerator = Annotated[
+    UniformInt
+    | UniformDecimal
+    | UniformFloat
+    | UniformDate
+    | UniformTimestamp
+    | UniformTime
+    | Bool
+    | String
+    | Binary
+    | Uuid
+    | Mixture
+    | ListGen
+    | MapGen
+    | StructGen,
+    Field(discriminator="kind"),
+]
 
 
 Generator = Annotated[
