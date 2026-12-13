@@ -70,6 +70,9 @@ class QueryAnalysis:
     preds: list[Pred] = field(default_factory=list)
     col_cmps: list[tuple[Cell, str, Cell]] = field(default_factory=list)  # a op b between columns
     literals: list[tuple[str, str, str, Any]] = field(default_factory=list)
+    # literals of filters inside nested columns: (table, column, node path, op, value); the node
+    # path names a node of the column's generator ("element", "map_key", "map_value", "field", f)
+    nested_literals: list[tuple[str, str, tuple[str, ...], str, Any]] = field(default_factory=list)
     usage: set[tuple[str, str, str]] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
     ambiguous: bool = False  # a table reference fits several tables
@@ -393,7 +396,7 @@ class _Analyzer:
 
     def nested_pred(self, witness: bool, cell: Cell, op: str, value: Any, steps: tuple, leaf: dict | None) -> None:
         """A predicate inside a nested column: its literal is coerced to the type it is compared
-        with. Literals inside nested values do not feed the column's generator."""
+        with, and recorded for the generator node it applies to (map keys on the path too)."""
         self.use(cell, "filtered")
         if leaf is not None and op not in ("is_null", "not_null", "like", "not_like", "prefix", "prefix_in", "year_in"):
             try:
@@ -403,7 +406,47 @@ class _Analyzer:
                 return
             if value is NULL:
                 return
+        self.nested_literal(cell, op, value, steps)
         self.pred(witness, cell, op, value, steps)
+
+    _NESTED_VALUE_OPS = ("eq", "in", "ne", "like", "prefix", "prefix_in")
+
+    def nested_literal(self, cell: Cell, op: str, value: Any, steps: tuple) -> None:
+        """Record the literals of a nested predicate per generator node: the compared value (eq,
+        in, ne, LIKE patterns, prefixes) at the node the steps end on, and the key of every map
+        entry on the way. Nothing under NOT array_contains / NOT map_contains_key ("every",
+        "absent"): those literals are values the data should avoid."""
+        if any(s[0] in ("every", "absent") for s in steps):
+            return
+        t, c = self.tc(cell)
+        typ = self.coltype(cell)
+        path: list[str] = []
+        lits = self.qa.nested_literals
+        for s in steps:
+            kind = typ["kind"]
+            if s[0] == "field" and kind == "struct":
+                path += ["field", s[1]]
+                typ = next(f["type"] for f in typ["fields"] if f["name"] == s[1])
+            elif s[0] in ("index", "index_end", "any") and kind == "list":
+                path.append("element")
+                typ = typ["element"]
+            elif s[0] == "key" and kind == "map":
+                if s[1] is not NULL:
+                    lits.append((t, c, (*path, "map_key"), "eq", s[1]))
+                path.append("map_value")
+                typ = typ["value"]
+            else:
+                return
+        if op not in self._NESTED_VALUE_OPS or typ["kind"] in ("list", "map", "struct"):
+            return
+        if op in ("eq", "ne"):
+            lits.append((t, c, tuple(path), op, value))
+        elif op == "in":
+            lits.extend((t, c, tuple(path), "in", v) for v in value if v is not NULL)
+        elif typ["kind"] == "string" and isinstance(value, str) and op in ("like", "prefix"):
+            lits.append((t, c, tuple(path), op, value))
+        elif typ["kind"] == "string" and op == "prefix_in":
+            lits.extend((t, c, tuple(path), "prefix", v) for v in value if isinstance(v, str))
 
     def handle_contains(self, scope: Scope, c: exp.Expression, witness: bool) -> bool:
         """array_contains / has / list_contains, map_contains_key and exists(list, x -> ...)."""

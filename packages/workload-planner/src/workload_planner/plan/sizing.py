@@ -182,6 +182,17 @@ class Sizer:
 
     def _leaf_text_width(self, p: ColumnPlan, g: dict[str, Any], rows: dict[str, int], memo: dict) -> Fraction:
         """Expected canonical text length of a non-nested value inside a nested one (no CSV quoting)."""
+        if g["kind"] == "mixture":  # entry values are already canonical text (or JSON integers)
+            bg = self._leaf_text_width(p, g["background"], rows, memo)
+            acc, total_w = Fraction(0), Fraction(0)
+            for e in g["entries"]:
+                total_w += e["weight"]
+                if "value" in e:
+                    acc += e["weight"] * len(str(e["value"]).encode())
+                else:
+                    pat = e["pattern"]
+                    acc += e["weight"] * (len(pat.replace("%", "").encode()) + (bg if "%" in pat else 0))
+            return acc + (1 - total_w) * bg
         if g["kind"] in ("string", "binary"):
             lo, hi = g["length"]["min"], g["length"]["max"]
             return Fraction(lo + hi, 2) * (2 if g["kind"] == "binary" else 1)

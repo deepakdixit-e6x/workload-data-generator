@@ -107,11 +107,20 @@ pub struct Node {
     pub k_val: u64,
     pub k_dlen: u64,
     pub k_dval: u64,
+    pub k_choice: u64,
+    pub k_fill: u64,
 }
 
 #[derive(Debug, Clone)]
 pub enum NodeKind {
     Leaf(Base),
+    /// a mixture inside a nested value (plan format 1.3): entries, else the background
+    Mix {
+        d: u128,
+        cum: Vec<u128>,
+        entries: Vec<Entry>,
+        bg: Base,
+    },
     List {
         lo: u64,
         hi: u64,
@@ -477,7 +486,7 @@ fn node(j: &J, seed: &str, table: &str, column: &str, path: &mut Vec<String>) ->
         "map" => {
             let (lo, hi) = length(g)?;
             let key = child(&["map_key"], get(g, "key")?)?;
-            if key.null.is_some() || !matches!(key.kind, NodeKind::Leaf(_)) {
+            if key.null.is_some() || !matches!(key.kind, NodeKind::Leaf(_) | NodeKind::Mix { .. }) {
                 return Err("map keys must be non-null and not nested".into());
             }
             NodeKind::Map {
@@ -504,6 +513,15 @@ fn node(j: &J, seed: &str, table: &str, column: &str, path: &mut Vec<String>) ->
             NodeKind::Struct(fields)
         }
         "default_complex" => return Err("default_complex cannot be inside a nested value".into()),
+        "mixture" => {
+            let (d, cum, entries, bg) = mixture(g, ty)?;
+            NodeKind::Mix {
+                d,
+                cum,
+                entries,
+                bg,
+            }
+        }
         _ => NodeKind::Leaf(base(g, ty)?),
     };
     let mut parts: Vec<&str> = vec![seed, table, column];
@@ -522,7 +540,42 @@ fn node(j: &J, seed: &str, table: &str, column: &str, path: &mut Vec<String>) ->
         k_val: k("value"),
         k_dlen: k("distinct_length"),
         k_dval: k("distinct_value"),
+        k_choice: k("choice"),
+        k_fill: k("fill"),
     })
+}
+
+/// A mixture's parts (4.6): weights over the least common denominator `d`, their running sums,
+/// the entries, and the background.
+type MixParts = (u128, Vec<u128>, Vec<Entry>, Base);
+
+fn mixture(g: &J, ty: ColType) -> R<MixParts> {
+    let es = get(g, "entries")?.as_array().ok_or("entries")?;
+    let mut ws = Vec::new();
+    let mut entries = Vec::new();
+    for e in es {
+        ws.push(prob(get(e, "weight")?)?);
+        entries.push(match e.get("value") {
+            Some(v) => Entry::Value(parse_value(v, ty)?),
+            None => Entry::Pattern(pattern(s(e, "pattern")?)),
+        });
+    }
+    let mut d: u128 = 1;
+    for (_, q) in &ws {
+        d = (d / gcd(d, *q))
+            .checked_mul(*q)
+            .ok_or("mixture weights too fine")?;
+    }
+    let mut cum = Vec::new();
+    let mut acc: u128 = 0;
+    for (p, q) in &ws {
+        acc += p * (d / q);
+        cum.push(acc);
+    }
+    if acc > d {
+        return Err("mixture weights sum above 1".into());
+    }
+    Ok((d, cum, entries, base(get(g, "background")?, ty)?))
 }
 
 /// A value as plan.json writes it (witness cells, mixture entries), typed by the column.
@@ -761,36 +814,12 @@ impl Plan {
                         part: calendar_part(s(g, "part")?)?,
                     },
                     "mixture" => {
-                        let es = get(g, "entries")?.as_array().ok_or("entries")?;
-                        let mut ws = Vec::new();
-                        let mut entries = Vec::new();
-                        for e in es {
-                            ws.push(prob(get(e, "weight")?)?);
-                            entries.push(match e.get("value") {
-                                Some(v) => Entry::Value(parse_value(v, ty).map_err(at)?),
-                                None => Entry::Pattern(pattern(s(e, "pattern")?)),
-                            });
-                        }
-                        let mut d: u128 = 1;
-                        for (_, q) in &ws {
-                            d = (d / gcd(d, *q))
-                                .checked_mul(*q)
-                                .ok_or_else(|| at("mixture weights too fine".into()))?;
-                        }
-                        let mut cum = Vec::new();
-                        let mut acc: u128 = 0;
-                        for (p, q) in &ws {
-                            acc += p * (d / q);
-                            cum.push(acc);
-                        }
-                        if acc > d {
-                            return Err(at("mixture weights sum above 1".into()));
-                        }
+                        let (d, cum, entries, bg) = mixture(g, ty).map_err(at)?;
                         Gen::Mixture {
                             d,
                             cum,
                             entries,
-                            bg: base(get(g, "background")?, ty).map_err(at)?,
+                            bg,
                         }
                     }
                     "list" | "map" | "struct" => {

@@ -147,6 +147,43 @@ def nested_plan() -> dict:
     return json.loads(dump_plan(load_plan(json.dumps(d))))
 
 
+NESTED_LITERALS_DDL = """
+CREATE TABLE lit (
+  l_id INTEGER PRIMARY KEY,
+  l_info STRUCT(city VARCHAR, zip INTEGER, price DECIMAL(7,2), ok BOOLEAN, day DATE),
+  l_tags VARCHAR[],
+  l_attrs MAP(VARCHAR, INTEGER),
+  l_items STRUCT(sku VARCHAR, qty SMALLINT)[]
+);
+"""
+NESTED_LITERALS_QUERIES = """SELECT l_id FROM lit WHERE l_info.city = 'Paris';
+SELECT l_id FROM lit WHERE l_info.city LIKE 'B_r%' AND l_info.zip IN (10115, 75001);
+SELECT l_id FROM lit WHERE l_info.price = 12.50 AND l_info.ok = true AND l_info.day = DATE '2024-02-29';
+SELECT l_id FROM lit WHERE list_contains(l_tags, 'red') OR list_contains(l_tags, 'q"uote');
+SELECT l_id FROM lit WHERE l_attrs['size'] = 3;
+SELECT l_id FROM lit, UNNEST(l_items) AS u(it) WHERE it.sku = 'A-1' AND it.qty = 2;
+"""
+
+
+def nested_literals_plan() -> dict:
+    """Mixtures inside nested values (plan format 1.3): value and pattern entries on struct
+    fields of every scalar kind, list elements, map keys and values, fields of list elements."""
+    w = Workload("duckdb", (("lit.sql", NESTED_LITERALS_DDL),), (Query("q.sql", NESTED_LITERALS_QUERIES),))
+    d = json.loads(plan(w, seed=13, row_counts={"lit": {"rows": 40, "mode": "fixed"}}, chunk_size=1500).to_json())
+    for c in d["tables"][0]["columns"]:
+        g = c["generator"]
+        if g["kind"] in ("list", "map"):
+            g["length"] = {"min": 0, "max": 3}
+        for n in _nodes(g):
+            ng = n["generator"]
+            bg = ng.get("background", ng)
+            if bg["kind"] == "string":
+                bg["length"] = {"min": 0, "max": 5}
+            if ng["kind"] in ("list", "map"):
+                ng["length"] = {"min": 0, "max": 2}
+    return json.loads(dump_plan(load_plan(json.dumps(d))))
+
+
 JSON_STRINGS = ["", "plain", 'q"uote', "back\\slash", "tab\there", "nl\n", "\x00\x1f\x7f", "Ünï列"]
 
 
@@ -222,6 +259,7 @@ FILES = {
     "small_plan.json": lambda: plan_vectors(small_plan(), full_text=True),
     "tpch_2mb.json": lambda: plan_vectors(tpch_plan(), full_text=False),
     "nested_plan.json": nested_vectors,  # plan format 1.1
+    "nested_literals_plan.json": lambda: plan_vectors(nested_literals_plan(), full_text=True),  # 1.3
 }
 
 

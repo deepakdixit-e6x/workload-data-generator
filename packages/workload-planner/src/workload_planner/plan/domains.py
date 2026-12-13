@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -65,6 +66,11 @@ class LiteralRegistry:
     patterns: dict[tuple[str, str], Counter] = field(default_factory=lambda: defaultdict(Counter))
     bounds: dict[tuple[str, str], list[Any]] = field(default_factory=lambda: defaultdict(list))
     years: dict[tuple[str, str], set[int]] = field(default_factory=lambda: defaultdict(set))
+    # inside nested columns, per (table, column, node path): values and LIKE patterns
+    nested_values: dict[tuple[str, str, tuple[str, ...]], Counter] = field(default_factory=lambda: defaultdict(Counter))
+    nested_patterns: dict[tuple[str, str, tuple[str, ...]], Counter] = field(
+        default_factory=lambda: defaultdict(Counter)
+    )
 
     by_runs: bool = False  # counts are weighted by how often each query ran
 
@@ -92,7 +98,27 @@ class LiteralRegistry:
                     reg.years[key].add(v)
                 if op in ("eq", "in", "ne", "lt", "le", "gt", "ge"):
                     reg.bounds[key].append(v)
+            seen_nested: set = set()
+            for t, c, path, op, v in qa.nested_literals:
+                key = (t, c, path)
+                if op in ("like", "prefix"):
+                    p = v if op == "like" else v + "%"
+                    if (key, "p", p) not in seen_nested:
+                        reg.nested_patterns[key][p] += qa.runs
+                        seen_nested.add((key, "p", p))
+                elif (key, "v", v) not in seen_nested:
+                    reg.nested_values[key][v] += qa.runs
+                    seen_nested.add((key, "v", v))
         return reg
+
+    def nested_literals(
+        self, table: str, column: str, path: tuple[str, ...]
+    ) -> tuple[list[tuple[Any, int]], list[tuple[str, int]]]:
+        """Values and patterns used inside a nested column at a node, by descending use, then text."""
+        key = (table, column, path)
+        vals = sorted(self.nested_values.get(key, {}).items(), key=lambda kv: (-kv[1], str(kv[0])))
+        pats = sorted(self.nested_patterns.get(key, {}).items(), key=lambda kv: (-kv[1], kv[0]))
+        return vals, pats
 
     def literal_list(self, key: tuple[str, str]) -> list[tuple[Any, int]]:
         """Values sorted by descending use, then by canonical text."""
@@ -161,38 +187,78 @@ def _base_generator(
 ) -> dict[str, Any]:
     key = (table.name, col.name)
     if is_nested(col.type):
-        return _nested_generator(col.type, gdom)
+
+        def lits(path: tuple[str, ...]):
+            return reg.nested_literals(table.name, col.name, path)
+
+        gen = _nested_generator(col.type, gdom, lits)
+        if any(k[:2] == key for k in (*reg.nested_values, *reg.nested_patterns)):
+            by = "by query runs" if reg.by_runs else "by query count"
+            rules.append(f"workload literals of nested filters mixed into their fields, elements and keys ({by})")
+        return gen
     return _type_generator(
         col.type, col.name, reg.bounds.get(key, []), reg.years.get(key, set()), gdom, name_rules, rules
     )
 
 
-def _node(t: dict[str, Any], null_fraction: Fraction, gdom: tuple[dt.date, dt.date]) -> dict[str, Any]:
-    """A value inside a nested value: its type label, null fraction and generator."""
-    gen = _nested_generator(t, gdom) if is_nested(t) else _type_generator(t, "", [], set(), gdom, False, [])
+NodeLiterals = Callable[[tuple[str, ...]], tuple[list[tuple[Any, int]], list[tuple[str, int]]]]
+
+
+def _no_literals(path: tuple[str, ...]) -> tuple[list[tuple[Any, int]], list[tuple[str, int]]]:
+    return [], []
+
+
+def _node(
+    t: dict[str, Any],
+    null_fraction: Fraction,
+    gdom: tuple[dt.date, dt.date],
+    path: tuple[str, ...] = (),
+    lits: NodeLiterals = _no_literals,
+) -> dict[str, Any]:
+    """A value inside a nested value: its type label, null fraction and generator. Literals that
+    filters compare this node with are mixed in like a flat column's (total weight 1/2)."""
+    if is_nested(t):
+        gen = _nested_generator(t, gdom, lits, path)
+    else:
+        gen = _type_generator(t, "", [], set(), gdom, False, [])
+        vals, pats = lits(path)
+        if t["kind"] != "string":
+            pats = []
+        if vals or pats:
+            total = sum(n for _, n in vals) + sum(n for _, n in pats)
+            entries = [{"value": render_literal(v, t), "weight": LITERAL_WEIGHT * n / total} for v, n in vals]
+            entries += [{"pattern": p, "weight": LITERAL_WEIGHT * n / total} for p, n in pats]
+            gen = {"kind": "mixture", "entries": entries, "background": gen}
     return {"type": type_label(t), "null_fraction": null_fraction, "generator": gen}
 
 
-def _nested_generator(t: dict[str, Any], gdom: tuple[dt.date, dt.date]) -> dict[str, Any]:
+def _nested_generator(
+    t: dict[str, Any],
+    gdom: tuple[dt.date, dt.date],
+    lits: NodeLiterals = _no_literals,
+    path: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Lists and maps of DEFAULTS["list_length"] entries (a fixed-size array: its size); elements,
-    map values and nullable struct fields null at the nullable rate; map keys never null."""
+    map values and nullable struct fields null at the nullable rate; map keys never null. `path`
+    is the node path of `t` inside its column; `lits` gives the filter literals at a node path."""
     k = t["kind"]
     lo, hi = DEFAULTS["list_length"]
     if k == "list":
         if "size" in t:
             lo = hi = t["size"]
-        return {"kind": "list", "length": {"min": lo, "max": hi}, "element": _node(t["element"], NULL_FRACTION, gdom)}
+        element = _node(t["element"], NULL_FRACTION, gdom, (*path, "element"), lits)
+        return {"kind": "list", "length": {"min": lo, "max": hi}, "element": element}
     if k == "map":
         return {
             "kind": "map",
             "length": {"min": lo, "max": hi},
-            "key": _node(t["key"], Fraction(0), gdom),
-            "value": _node(t["value"], NULL_FRACTION, gdom),
+            "key": _node(t["key"], Fraction(0), gdom, (*path, "map_key"), lits),
+            "value": _node(t["value"], NULL_FRACTION, gdom, (*path, "map_value"), lits),
         }
     fields = []
     for f in t["fields"]:
         nf = NULL_FRACTION if f.get("nullable", True) else Fraction(0)
-        fields.append({"name": f["name"], **_node(f["type"], nf, gdom)})
+        fields.append({"name": f["name"], **_node(f["type"], nf, gdom, (*path, "field", f["name"]), lits)})
     return {"kind": "struct", "fields": fields}
 
 

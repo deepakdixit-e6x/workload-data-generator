@@ -1,0 +1,714 @@
+{
+ "plan": {
+  "plan_format": "workload-data-generator.plan/1.3",
+  "generator_version": "0.1.0-proto",
+  "planner": {
+   "sqlglot_version": "30.40.0",
+   "name_rules": "names/0.1"
+  },
+  "config_fingerprint": "158b7f4f99496c7490508a638e44acf5596f485eb9de411eed38a37151225770",
+  "seed": "13",
+  "inputs": {
+   "dialect": "duckdb",
+   "ddl_files": [
+    {
+     "name": "lit.sql",
+     "sha256": "7353f9062da9989d4c689faecb061f732a4a86292500cab67faa225a031ba220"
+    }
+   ],
+   "workload_files": [
+    {
+     "name": "q.sql",
+     "sha256": "c296d5efee8c025a6ad61c2110a909deacb27d60c2987dfa554b744a36712c1f"
+    }
+   ],
+   "row_counts": {
+    "lit": {
+     "rows": 40,
+     "mode": "fixed"
+    }
+   },
+   "overrides": {},
+   "name_rules": true
+  },
+  "sizing": {
+   "unit": "canonical CSV bytes",
+   "canonical_csv": {
+    "delimiter": "|",
+    "line_terminator": "\\n",
+    "header": false,
+    "null": "",
+    "quote": "\"",
+    "quote_when": "field is empty (an empty string, not null) or contains delimiter, quote, CR or LF",
+    "integer": "base-10, leading '-' for negatives",
+    "decimal": "plain notation with exactly `scale` fractional digits",
+    "float": "shortest round-trip representation",
+    "boolean": "true|false",
+    "date": "YYYY-MM-DD",
+    "timestamp": "YYYY-MM-DD HH:MM:SS[.ffffff], UTC for zoned types",
+    "time": "HH:MM:SS[.ffffff]",
+    "binary": "lowercase hex",
+    "uuid": "8-4-4-4-12 lowercase hex",
+    "complex": "compact JSON"
+   },
+   "target_bytes": null,
+   "scale_factor": null,
+   "planned_bytes": 18548,
+   "planned_bytes_exact": "1780788863302917260928667/96009696009600000000",
+   "difference_bytes": null,
+   "growth_factor": "1",
+   "row_formula": "rows = R for fixed/calendar tables, else max(1, floor(R * g ** alpha))",
+   "date_domain": {
+    "min": "1960-01-01",
+    "max": "2040-12-31",
+    "source": "default"
+   },
+   "defaults": {
+    "int_domain": {
+     "8": [
+      0,
+      100
+     ],
+     "16": [
+      0,
+      10000
+     ],
+     "32": [
+      0,
+      1000000
+     ],
+     "64": [
+      0,
+      1000000
+     ]
+    },
+    "decimal_integer_digits_max": 6,
+    "numeric_literal_domain": "[0 or -B, B], B = smallest power of ten >= 2 * max |literal|",
+    "float_domain": [
+     0,
+     1000000
+    ],
+    "date_domain": [
+     "1960-01-01",
+     "2040-12-31"
+    ],
+    "string_length": [
+     0,
+     64
+    ],
+    "char_length": "uniform [ceil(n/2), n] for CHAR(n)",
+    "varchar_length": "uniform [1, min(n, 64)] for VARCHAR(n)",
+    "list_length": [
+     0,
+     8
+    ],
+    "null_fraction_nullable": "1/20",
+    "null_fraction_witness_rows": "0: witness rows are never nulled, except cells a witness pins to null",
+    "literal_weight_total": "1/2",
+    "dimension_reference_rows": 10000,
+    "fixed_reference_rows": 100,
+    "time_calendar_rows": 86400
+   },
+   "chunk_target_bytes": 1500
+  },
+  "tables": [
+   {
+    "name": "lit",
+    "class": "fixed",
+    "alpha": "0",
+    "classification": {
+     "reasons": [
+      "fixed row count 40 supplied"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 40,
+    "reference_rows_source": "given",
+    "rows": 40,
+    "row_width": "1780788863302917260928667/3840387840384000000000",
+    "planned_bytes": 18548,
+    "primary_key": {
+     "columns": [
+      "l_id"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 3,
+     "count": 14
+    },
+    "columns": [
+     {
+      "name": "l_id",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "71/40"
+     },
+     {
+      "name": "l_info",
+      "type": "struct<city:string,zip:int32,price:decimal(7,2),ok:bool,day:date>",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "struct",
+       "fields": [
+        {
+         "name": "city",
+         "type": "string",
+         "null_fraction": "1/20",
+         "generator": {
+          "kind": "mixture",
+          "entries": [
+           {
+            "value": "Paris",
+            "weight": "1/4"
+           },
+           {
+            "pattern": "B_r%",
+            "weight": "1/4"
+           }
+          ],
+          "background": {
+           "kind": "string",
+           "length": {
+            "min": 0,
+            "max": 5
+           },
+           "alphabet": "alnum"
+          }
+         }
+        },
+        {
+         "name": "zip",
+         "type": "int32",
+         "null_fraction": "1/20",
+         "generator": {
+          "kind": "mixture",
+          "entries": [
+           {
+            "value": 10115,
+            "weight": "1/4"
+           },
+           {
+            "value": 75001,
+            "weight": "1/4"
+           }
+          ],
+          "background": {
+           "kind": "uniform_int",
+           "min": 0,
+           "max": 1000000
+          }
+         }
+        },
+        {
+         "name": "price",
+         "type": "decimal(7,2)",
+         "null_fraction": "1/20",
+         "generator": {
+          "kind": "mixture",
+          "entries": [
+           {
+            "value": "12.50",
+            "weight": "1/2"
+           }
+          ],
+          "background": {
+           "kind": "uniform_decimal",
+           "min": "0",
+           "max": "9999999/100",
+           "scale": 2
+          }
+         }
+        },
+        {
+         "name": "ok",
+         "type": "bool",
+         "null_fraction": "1/20",
+         "generator": {
+          "kind": "mixture",
+          "entries": [
+           {
+            "value": "true",
+            "weight": "1/2"
+           }
+          ],
+          "background": {
+           "kind": "bool",
+           "p_true": "1/2"
+          }
+         }
+        },
+        {
+         "name": "day",
+         "type": "date",
+         "null_fraction": "1/20",
+         "generator": {
+          "kind": "mixture",
+          "entries": [
+           {
+            "value": "2024-02-29",
+            "weight": "1/2"
+           }
+          ],
+          "background": {
+           "kind": "uniform_date",
+           "min": "1960-01-01",
+           "max": "2040-12-31"
+          }
+         }
+        }
+       ]
+      },
+      "expected_width": "821803647713929/8000008000000",
+      "usage": [
+       "filtered"
+      ],
+      "rules": [
+       "workload literals of nested filters mixed into their fields, elements and keys (by query count)"
+      ]
+     },
+     {
+      "name": "l_tags",
+      "type": "list<string>",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "list",
+       "length": {
+        "min": 0,
+        "max": 3
+       },
+       "element": {
+        "type": "string",
+        "null_fraction": "1/20",
+        "generator": {
+         "kind": "mixture",
+         "entries": [
+          {
+           "value": "q\"uote",
+           "weight": "1/4"
+          },
+          {
+           "value": "red",
+           "weight": "1/4"
+          }
+         ],
+         "background": {
+          "kind": "string",
+          "length": {
+           "min": 0,
+           "max": 5
+          },
+          "alphabet": "alnum"
+         }
+        }
+       }
+      },
+      "expected_width": "201866880000001/2304000000000",
+      "usage": [
+       "filtered"
+      ],
+      "rules": [
+       "workload literals of nested filters mixed into their fields, elements and keys (by query count)"
+      ]
+     },
+     {
+      "name": "l_attrs",
+      "type": "map<string,int32>",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "map",
+       "length": {
+        "min": 0,
+        "max": 3
+       },
+       "key": {
+        "type": "string",
+        "null_fraction": "0",
+        "generator": {
+         "kind": "mixture",
+         "entries": [
+          {
+           "value": "size",
+           "weight": "1/2"
+          }
+         ],
+         "background": {
+          "kind": "string",
+          "length": {
+           "min": 0,
+           "max": 5
+          },
+          "alphabet": "alnum"
+         }
+        }
+       },
+       "value": {
+        "type": "int32",
+        "null_fraction": "1/20",
+        "generator": {
+         "kind": "mixture",
+         "entries": [
+          {
+           "value": 3,
+           "weight": "1/2"
+          }
+         ],
+         "background": {
+          "kind": "uniform_int",
+          "min": 0,
+          "max": 1000000
+         }
+        }
+       }
+      },
+      "expected_width": "19285020007/180000180",
+      "usage": [
+       "filtered"
+      ],
+      "rules": [
+       "workload literals of nested filters mixed into their fields, elements and keys (by query count)"
+      ],
+      "width_estimated": true
+     },
+     {
+      "name": "l_items",
+      "type": "list<struct<sku:string,qty:int16>>",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "list",
+       "length": {
+        "min": 0,
+        "max": 3
+       },
+       "element": {
+        "type": "struct<sku:string,qty:int16>",
+        "null_fraction": "1/20",
+        "generator": {
+         "kind": "struct",
+         "fields": [
+          {
+           "name": "sku",
+           "type": "string",
+           "null_fraction": "1/20",
+           "generator": {
+            "kind": "mixture",
+            "entries": [
+             {
+              "value": "A-1",
+              "weight": "1/2"
+             }
+            ],
+            "background": {
+             "kind": "string",
+             "length": {
+              "min": 0,
+              "max": 5
+             },
+             "alphabet": "alnum"
+            }
+           }
+          },
+          {
+           "name": "qty",
+           "type": "int16",
+           "null_fraction": "1/20",
+           "generator": {
+            "kind": "mixture",
+            "entries": [
+             {
+              "value": 2,
+              "weight": "1/2"
+             }
+            ],
+            "background": {
+             "kind": "uniform_int",
+             "min": 0,
+             "max": 10000
+            }
+           }
+          }
+         ]
+        }
+       }
+      },
+      "expected_width": "3673984460352010001/23042304000000000",
+      "usage": [
+       "filtered"
+      ],
+      "rules": [
+       "workload literals of nested filters mixed into their fields, elements and keys (by query count)"
+      ]
+     }
+    ]
+   }
+  ],
+  "relationships": [],
+  "domain_groups": [],
+  "literal_registry": {
+   "values": {},
+   "patterns": {}
+  },
+  "queries": {
+   "summary": {
+    "guaranteed": 5,
+    "approximate": 1
+   },
+   "items": [
+    {
+     "id": "q.sql#1",
+     "template": "fb84faa736c2fb0d",
+     "tables": [
+      "lit"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q.sql#2",
+     "template": "d336ea9cf716baf6",
+     "tables": [
+      "lit"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q.sql#3",
+     "template": "1fd06813fad839d8",
+     "tables": [
+      "lit"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q.sql#4",
+     "template": "fcdc168b5d7e47e1",
+     "tables": [
+      "lit"
+     ],
+     "l0": "approximate",
+     "witness_rows": 1,
+     "notes": [
+      "OR: witness rows satisfy the first branch"
+     ]
+    },
+    {
+     "id": "q.sql#5",
+     "template": "cc817c9794d66845",
+     "tables": [
+      "lit"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 1
+    },
+    {
+     "id": "q.sql#6",
+     "template": "9eb4e513f5604cc1",
+     "tables": [
+      "lit"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    }
+   ]
+  },
+  "witnesses": {
+   "lit": [
+    {
+     "row": 3,
+     "queries": [
+      "q.sql#1",
+      "q.sql#6"
+     ],
+     "cells": {
+      "l_info": {
+       "value": "{\"city\":\"Paris\",\"zip\":774831,\"price\":26953.44,\"ok\":true,\"day\":\"2014-04-07\"}"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 10,
+     "queries": [
+      "q.sql#2"
+     ],
+     "cells": {
+      "l_info": {
+       "value": "{\"city\":\"Bxr\",\"zip\":10115,\"price\":70070.21,\"ok\":true,\"day\":\"1986-08-11\"}"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 16,
+     "queries": [
+      "q.sql#3"
+     ],
+     "cells": {
+      "l_info": {
+       "value": "{\"city\":\"w95270e55dc5\",\"zip\":120052,\"price\":12.50,\"ok\":true,\"day\":\"2024-02-29\"}"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 23,
+     "queries": [
+      "q.sql#4"
+     ],
+     "cells": {
+      "l_tags": {
+       "value": "[\"red\"]"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 30,
+     "queries": [
+      "q.sql#5"
+     ],
+     "cells": {
+      "l_attrs": {
+       "value": "{\"size\":3}"
+      }
+     },
+     "fk_rows": {}
+    },
+    {
+     "row": 36,
+     "queries": [
+      "q.sql#6"
+     ],
+     "cells": {
+      "l_items": {
+       "value": "[{\"sku\":\"A-1\",\"qty\":2}]"
+      }
+     },
+     "fk_rows": {}
+    }
+   ]
+  },
+  "diagnostics": []
+ },
+ "tables": {
+  "lit": {
+   "rows": 40,
+   "sha256": "d9036906cc9b31751a161d8a8cbe1a74fbcb229814794d6ef2c9583efb34fa5f",
+   "bytes": 6712,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      3
+     ],
+     "sha256": "d8f71cd86f0a736b2faa1645549d36c962bd3d2fcd4147cd48dee1cc29397bae"
+    },
+    {
+     "rows": [
+      3,
+      6
+     ],
+     "sha256": "f2a9cb53e46ca2de0fd860d38a0eecbd614f38f072f8d7202656e652e3b70af5"
+    },
+    {
+     "rows": [
+      6,
+      9
+     ],
+     "sha256": "194506cffbed0e1a72943b06c8d56cdd2fd6a41bec3a166781c1655979f68192"
+    },
+    {
+     "rows": [
+      9,
+      12
+     ],
+     "sha256": "c15daa888845dbb0b9790f8eac008284f509ee6157ff64831a97d46ca7084c06"
+    },
+    {
+     "rows": [
+      12,
+      15
+     ],
+     "sha256": "668362ef5cdd7e2cee1414b8e23c24a97e6394c8f1459b9a7cb83a1d996d5413"
+    },
+    {
+     "rows": [
+      15,
+      18
+     ],
+     "sha256": "5cffcb830fc3c7601ed9fd78ce4e1c56657257dbd765cca2ca78fcc502b99c08"
+    },
+    {
+     "rows": [
+      18,
+      21
+     ],
+     "sha256": "f2074be4ba7bfc08ce7ca4ce791bcbcd9795d09bed8a732a37711bb8d8fa9953"
+    },
+    {
+     "rows": [
+      21,
+      24
+     ],
+     "sha256": "8d89449b41a5620ca00c1ea345f0b727b4d4eefb61db49262e76bc0390de99d1"
+    },
+    {
+     "rows": [
+      24,
+      27
+     ],
+     "sha256": "98fcadbd4b43c85a857d82e9443f44a8083f22f6682425cb593cca9ac1ce2466"
+    },
+    {
+     "rows": [
+      27,
+      30
+     ],
+     "sha256": "aa9ae868c27b8eab982eb5cd802b194789415efe60ed45a5211419624839696f"
+    },
+    {
+     "rows": [
+      30,
+      33
+     ],
+     "sha256": "ee94e534d9019171d0e4002e52684a167f5803160ac929bb7a1b90835d9b8021"
+    },
+    {
+     "rows": [
+      33,
+      36
+     ],
+     "sha256": "d33126a87b395ad0edc86a29ff6cd5fd2099a5305d1f7aaea08672c8923367a6"
+    },
+    {
+     "rows": [
+      36,
+      39
+     ],
+     "sha256": "a0338a2aadf69cd9203eb76f9a32386324f027689c656e2ff47ea3c8311b1b90"
+    },
+    {
+     "rows": [
+      39,
+      40
+     ],
+     "sha256": "748acd21a1680a916b47a6178c85945570e34d100870aee59b194d936ed0ff45"
+    }
+   ],
+   "csv": "1||\"[null,\"\"q\\\"\"uote\"\",\"\"red\"\"]\"|\"{\"\"8\"\":522235,\"\"size\"\":3}\"|[]\n2||[null]|{}|\n3|\"{\"\"city\"\":\"\"BJrJm\"\",\"\"zip\"\":75001,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|[null]|\"{\"\"P\"\":299188,\"\"gk\"\":123428}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2}]\"\n4|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":774831,\"\"price\"\":26953.44,\"\"ok\"\":true,\"\"day\"\":\"\"2014-04-07\"\"}\"|[]|\"{\"\"size\"\":3}\"|\"[{\"\"sku\"\":\"\"LKrQ\"\",\"\"qty\"\":2}]\"\n5|\"{\"\"city\"\":\"\"UH3zg\"\",\"\"zip\"\":null,\"\"price\"\":40389.01,\"\"ok\"\":false,\"\"day\"\":\"\"1990-11-15\"\"}\"|[]|{}|[]\n6|\"{\"\"city\"\":\"\"TokPO\"\",\"\"zip\"\":10115,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"1977-11-23\"\"}\"|\"[\"\"qdeu\"\"]\"|\"{\"\"L4\"\":43127,\"\"size\"\":879203,\"\"\"\":602533}\"|\"[{\"\"sku\"\":\"\"4e1oC\"\",\"\"qty\"\":6459},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":9899},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":8942}]\"\n7|\"{\"\"city\"\":\"\"Btr\"\",\"\"zip\"\":791016,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"bV\"\"]\"|\"{\"\"size\"\":3,\"\"\"\":3}\"|\"[{\"\"sku\"\":\"\"Mcd\"\",\"\"qty\"\":3601},{\"\"sku\"\":\"\"3ke\"\",\"\"qty\"\":455},{\"\"sku\"\":\"\"VPsAv\"\",\"\"qty\"\":5222}]\"\n8|\"{\"\"city\"\":\"\"\"\",\"\"zip\"\":75001,\"\"price\"\":25493.45,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"red\"\",\"\"red\"\",\"\"\"\"]\"|\"{\"\"size\"\":3}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":1580},{\"\"sku\"\":\"\"mB\"\",\"\"qty\"\":412},null]\"\n9|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":140238,\"\"price\"\":46871.51,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"red\"\"]\"|{}|\"[{\"\"sku\"\":\"\"Cd\"\",\"\"qty\"\":846}]\"\n10|\"{\"\"city\"\":\"\"B3rzlRs\"\",\"\"zip\"\":10115,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"zw56\"\",\"\"\"\",\"\"q\\\"\"uote\"\"]\"|\"{\"\"Jm\"\":89505,\"\"size\"\":3}\"|[]\n11|\"{\"\"city\"\":\"\"Bxr\"\",\"\"zip\"\":10115,\"\"price\"\":70070.21,\"\"ok\"\":true,\"\"day\"\":\"\"1986-08-11\"\"}\"|\"[\"\"red\"\",\"\"red\"\"]\"|\"{\"\"pDtX\"\":901085}\"|\"[{\"\"sku\"\":null,\"\"qty\"\":7202}]\"\n12|\"{\"\"city\"\":\"\"\"\",\"\"zip\"\":376610,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"I\"\",\"\"u77D\"\",\"\"red\"\"]\"|\"{\"\"\"\":3}\"|[]\n13|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":816726,\"\"price\"\":98443.28,\"\"ok\"\":true,\"\"day\"\":\"\"2026-01-11\"\"}\"|\"[\"\"RNJR\"\",\"\"D91\"\"]\"|\"{\"\"size\"\":919807}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":396},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2}]\"\n14|\"{\"\"city\"\":\"\"PZ\"\",\"\"zip\"\":16555,\"\"price\"\":50136.65,\"\"ok\"\":null,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"yyST\"\",\"\"\"\"]\"||\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2},{\"\"sku\"\":\"\"PeL\"\",\"\"qty\"\":2}]\"\n15|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":10115,\"\"price\"\":12.50,\"\"ok\"\":false,\"\"day\"\":\"\"2024-02-29\"\"}\"||{}|\n16|\"{\"\"city\"\":\"\"sVF\"\",\"\"zip\"\":10115,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"red\"\",\"\"oUu86\"\"]\"|\"{\"\"aIVy\"\":888909}\"|[]\n17|\"{\"\"city\"\":\"\"w95270e55dc5\"\",\"\"zip\"\":120052,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|[]|{}|\"[{\"\"sku\"\":\"\"Q\"\",\"\"qty\"\":6729},{\"\"sku\"\":\"\"JHRl6\"\",\"\"qty\"\":2},{\"\"sku\"\":null,\"\"qty\"\":4293}]\"\n18|\"{\"\"city\"\":\"\"7PT\"\",\"\"zip\"\":97323,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|[]|\"{\"\"IouDw\"\":727127,\"\"size\"\":3}\"|[]\n19|\"{\"\"city\"\":\"\"Z\"\",\"\"zip\"\":null,\"\"price\"\":58884.31,\"\"ok\"\":true,\"\"day\"\":\"\"1987-07-06\"\"}\"|\"[\"\"q\\\"\"uote\"\",\"\"fsNEU\"\",\"\"q\\\"\"uote\"\"]\"|\"{\"\"g1TBR\"\":null}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":168},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2}]\"\n20|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":986594,\"\"price\"\":33477.05,\"\"ok\"\":true,\"\"day\"\":\"\"2020-04-04\"\"}\"|[]|\"{\"\"size\"\":482054,\"\"NCP\"\":3,\"\"uV3TA\"\":3}\"|[]\n21|\"{\"\"city\"\":\"\"BlreiK\"\",\"\"zip\"\":356371,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":null}\"|[]|\"{\"\"2KNH\"\":3,\"\"8q1\"\":493478,\"\"e\"\":3}\"|[]\n22|\"{\"\"city\"\":\"\"c7\"\",\"\"zip\"\":395593,\"\"price\"\":12.50,\"\"ok\"\":null,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"q\\\"\"uote\"\",\"\"hm\"\",\"\"red\"\"]\"|\"{\"\"mJ\"\":79943,\"\"OVy\"\":null,\"\"o\"\":874655}\"|\"[{\"\"sku\"\":\"\"\"\",\"\"qty\"\":8437},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":8063},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":null}]\"\n23|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":75001,\"\"price\"\":63084.51,\"\"ok\"\":false,\"\"day\"\":\"\"1980-06-06\"\"}\"|\"[\"\"\"\",\"\"cKj\"\"]\"|{}|\"[{\"\"sku\"\":null,\"\"qty\"\":7897},{\"\"sku\"\":\"\"ZlW\"\",\"\"qty\"\":595},{\"\"sku\"\":\"\"ENv\"\",\"\"qty\"\":2}]\"\n24|\"{\"\"city\"\":\"\"BxrMP\"\",\"\"zip\"\":855992,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"1965-12-29\"\"}\"|\"[\"\"red\"\"]\"|\"{\"\"\"\":361922,\"\"KU\"\":3}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":4697},{\"\"sku\"\":\"\"2Qwp\"\",\"\"qty\"\":1431},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2}]\"\n25|\"{\"\"city\"\":\"\"BRrL1\"\",\"\"zip\"\":10115,\"\"price\"\":250.35,\"\"ok\"\":true,\"\"day\"\":\"\"2025-02-27\"\"}\"|\"[\"\"red\"\"]\"|\"{\"\"szyw\"\":49781,\"\"size\"\":854846,\"\"t1Da\"\":711561}\"|\"[{\"\"sku\"\":\"\"i\"\",\"\"qty\"\":4696}]\"\n26|\"{\"\"city\"\":null,\"\"zip\"\":75001,\"\"price\"\":25889.78,\"\"ok\"\":true,\"\"day\"\":\"\"2033-08-19\"\"}\"||\"{\"\"size\"\":112108}\"|[]\n27|\"{\"\"city\"\":\"\"\"\",\"\"zip\"\":307149,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"q\\\"\"uote\"\"]\"|\"{\"\"size\"\":3}\"|\"[{\"\"sku\"\":\"\"LJZ7\"\",\"\"qty\"\":2},{\"\"sku\"\":\"\"\"\",\"\"qty\"\":3585},{\"\"sku\"\":\"\"Hr\"\",\"\"qty\"\":6914}]\"\n28|\"{\"\"city\"\":\"\"Bwrn\"\",\"\"zip\"\":283798,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":null}\"|\"[\"\"q\\\"\"uote\"\"]\"|\"{\"\"size\"\":3}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":9358}]\"\n29|\"{\"\"city\"\":\"\"jYxsb\"\",\"\"zip\"\":424293,\"\"price\"\":12.50,\"\"ok\"\":null,\"\"day\"\":\"\"2024-02-29\"\"}\"||{}|[]\n30|\"{\"\"city\"\":\"\"E\"\",\"\"zip\"\":787457,\"\"price\"\":69195.92,\"\"ok\"\":false,\"\"day\"\":\"\"2024-02-29\"\"}\"|[]|{}|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2}]\"\n31|\"{\"\"city\"\":\"\"Bhr\"\",\"\"zip\"\":640881,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-28\"\"}\"|\"[null,\"\"red\"\"]\"|\"{\"\"size\"\":3}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":504},{\"\"sku\"\":\"\"30U\"\",\"\"qty\"\":3698},{\"\"sku\"\":\"\"Ri\"\",\"\"qty\"\":2}]\"\n32|\"{\"\"city\"\":\"\"BorMK\"\",\"\"zip\"\":765175,\"\"price\"\":null,\"\"ok\"\":true,\"\"day\"\":\"\"2003-10-11\"\"}\"|[]|{}|\"[{\"\"sku\"\":\"\"TZ\"\",\"\"qty\"\":2},{\"\"sku\"\":\"\"qQhmW\"\",\"\"qty\"\":2},{\"\"sku\"\":\"\"\"\",\"\"qty\"\":4289}]\"\n33|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":703343,\"\"price\"\":12.50,\"\"ok\"\":false,\"\"day\"\":\"\"2035-05-05\"\"}\"|\"[\"\"red\"\",\"\"1\"\"]\"||\"[null,{\"\"sku\"\":null,\"\"qty\"\":1080}]\"\n34|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":7919,\"\"price\"\":null,\"\"ok\"\":true,\"\"day\"\":\"\"2013-06-08\"\"}\"|[]|\"{\"\"size\"\":3,\"\"A9\"\":296871}\"|\"[{\"\"sku\"\":\"\"6AQ7K\"\",\"\"qty\"\":null},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2},{\"\"sku\"\":\"\"rbepG\"\",\"\"qty\"\":8268}]\"\n35|\"{\"\"city\"\":\"\"ByrlPD43\"\",\"\"zip\"\":10115,\"\"price\"\":27333.02,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"u\"\",\"\"\"\"]\"|\"{\"\"LtDx\"\":3,\"\"size\"\":3}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":9594},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":5751},{\"\"sku\"\":\"\"otF\"\",\"\"qty\"\":407}]\"\n36|\"{\"\"city\"\":\"\"vWEjH\"\",\"\"zip\"\":671133,\"\"price\"\":12.50,\"\"ok\"\":false,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"red\"\"]\"|{}|\"[null,{\"\"sku\"\":\"\"Ynx\"\",\"\"qty\"\":8234},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2282}]\"\n37|\"{\"\"city\"\":\"\"BrrGMdx\"\",\"\"zip\"\":null,\"\"price\"\":59639.57,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"q\\\"\"uote\"\",\"\"red\"\",\"\"q\\\"\"uote\"\"]\"|\"{\"\"size\"\":3,\"\"\"\":851739}\"|\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2}]\"\n38|\"{\"\"city\"\":\"\"BYrhE\"\",\"\"zip\"\":420242,\"\"price\"\":null,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|\"[\"\"2\"\",\"\"l\"\"]\"|\"{\"\"idl4E\"\":96158}\"|\"[{\"\"sku\"\":\"\"TT\"\",\"\"qty\"\":4318},{\"\"sku\"\":\"\"\"\",\"\"qty\"\":2174}]\"\n39|\"{\"\"city\"\":\"\"Paris\"\",\"\"zip\"\":832846,\"\"price\"\":73673.38,\"\"ok\"\":true,\"\"day\"\":\"\"2024-02-29\"\"}\"|[]|\"{\"\"K\"\":356476,\"\"size\"\":666662}\"|\"[{\"\"sku\"\":\"\"635W\"\",\"\"qty\"\":4907},{\"\"sku\"\":\"\"\"\",\"\"qty\"\":5480},{\"\"sku\"\":\"\"\"\",\"\"qty\"\":6122}]\"\n40|\"{\"\"city\"\":\"\"Bhr\"\",\"\"zip\"\":75001,\"\"price\"\":12.50,\"\"ok\"\":true,\"\"day\"\":\"\"2038-03-12\"\"}\"|||\"[{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":2},{\"\"sku\"\":\"\"A-1\"\",\"\"qty\"\":5778},{\"\"sku\"\":\"\"u7\"\",\"\"qty\"\":null}]\"\n"
+  }
+ }
+}

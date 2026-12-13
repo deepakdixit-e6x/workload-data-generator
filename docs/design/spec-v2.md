@@ -467,9 +467,17 @@ the unnested column (or a struct field of it) needs one element of the list
 that satisfies it, like `exists`. Verification runs ARRAY JOIN and FLATTEN in
 DuckDB as `unnest`. Not witnessed (`approximate`): other negated nested
 predicates (`NOT exists`), `posexplode`, other FLATTEN columns, and predicates
-that compare nested values with other columns. Literals inside nested values
-do not feed the nested generators' domains, so only witness rows are sure to
-match them.
+that compare nested values with other columns.
+
+Literals of nested filters also feed the background data (plan format 1.3).
+The planner records each literal at the generator node it is compared with: a
+struct field, a list element, a map value, and every map key on the way
+(`attrs['size'] = 3` gives `size` to the map's keys and `3` to its values).
+Equality, IN and `<>` values and LIKE / prefix patterns (string nodes) become
+the node's mixture entries, weighted like a flat column's literals (total 1/2,
+by query count or by runs). Literals under `NOT array_contains` and
+`NOT map_contains_key` are left out: those are values the data should avoid.
+So the full data, not only the witness rows, has rows that match these filters.
 
 ## Witness rows (L0 guarantee)
 

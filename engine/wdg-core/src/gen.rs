@@ -92,18 +92,7 @@ impl Plan {
                 cum,
                 entries,
                 bg,
-            } => {
-                let u = bounded(*d, col.k_choice, row, 0);
-                for (j, cut) in cum.iter().enumerate() {
-                    if u < *cut {
-                        return match &entries[j] {
-                            Entry::Value(v) => v.clone(),
-                            Entry::Pattern(toks) => self.pattern(toks, row, col, bg),
-                        };
-                    }
-                }
-                base(row, col, bg)
-            }
+            } => mix_value(row, col, *d, cum, entries, bg),
             Gen::Base(b) => base(row, col, b),
             Gen::Nested(n) => {
                 let mut out = Vec::with_capacity(64);
@@ -112,20 +101,55 @@ impl Plan {
             }
         }
     }
+}
 
-    fn pattern(&self, toks: &[PatTok], row: u64, col: &Column, bg: &Base) -> Value {
-        let mut out = Vec::new();
-        for tok in toks {
-            match tok {
-                PatTok::Lit(b) => out.extend_from_slice(b),
-                PatTok::Percent => {
-                    let v = base(row, col, bg);
-                    push_text(&mut out, &v, col.ty);
-                }
-                PatTok::Under(j) => out.push(ALNUM[bounded_u64(62, col.k_fill, row, *j) as usize]),
-            }
+/// A mixture's value at row (or position) `row` with the streams of `col` (4.6).
+fn mix_value<S: Streams>(
+    row: u64,
+    col: &S,
+    d: u128,
+    cum: &[u128],
+    entries: &[Entry],
+    bg: &Base,
+) -> Value {
+    let u = bounded(d, col.k_choice(), row, 0);
+    for (j, cut) in cum.iter().enumerate() {
+        if u < *cut {
+            return match &entries[j] {
+                Entry::Value(v) => v.clone(),
+                Entry::Pattern(toks) => pattern(toks, row, col, bg),
+            };
         }
-        Value::Str(String::from_utf8(out).expect("pattern text is UTF-8"))
+    }
+    base(row, col, bg)
+}
+
+fn pattern<S: Streams>(toks: &[PatTok], row: u64, col: &S, bg: &Base) -> Value {
+    let mut out = Vec::new();
+    for tok in toks {
+        match tok {
+            PatTok::Lit(b) => out.extend_from_slice(b),
+            PatTok::Percent => {
+                let v = base(row, col, bg);
+                push_text(&mut out, &v, col.ty());
+            }
+            PatTok::Under(j) => out.push(ALNUM[bounded_u64(62, col.k_fill(), row, *j) as usize]),
+        }
+    }
+    Value::Str(String::from_utf8(out).expect("pattern text is UTF-8"))
+}
+
+/// A non-nested node's value at position p (a leaf or a mixture).
+fn leaf_value(n: &Node, p: u64) -> Value {
+    match &n.kind {
+        NodeKind::Leaf(b) => base(p, n, b),
+        NodeKind::Mix {
+            d,
+            cum,
+            entries,
+            bg,
+        } => mix_value(p, n, *d, cum, entries, bg),
+        _ => unreachable!("leaf_value on a list, map or struct"),
     }
 }
 
@@ -180,8 +204,8 @@ fn node_json(out: &mut Vec<u8>, n: &Node, p: u64) {
 /// A non-null node value's JSON text (section 6.1).
 fn nested_json(out: &mut Vec<u8>, n: &Node, p: u64) {
     match &n.kind {
-        NodeKind::Leaf(b) => {
-            let v = base(p, n, b);
+        NodeKind::Leaf(_) | NodeKind::Mix { .. } => {
+            let v = leaf_value(n, p);
             if matches!(
                 n.ty,
                 ColType::Int | ColType::Decimal(_) | ColType::F64 | ColType::F32 | ColType::Bool
@@ -206,15 +230,12 @@ fn nested_json(out: &mut Vec<u8>, n: &Node, p: u64) {
         }
         NodeKind::Map { lo, hi, key, val } => {
             let size = lo + bounded_u64(hi - lo + 1, n.k_len, p, 0);
-            let NodeKind::Leaf(kb) = &key.kind else {
-                unreachable!("map keys are leaves (checked when reading the plan)")
-            };
             let mut seen: Vec<Vec<u8>> = Vec::with_capacity(size as usize);
             out.push(b'{');
             for j in 0..size {
                 let q = child_position(p, j);
                 let mut text = Vec::new();
-                push_text(&mut text, &base(q, key.as_ref(), kb), key.ty);
+                push_text(&mut text, &leaf_value(key, q), key.ty);
                 if seen.contains(&text) {
                     continue; // an entry whose key repeats an earlier one is left out
                 }
@@ -250,6 +271,8 @@ trait Streams {
     fn k_val(&self) -> u64;
     fn k_dlen(&self) -> u64;
     fn k_dval(&self) -> u64;
+    fn k_choice(&self) -> u64;
+    fn k_fill(&self) -> u64;
 }
 
 macro_rules! streams {
@@ -274,6 +297,14 @@ macro_rules! streams {
             #[inline]
             fn k_dval(&self) -> u64 {
                 self.k_dval
+            }
+            #[inline]
+            fn k_choice(&self) -> u64 {
+                self.k_choice
+            }
+            #[inline]
+            fn k_fill(&self) -> u64 {
+                self.k_fill
             }
         }
     };
