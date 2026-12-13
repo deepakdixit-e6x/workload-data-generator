@@ -65,7 +65,9 @@ __all__ = [
 ]
 
 ENGINE_VERSION = _engine.VERSION  # the Rust crates' version, recorded in every manifest
-__version__ = ENGINE_VERSION  # the package and the engine share one version (checked by the tests)
+# the package and the engine share one version (checked by the tests); Cargo spells a pre-release
+# "0.1.0-rc.1", Python (PEP 440) "0.1.0rc1"
+__version__ = re.sub(r"-(a|b|rc)\.?(\d+)$", r"\1\2", ENGINE_VERSION)
 MANIFEST_FILE = "manifest.json"
 FORMATS = ("csv", "parquet", "arrow", "avro")
 _COMPRESSIONS = {

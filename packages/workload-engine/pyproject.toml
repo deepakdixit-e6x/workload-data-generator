@@ -1,13 +1,13 @@
 [project]
 name = "workload-engine"
-version = "0.1.0"
+version = "0.1.0rc1"
 description = "Generates the data of a plan.json (Rust engine with a Python API)"
 readme = "README.md"
 requires-python = ">=3.12"  # one abi3 wheel per platform serves every CPython from 3.12
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = [
-    "workload-models",  # the plan contract it reads, the manifest contract it writes
+    "workload-models>=0.1.0rc1,<0.2",  # the plan contract it reads, the manifest contract it writes
     "sqlglot==30.40.0",  # same pin as the planner: dialect quoting in register_statements
 ]
 keywords = ["synthetic data", "data generation", "csv"]

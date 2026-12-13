@@ -1,0 +1,23 @@
+# Only the sources needed to build the wheels go into the build context.
+.git
+.github
+.claude
+.venv
+**/.venv
+**/__pycache__
+**/*.pyc
+**/*.so
+**/*.pyd
+.pytest_cache
+.ruff_cache
+engine/target
+dist
+out
+cases
+benchmarks
+scripts
+docs
+**/tests
+.env
+.env.*
+*.pem

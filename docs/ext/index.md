@@ -13,3 +13,4 @@ No table data is ever collected.
 - [Privacy](privacy.md): what is collected and how literal values can be redacted
 - [Bundle format](bundle-format.md): what the extractor produces
 - [Using the generated tables](registering-tables.md): register generated Iceberg or Delta tables in your own catalog (draft)
+- [Installing the test build](container-and-wheels.md): container image or wheels from the GitHub pre-release (draft)
