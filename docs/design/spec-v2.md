@@ -454,11 +454,22 @@ dialect's first index, read through sqlglot) and map entries (`m[k]`,
 text (4.7), built to satisfy all of them: the constrained parts take values
 that satisfy their predicates, every other part a non-null value of its node's
 domain, lists and maps their shortest length that fits. No generator change:
-both generators write a pinned nested value as it is. Not witnessed
-(`approximate`): negated nested predicates, negative list positions, filters on
-rows made by `UNNEST` / `LATERAL VIEW explode`, and predicates that compare
-nested values with other columns. Literals inside nested values do not feed
-the nested generators' domains, so only witness rows are sure to match them.
+both generators write a pinned nested value as it is.
+
+Also witnessed: `NOT array_contains(x, v)` (a non-null list whose elements are
+all non-null and differ from `v`) and `NOT map_contains_key(m, k)` (a non-null
+map without `k`); positions from the end (`element_at(x, -k)` everywhere,
+`x[-k]` in DuckDB and ClickHouse; in Spark `x[-k]` is NULL and in Trino an
+error, so it stays unwitnessed); and filters on the rows of an unnested list:
+`UNNEST(x) AS u(s)`, `LATERAL VIEW explode(x) t AS s`, ClickHouse `ARRAY JOIN x
+AS s` and Snowflake `LATERAL FLATTEN(input => x) f` (its `VALUE`). A filter on
+the unnested column (or a struct field of it) needs one element of the list
+that satisfies it, like `exists`. Verification runs ARRAY JOIN and FLATTEN in
+DuckDB as `unnest`. Not witnessed (`approximate`): other negated nested
+predicates (`NOT exists`), `posexplode`, other FLATTEN columns, and predicates
+that compare nested values with other columns. Literals inside nested values
+do not feed the nested generators' domains, so only witness rows are sure to
+match them.
 
 ## Witness rows (L0 guarantee)
 

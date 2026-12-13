@@ -140,9 +140,9 @@ def test_integer_map_keys_are_not_moved_like_list_subscripts():
 
 def test_unsupported_nested_conditions_stay_approximate():
     qs = {
-        "negative_index": "SELECT id FROM events WHERE element_at(scores, -1) = 3",
-        "not_contains": "SELECT id FROM events WHERE NOT array_contains(scores, 5)",
-        "explode": "SELECT id, i.sku FROM events LATERAL VIEW explode(items) x AS i WHERE i.qty > 3",
+        "negative_subscript": "SELECT id FROM events WHERE scores[-1] = 3",  # NULL in Spark
+        "not_exists": "SELECT id FROM events WHERE NOT exists(items, x -> x.qty > 3)",
+        "posexplode": "SELECT id FROM events LATERAL VIEW posexplode(scores) x AS p, v WHERE v = 3",
     }
     w = Workload("databricks", ddl=(("events.sql", SPARK_DDL),), queries=tuple(Query(k, q) for k, q in qs.items()))
     r = plan(w, seed=1, size="200KB")
@@ -206,3 +206,58 @@ def test_full_data_returns_rows_for_nested_filters(dialect, tmp_path):
 
 def test_pred_paths_default_to_the_column():
     assert Pred(cell=None, op="eq", value=1).path == ()
+
+
+# negation, positions from the end, and filters on unnested elements
+GAP_CASES = {
+    "spark": {
+        "not_contains": "SELECT id FROM events WHERE NOT array_contains(scores, 5)",
+        "not_has_key": "SELECT id FROM events WHERE NOT map_contains_key(attrs, 'q') AND attrs['k'] = 1",
+        "neg_element_at": "SELECT id FROM events WHERE element_at(tags, -1) = 'z' AND element_at(tags, 1) = 'a'",
+        "explode": "SELECT id FROM events LATERAL VIEW explode(scores) t AS s WHERE s = 5",
+        "explode_struct": "SELECT id FROM events LATERAL VIEW explode(items) t AS it WHERE it.qty = 4 AND it.sku = 'Q'",
+    },
+    "duckdb": {
+        "neg_index": "SELECT id FROM events WHERE scores[-1] = 7 AND scores[-2] = 6",
+        "unnest": "SELECT id FROM events, unnest(scores) AS u(s) WHERE s > 90 AND s < 95",
+        "not_contains": "SELECT id FROM events WHERE NOT list_contains(scores, 5)",
+    },
+    "trino": {
+        "neg_element_at": "SELECT id FROM events WHERE element_at(scores, -1) = 8",
+        "unnest": "SELECT id FROM events CROSS JOIN UNNEST(scores) AS u(s) WHERE u.s = 5",
+    },
+    "clickhouse": {
+        "neg_index": "SELECT id FROM events WHERE scores[-1] = 8",
+        "array_join": "SELECT id FROM events ARRAY JOIN scores AS s WHERE s = 5",
+    },
+    "snowflake": {"flatten": "SELECT id FROM events, LATERAL FLATTEN(input => scores) f WHERE f.value = 5"},
+}
+
+
+@pytest.mark.parametrize("dialect", sorted(GAP_CASES))
+def test_negation_end_positions_and_unnest_are_guaranteed(dialect):
+    ddl, _ = CASES[dialect]
+    qs = GAP_CASES[dialect]
+    w = Workload(dialect, ddl=(("events.sql", ddl),), queries=tuple(Query(k, q) for k, q in qs.items()))
+    r = plan(w, seed=11, size="200KB")
+    st = _statuses(r)
+    assert {q: s["l0"] for q, s in st.items()} == dict.fromkeys(qs, "guaranteed"), {
+        q: s.get("notes") for q, s in st.items() if s["l0"] != "guaranteed"
+    }
+    v = verify(r, w)
+    assert v.ok, v.guaranteed_failures
+    assert all(x.get("rows", 0) >= 1 and not x.get("error") for x in v.results), v.results
+
+
+def test_end_positions_and_negation_preds():
+    assert _preds("duckdb", "SELECT id FROM events WHERE scores[-1] = 7") == [("scores", "eq", 7, (("index_end", 1),))]
+    assert _preds("spark", "SELECT id FROM events WHERE element_at(scores, -2) = 7") == [
+        ("scores", "eq", 7, (("index_end", 2),))
+    ]
+    # a negative subscript is NULL (Spark) or an error (Trino): not used
+    assert _preds("spark", "SELECT id FROM events WHERE scores[-1] = 7") == []
+    assert _preds("spark", "SELECT id FROM events WHERE NOT array_contains(scores, 5)") == [
+        ("scores", "not_null", None, ()),
+        ("scores", "not_null", None, (("every", None),)),
+        ("scores", "ne", 5, (("every", None),)),
+    ]
