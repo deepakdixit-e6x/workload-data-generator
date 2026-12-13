@@ -1,14 +1,14 @@
 # engine
 
 Rust generator. Reads `plan.json` (contract: `packages/workload-models`, semantics:
-`docs/design/generator-semantics.md`) and writes chunk files to local disk, in canonical CSV or
-Parquet (`docs/design/output-formats.md`), every
+`docs/design/generator-semantics.md`) and writes chunk files to local disk, in canonical CSV,
+Parquet, Arrow IPC or Avro (`docs/design/output-formats.md`), every
 chunk independently and in parallel (rayon). Python calls it through `packages/workload-engine`
 (`workload_engine.generate`); there is no command line.
 
 | Crate | What |
 |---|---|
-| `wdg-core` | plan loading (`plan.rs`), draws (`prng.rs`), key constructions (`keys.rs`), cell values (`gen.rs`), canonical text (`render.rs`), plan types (`types.rs`), Arrow columns (`columnar.rs`, nested ones `nested_out.rs`), chunk files in CSV and Parquet (`write.rs`) |
+| `wdg-core` | plan loading (`plan.rs`), draws (`prng.rs`), key constructions (`keys.rs`), cell values (`gen.rs`), canonical text (`render.rs`), plan types (`types.rs`), Arrow columns (`columnar.rs`, nested ones `nested_out.rs`), chunk files (`write.rs`; Arrow IPC and Avro in `typed_out.rs`) |
 | `wdg-py` | PyO3 module `workload_engine._engine` (built by maturin through `uv sync`) |
 
 Output: `<out>/<table>/part-<chunk:05>.csv` (or `.parquet`), byte-identical to the Python
@@ -20,8 +20,9 @@ Packaging: one `abi3` wheel per platform (macOS arm64 and x86_64, manylinux x86_
 built with maturin; see `packages/workload-engine/README.md`, "Wheels".
 
 Nested columns (lists, maps, structs) are canonical JSON text in CSV (generator-semantics.md 4.7
-and 6.1) and native nested columns in Parquet (`nested_out.rs`). Planned: Avro/Arrow, object
-stores and Iceberg/Delta.
+and 6.1) and native nested columns in Parquet (`nested_out.rs`). Planned: object stores and
+Iceberg/Delta.
 
 Dependencies: `arrow-array`, `arrow-buffer`, `arrow-schema` and `parquet` (arrow-rs) for Parquet,
-with only the `zstd` and `snap` codecs.
+with only the `zstd` and `snap` codecs; `arrow-ipc` (zstd, lz4) and `arrow-avro` (deflate, snappy,
+zstd) for Arrow IPC and Avro.

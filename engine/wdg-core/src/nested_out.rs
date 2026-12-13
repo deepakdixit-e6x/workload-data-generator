@@ -10,6 +10,7 @@ use arrow_schema::{DataType, Field, FieldRef, Fields};
 
 use crate::columnar::{field, ColumnBuilder};
 use crate::render::{parse_date, parse_decimal, parse_time, parse_timestamp, Value};
+use crate::typed_out::avro_name;
 use crate::types::DType;
 
 /// A parsed canonical JSON value (numbers kept as their text, object members in order).
@@ -445,13 +446,16 @@ impl NestedBuilder {
                 };
                 // canonical JSON has every field in declaration order; accept any order and
                 // missing fields (null), but no unknown fields
+                // (Avro output renames fields to Avro names: a member matches its field by name
+                // or by Avro name, which typed_out keeps unique)
+                let matches = |m: &String, name: &String| m == name || avro_name(m) == *name;
                 for (m, _) in members {
-                    if !names.contains(m) {
+                    if !names.iter().any(|n| matches(m, n)) {
                         return Err(format!("struct has no field {m:?}"));
                     }
                 }
                 for ((name, ft), c) in fs.iter().zip(children.iter_mut()) {
-                    match members.iter().find(|(m, _)| m == name) {
+                    match members.iter().find(|(m, _)| matches(m, name)) {
                         Some((_, v)) => c.push_json(ft, v)?,
                         None => c.push_null()?,
                     }

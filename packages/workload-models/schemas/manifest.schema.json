@@ -1,6 +1,42 @@
 {
- "$comment": "workload-data-generator.manifest/1.4",
+ "$comment": "workload-data-generator.manifest/1.5",
  "$defs": {
+  "BatchOutput": {
+   "additionalProperties": false,
+   "description": "How Arrow IPC (data_format \"arrow\") or Avro (data_format \"avro\") files were written.",
+   "properties": {
+    "batch_rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Batch Rows"
+    },
+    "compression": {
+     "enum": [
+      "none",
+      "zstd",
+      "lz4",
+      "deflate",
+      "snappy"
+     ],
+     "title": "Compression",
+     "type": "string"
+    }
+   },
+   "required": [
+    "compression",
+    "batch_rows"
+   ],
+   "title": "BatchOutput",
+   "type": "object"
+  },
   "ChunkFile": {
    "additionalProperties": false,
    "properties": {
@@ -295,6 +331,28 @@
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "additionalProperties": false,
  "properties": {
+  "arrow": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/BatchOutput"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
+  },
+  "avro": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/BatchOutput"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
+  },
   "config_fingerprint": {
    "title": "Config Fingerprint",
    "type": "string"
@@ -302,7 +360,9 @@
   "data_format": {
    "enum": [
     "csv",
-    "parquet"
+    "parquet",
+    "arrow",
+    "avro"
    ],
    "title": "Data Format",
    "type": "string"

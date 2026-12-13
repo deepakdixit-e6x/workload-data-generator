@@ -581,8 +581,8 @@ and does not fail verification.
 | --- | --- |
 | Parquet | Configurable compression, row-group size, dictionary, statistics. Primitive for Iceberg and Delta. Implemented: `generate(..., format="parquet")`, see [output-formats.md](output-formats.md). |
 | CSV/TSV | Canonical rendering by default; delimiter, header, null token, quoting configurable. Complex types as JSON. |
-| Avro | Nullability via unions; decimals as logical type; unsigned types widened or rejected per mapping; map keys must be strings. |
-| Arrow | IPC file format; IPC stream optional. |
+| Avro | Nullability via unions; decimals as logical type; unsigned types widened or rejected per mapping; map keys must be strings. Implemented: `format="avro"` (uint64 widened to decimal(20,0), map keys as canonical text), see output-formats.md. |
+| Arrow | IPC file format; IPC stream optional. Implemented: `format="arrow"` (IPC file). |
 | Iceberg | Parquet data files plus Iceberg metadata; type compatibility matrix required. |
 | Delta | Parquet data files plus Delta log; type compatibility matrix required. |
 

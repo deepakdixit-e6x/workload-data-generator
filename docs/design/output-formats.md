@@ -11,7 +11,7 @@ format; the manifest records each table's planned (CSV) bytes and the bytes actu
 
 ## Files
 
-Chunk `k` of a table is `<table>/part-<k:05>.<extension>` (`csv`, `parquet`), with the same
+Chunk `k` of a table is `<table>/part-<k:05>.<extension>` (`csv`, `parquet`, `arrow`, `avro`), with the same
 table-name escaping and the same layout (partition folders, sort order) as CSV. A layout never
 changes values. Sharding and resume work the same way for every format; a resumed run reuses only
 files written with the same format and options.
@@ -85,9 +85,60 @@ error, never written. Others are OPTIONAL.
 beyond its precision) stops the run with the table, column and row; nothing is written for that
 chunk.
 
+## Arrow IPC
+
+`generate(plan, out, format="arrow", compression="none", batch_rows=65_536)`: the Arrow IPC file
+format (Feather v2), one file per chunk, record batches of at most `batch_rows` rows. The Arrow
+types are those Parquet is written from (the table above, before Parquet's own encoding):
+integers keep their width and signedness, `list<T>[n]` is a FixedSizeList, `map<K,V>` a Map with
+typed keys, `uuid` a 16-byte FixedSizeBinary with the `arrow.uuid` extension type, `timestamptz`
+a microsecond timestamp in "UTC". Compression: `none` (default), `zstd` or `lz4` (IPC buffer
+compression; some readers do not support it). The files hold no time, host or path; the same
+plan and options give the same bytes.
+
+## Avro
+
+`generate(plan, out, format="avro", compression="deflate", batch_rows=65_536)`: Avro object
+container files, one per chunk, one block per `batch_rows` rows. Compression (the `avro.codec`):
+`deflate` (default; every Avro reader has it), `snappy`, `zstd` (`zstandard`) or `none` (`null`).
+
+Avro has fewer types; the mapping:
+
+| Plan type | Avro |
+|---|---|
+| `int8` .. `int32`, `uint8`, `uint16` | `int` |
+| `int64`, `uint32` | `long` |
+| `uint64` | `bytes` with logical type `decimal(20, 0)` (Avro's `long` is signed) |
+| `float32` / `float64` | `float` / `double` |
+| `bool` | `boolean` |
+| `decimal(p,s)` | `bytes`, logical type `decimal(p, s)` |
+| `date` | `int`, `date` |
+| `time` | `long`, `time-micros` |
+| `timestamp` | `long`, `local-timestamp-micros` |
+| `timestamptz` | `long`, `timestamp-micros` (UTC) |
+| `uuid` | `string`, `uuid` |
+| `binary` | `bytes` |
+| strings | `string` |
+| `list<T>`, `list<T>[n]` | `array` |
+| `map<K,V>` | `map`: Avro map keys are strings, so keys are their canonical text (`"7"`, `"true"`, `"2020-01-02"`) |
+| `struct<..>` | `record` |
+
+A nullable column, element or field is a union `["null", T]`.
+
+**Names.** Avro names allow only letters, digits and `_`, and cannot start with a digit: every
+other character becomes `_`, and a leading digit gets a `_` before it (`we"ird\name` is
+`we_ird_name`). A table whose columns (or a struct whose fields) would get the same Avro name is
+refused.
+
+**Sync marker.** Avro writers usually pick a file's 16-byte sync marker at random. Here it is the
+first 16 bytes of SHA-256 over (`wdg-avro-sync/1`, the plan seed, the table name, the file's first
+row), each length-prefixed, so the same plan and options give the same bytes.
+
 ## Verification
 
-`verify_data(plan, workload, data_dir)` reads CSV or Parquet output (as `manifest.json` names it)
+`verify_data(plan, workload, data_dir)` reads CSV or Parquet output (Arrow IPC and Avro output is
+refused: DuckDB reads neither without extensions it cannot load offline; the tests read those files
+with pyarrow and fastavro and check every value against the Python reference) (as `manifest.json` names it)
 into DuckDB and runs the same checks on either: rows per table, primary and foreign keys, the rows
 each query returns. The tests check that the Parquet and CSV of one plan load into equal tables and
 give equal query results. Planned bytes are canonical CSV bytes whatever the format; for Parquet

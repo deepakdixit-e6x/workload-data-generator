@@ -16,7 +16,8 @@ from .plan import Int, Model
 
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
-MANIFEST_FORMAT_MINOR = 4  # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet
+# 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro
+MANIFEST_FORMAT_MINOR = 5
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -55,6 +56,13 @@ class ParquetOutput(Model):
     created_by: str  # the files' created_by: engine and version
 
 
+class BatchOutput(Model):
+    """How Arrow IPC (data_format "arrow") or Avro (data_format "avro") files were written."""
+
+    compression: Literal["none", "zstd", "lz4", "deflate", "snappy"]
+    batch_rows: Int  # rows per Arrow record batch or Avro block, at most
+
+
 class Shard(Model):
     """The part of the chunks one process wrote: chunk i of the plan (counting every chunk of every
     table in plan order) belongs to shard i mod count."""
@@ -69,7 +77,7 @@ class GenerationManifest(Model):
     plan_format: str
     config_fingerprint: str
     seed: str
-    data_format: Literal["csv", "parquet"]
+    data_format: Literal["csv", "parquet", "arrow", "avro"]
     # TableOutput.planned_bytes stays in canonical CSV bytes whatever the format (the size target);
     # bytes are what was written in data_format
     tables: list[TableOutput]
@@ -78,6 +86,8 @@ class GenerationManifest(Model):
     # set in a shard's manifest (manifest.shard-<index>-of-<count>.json); merged manifests have none
     shard: Shard | None = None
     parquet: ParquetOutput | None = None  # set when data_format is "parquet"
+    arrow: BatchOutput | None = None  # set when data_format is "arrow"
+    avro: BatchOutput | None = None  # set when data_format is "avro"
 
     @field_validator("manifest_format")
     @classmethod
