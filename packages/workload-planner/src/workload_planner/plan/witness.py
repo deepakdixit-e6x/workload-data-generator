@@ -551,6 +551,12 @@ class WitnessPlanner:
         self._nested_values(qa, st, inside, specs, canon, inst_of, uf, members, cons)
         self._column_comparisons(qa, st, specs, canon, inst_of)
         tables = {canon(i): inst_of[i].table for i in used_insts}
+        # a table the query reads without any condition on it (SELECT a FROM t, a cross join)
+        # still needs a row: any row of the table will do
+        for inst in qa.instances:
+            if not inst.negated and canon(inst.id) not in modes:
+                modes[inst.id] = ("any",)
+                tables[inst.id] = inst.table
         return modes, specs, tables
 
     def _nested_values(self, qa, st, inside: list[Pred], specs, canon, inst_of, uf, members, cons) -> None:
@@ -660,6 +666,8 @@ class WitnessPlanner:
             for i in self._dependency_order(modes):
                 t = tables[i]
                 m = modes[i]
+                if m[0] == "any":
+                    continue  # placed once every other row is (below)
                 row = None
                 if m[0] == "row":
                     row = m[1]
@@ -694,6 +702,15 @@ class WitnessPlanner:
                     row = self._row_with_children(t, row, needs_child[i], m, assigned, qa.id, used[t], st)
                 assigned[(qa.id, i)] = row
                 used[t].add(row)
+
+        # unconstrained tables take a row placed for another reason (the least one), else a free row
+        for qa, _, modes, _, tables in per_query:
+            for i in sorted(modes):
+                if modes[i][0] == "any":
+                    t = tables[i]
+                    row = min(used[t]) if used[t] else free_row(t)
+                    assigned[(qa.id, i)] = row
+                    used[t].add(row)
 
         for qa, st, modes, specs, tables in per_query:
             for i in sorted(modes):

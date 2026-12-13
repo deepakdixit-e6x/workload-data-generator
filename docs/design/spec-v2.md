@@ -475,6 +475,11 @@ along the query's join path.
 - Conflicting witness requirements for the same row are resolved by assigning
   distinct rows; conflicts with declared constraints are reported.
 - Witnesses are ordinary rows; they count toward sizes and statistics.
+- A table the query reads without any condition or join on it (`SELECT a FROM
+  t`, a cross join, a CTE or derived table over it) still gets a witness row:
+  the least row already placed in that table for another reason, else a free
+  row. Every guaranteed query thus has a row in each table it reads, also when
+  only witness rows are loaded.
 - A row whose key components come from a composite parent (a return's item
   and ticket come from the sale it returns, the sale's item from the item) is
   placed through that chain: the joined item row follows the return row, or
