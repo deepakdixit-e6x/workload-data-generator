@@ -176,6 +176,7 @@ fn compression_and_metadata() {
             Compression::Zstd(_) => "ZSTD",
             Compression::Snappy => "SNAPPY",
             Compression::None => "UNCOMPRESSED",
+            _ => unreachable!("not a Parquet compression"),
         };
         assert!(format!("{:?}", col.compression()).starts_with(want));
     }

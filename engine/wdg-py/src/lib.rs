@@ -70,8 +70,8 @@ impl Engine {
     /// temporary file renamed into place, with `layouts`: table -> (partition columns, sort
     /// columns). With `journal`, appends a JSON line per completed chunk to it. Returns one tuple
     /// per file, in the order of `work`.
-    /// `format`: "csv" or "parquet"; Parquet: `compression` "zstd" (at `compression_level`),
-    /// "snappy" or "none", `row_group_rows` rows per row group.
+    /// `format`: "csv", "parquet", "arrow" or "avro"; `compression` (zstd at `compression_level`
+    /// for Parquet), `row_group_rows`: rows per Parquet row group, Arrow batch or Avro block.
     #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None))]
     #[allow(clippy::too_many_arguments)]
     fn generate_chunks(
@@ -167,56 +167,83 @@ impl Engine {
     }
 }
 
-/// The output format named by the Python API's arguments.
+/// Rows per Arrow record batch and per Avro block, unless given.
+const DEFAULT_BATCH_ROWS: usize = 65_536;
+
+/// The output format named by the Python API's arguments: `rows` is rows per Parquet row group,
+/// Arrow record batch or Avro block.
 fn output_format(
     format: &str,
     compression: &str,
     level: Option<i32>,
-    row_group_rows: Option<usize>,
+    rows: Option<usize>,
 ) -> PyResult<wdg_core::Format> {
-    match format {
-        "csv" => Ok(wdg_core::Format::Csv),
-        "parquet" => {
-            let compression = match (compression, level) {
-                ("zstd", l) => {
-                    let l = l.unwrap_or(wdg_core::write::DEFAULT_ZSTD_LEVEL);
-                    if !(1..=22).contains(&l) {
-                        return Err(PyValueError::new_err("zstd level must be 1..22"));
-                    }
-                    wdg_core::Compression::Zstd(l)
-                }
-                ("snappy", None) => wdg_core::Compression::Snappy,
-                ("none", None) => wdg_core::Compression::None,
-                (c, Some(_)) if c == "snappy" || c == "none" => {
-                    return Err(PyValueError::new_err(format!(
-                        "{c} takes no compression level"
-                    )))
-                }
-                (c, _) => {
-                    return Err(PyValueError::new_err(format!(
-                        "unknown compression {c:?}: zstd, snappy or none"
-                    )))
-                }
-            };
-            let row_group_rows = row_group_rows.unwrap_or(wdg_core::write::DEFAULT_ROW_GROUP_ROWS);
-            if row_group_rows == 0 {
-                return Err(PyValueError::new_err("row_group_rows must be positive"));
-            }
-            Ok(wdg_core::Format::Parquet(wdg_core::ParquetOptions {
-                compression,
-                row_group_rows,
-            }))
-        }
-        other => Err(PyValueError::new_err(format!(
-            "unknown format {other:?}: csv or parquet"
-        ))),
+    use wdg_core::Compression as C;
+    let bad = |m: String| Err(PyValueError::new_err(m));
+    if rows == Some(0) {
+        return bad("rows per row group, batch or block must be positive".into());
     }
+    let comp = match (compression, level) {
+        ("zstd", l) => {
+            let l = l.unwrap_or(wdg_core::write::DEFAULT_ZSTD_LEVEL);
+            if !(1..=22).contains(&l) {
+                return bad("zstd level must be 1..22".into());
+            }
+            C::Zstd(l)
+        }
+        (c, Some(_)) => return bad(format!("{c} takes no compression level")),
+        ("snappy", None) => C::Snappy,
+        ("deflate", None) => C::Deflate,
+        ("lz4", None) => C::Lz4,
+        ("none", None) => C::None,
+        (c, None) => return bad(format!("unknown compression {c:?}")),
+    };
+    let allowed: &[&str] = match format {
+        "csv" => return Ok(wdg_core::Format::Csv),
+        "parquet" => &["zstd", "snappy", "none"],
+        "arrow" => &["zstd", "lz4", "none"],
+        "avro" => &["deflate", "snappy", "zstd", "none"],
+        other => {
+            return bad(format!(
+                "unknown format {other:?}: csv, parquet, arrow or avro"
+            ))
+        }
+    };
+    if !allowed.contains(&compression) {
+        return bad(format!(
+            "{format} takes compression {}, not {compression}",
+            allowed.join(", ")
+        ));
+    }
+    if format != "parquet" && level.is_some() {
+        return bad(format!("{format} takes no compression level"));
+    }
+    Ok(match format {
+        "parquet" => wdg_core::Format::Parquet(wdg_core::ParquetOptions {
+            compression: comp,
+            row_group_rows: rows.unwrap_or(wdg_core::write::DEFAULT_ROW_GROUP_ROWS),
+        }),
+        "arrow" => wdg_core::Format::Arrow(wdg_core::TypedOptions {
+            compression: comp,
+            rows: rows.unwrap_or(DEFAULT_BATCH_ROWS),
+        }),
+        _ => wdg_core::Format::Avro(wdg_core::TypedOptions {
+            compression: comp,
+            rows: rows.unwrap_or(DEFAULT_BATCH_ROWS),
+        }),
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (table, chunk, format="csv"))]
 fn chunk_file(table: &str, chunk: u64, format: &str) -> PyResult<String> {
-    let f = output_format(format, "zstd", None, None)?;
+    let c = if format == "avro" { "deflate" } else { "none" };
+    let f = output_format(
+        format,
+        if format == "parquet" { "zstd" } else { c },
+        None,
+        None,
+    )?;
     Ok(wdg_core::write::chunk_file_as(table, chunk, f))
 }
 
@@ -231,5 +258,6 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "DEFAULT_ROW_GROUP_ROWS",
         wdg_core::write::DEFAULT_ROW_GROUP_ROWS,
     )?;
+    m.add("DEFAULT_BATCH_ROWS", DEFAULT_BATCH_ROWS)?;
     Ok(())
 }

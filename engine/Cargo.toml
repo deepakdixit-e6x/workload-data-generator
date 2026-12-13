@@ -17,6 +17,9 @@ itoa = "1"
 arrow-array = "60"
 arrow-buffer = "60"
 arrow-schema = { version = "60", features = ["canonical_extension_types"] }
+# Arrow IPC files and Avro object container files (D4)
+arrow-ipc = { version = "60", features = ["zstd", "lz4"] }
+arrow-avro = { version = "60", default-features = false, features = ["deflate", "snappy", "zstd", "canonical_extension_types"] }
 parquet = { version = "60", default-features = false, features = ["arrow", "zstd", "snap", "arrow_canonical_extension_types"] }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
 

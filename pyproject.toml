@@ -16,6 +16,9 @@ dev = [
     "workload-extractor[duckdb]",
     "workload-planner[verify]",
     "workload-engine",
+    # test-only readers that check Arrow IPC and Avro output independently of the engine's writers
+    "pyarrow>=18",
+    "fastavro>=1.9",
 ]
 
 [tool.pytest.ini_options]

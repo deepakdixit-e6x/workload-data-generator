@@ -25,13 +25,23 @@ use crate::render::push_csv;
 
 const FLUSH_BYTES: usize = 1 << 20;
 
-/// Compression of Parquet pages.
+/// Compression of Parquet pages, Arrow IPC buffers or Avro blocks (each format takes some).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compression {
-    /// zstd at a level (1..=22)
+    /// zstd at a level (1..=22; Parquet only, Arrow and Avro use their library's fixed level)
     Zstd(i32),
     Snappy,
+    Deflate,
+    Lz4,
     None,
+}
+
+/// Options of Arrow IPC and Avro files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypedOptions {
+    pub compression: Compression,
+    /// rows per record batch (Arrow) or block (Avro)
+    pub rows: usize,
 }
 
 /// Options of Parquet files.
@@ -60,6 +70,10 @@ pub enum Format {
     #[default]
     Csv,
     Parquet(ParquetOptions),
+    /// Arrow IPC file format (Feather v2)
+    Arrow(TypedOptions),
+    /// Avro object container file
+    Avro(TypedOptions),
 }
 
 impl Format {
@@ -67,6 +81,8 @@ impl Format {
         match self {
             Format::Csv => "csv",
             Format::Parquet(_) => "parquet",
+            Format::Arrow(_) => "arrow",
+            Format::Avro(_) => "avro",
         }
     }
 }
@@ -88,6 +104,7 @@ fn parquet_properties(o: &ParquetOptions) -> Result<WriterProperties, String> {
         }
         Compression::Snappy => PqCompression::SNAPPY,
         Compression::None => PqCompression::UNCOMPRESSED,
+        c => return Err(format!("Parquet does not take {c:?} compression")),
     };
     Ok(WriterProperties::builder()
         .set_writer_version(WriterVersion::PARQUET_1_0)
@@ -257,6 +274,23 @@ where
     Ok(written)
 }
 
+/// Writes rows (in this order) and columns of table t as one typed file (Parquet, Arrow, Avro).
+fn write_typed<W: Write + Send>(
+    plan: &Plan,
+    t: usize,
+    rows: &[u64],
+    cols: &[usize],
+    fmt: Format,
+    w: W,
+) -> Result<(), String> {
+    match fmt {
+        Format::Parquet(o) => write_parquet(plan, t, rows, cols, &o, w),
+        Format::Arrow(o) => crate::typed_out::write_arrow(plan, t, rows, cols, &o, w),
+        Format::Avro(o) => crate::typed_out::write_avro(plan, t, rows, cols, &o, w),
+        Format::Csv => unreachable!("CSV is written as text"),
+    }
+}
+
 /// Writes rows (in this order) and columns of table t as one Parquet file to `w`.
 fn write_parquet<W: Write + Send>(
     plan: &Plan,
@@ -313,10 +347,12 @@ fn write_chunk(
                             .map_err(|e| e.to_string())
                     })?
                 }
-                Format::Parquet(o) => {
+                typed => {
                     let rows: Vec<u64> = (start..end.min(tab.rows)).collect();
                     let cols: Vec<usize> = (0..tab.columns.len()).collect();
-                    write_file(out, &rel, |hw| write_parquet(plan, t, &rows, &cols, &o, hw))?
+                    write_file(out, &rel, |hw| {
+                        write_typed(plan, t, &rows, &cols, typed, hw)
+                    })?
                 }
             };
             return Ok(vec![file(rel, Vec::new(), w)]);
@@ -386,9 +422,9 @@ fn write_chunk(
             format!("{d}/part-{k:05}.{}", fmt.extension())
         };
         let group = &rows[i..j];
-        let w = if let Format::Parquet(o) = fmt {
+        let w = if fmt != Format::Csv {
             let rs: Vec<u64> = group.iter().map(|g| g.2).collect();
-            write_file(out, &rel, |hw| write_parquet(plan, t, &rs, &cols, &o, hw))?
+            write_file(out, &rel, |hw| write_typed(plan, t, &rs, &cols, fmt, hw))?
         } else {
             write_file(out, &rel, |sink| {
                 let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));

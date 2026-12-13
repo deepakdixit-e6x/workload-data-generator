@@ -1,7 +1,7 @@
 # workload-engine
 
 Generates the data of a `plan.json` (from workload-planner): chunk files on local disk, in
-canonical CSV or Parquet. The generator is Rust (`engine/`), exposed to Python through PyO3; there is no command line.
+canonical CSV, Parquet, Arrow IPC or Avro. The generator is Rust (`engine/`), exposed to Python through PyO3; there is no command line.
 
 ```python
 from workload_planner import Workload, plan
@@ -47,6 +47,12 @@ generate(p, "out/tpch_1gb_pq", format="parquet")  # same values, typed; zstd lev
   The manifest records the format and options (`data_format`, `parquet`); `planned_bytes` stay in
   canonical CSV bytes (the size target), `bytes` are what was written. Lists, maps and structs
   are native nested Parquet columns.
+- `generate(..., format="arrow", compression="none", batch_rows=65_536)` writes Arrow IPC files
+  (Feather v2, `.arrow`; compression `none`, `zstd` or `lz4`); `format="avro"` writes Avro
+  object container files (`.avro`; compression `deflate` (default), `snappy`, `zstd` or `none`).
+  Same values, byte-identical for any thread count. Avro type mapping (uint64 as decimal(20,0),
+  map keys as text, names limited to letters, digits and `_`) and its fixed sync markers:
+  `docs/design/output-formats.md`. `verify_data` reads CSV and Parquet only.
 - `plan` is a `PlanResult`, a `workload_models.plan.Plan`, plan.json as a dict, or a plan.json path.
   Plans of another major format are refused.
 - Values are defined by `docs/design/generator-semantics.md` and are byte-identical to the Python

@@ -330,9 +330,34 @@ pub fn batch(
     schema: &SchemaRef,
 ) -> Result<RecordBatch, String> {
     let tab = &plan.tables[t];
+    let types: Vec<DType> = cols.iter().map(|&c| tab.columns[c].dtype.clone()).collect();
+    batch_as(plan, t, rows, cols, &types, schema)
+}
+
+/// Schema of the given columns of a table with the given types (a format's own mapping).
+pub fn schema_as(cols: &[&Column], types: &[DType]) -> SchemaRef {
+    Arc::new(Schema::new(
+        cols.iter()
+            .zip(types)
+            .map(|(c, t)| field(&c.name, t, c.nullable))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// A record batch of the given rows and columns of table t, each column built as `types` says.
+pub fn batch_as(
+    plan: &Plan,
+    t: usize,
+    rows: &[u64],
+    cols: &[usize],
+    types: &[DType],
+    schema: &SchemaRef,
+) -> Result<RecordBatch, String> {
+    let tab = &plan.tables[t];
     let mut builders: Vec<ColumnBuilder> = cols
         .iter()
-        .map(|&c| ColumnBuilder::new(&tab.columns[c].dtype, tab.columns[c].nullable, rows.len()))
+        .zip(types)
+        .map(|(&c, ty)| ColumnBuilder::new(ty, tab.columns[c].nullable, rows.len()))
         .collect();
     for &r in rows {
         let w = if tab.witness.is_empty() {

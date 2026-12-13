@@ -135,6 +135,8 @@ def verify_data(
 
     manifest = load_manifest((data_dir / "manifest.json").read_text())
     fmt = manifest.data_format
+    if fmt not in ("csv", "parquet"):
+        raise DataError(f"{data_dir} holds {fmt} files; verify_data reads CSV and Parquet output")
     plan_sha = hashlib.sha256(dump_plan(Plan.model_validate(plan)).encode()).hexdigest()
     if manifest.plan_sha256 is not None and manifest.plan_sha256 != plan_sha:
         raise DataError(f"{data_dir} was generated from another plan (plan SHA-256 differs)")
