@@ -13,6 +13,7 @@ rayon.workspace = true
 itoa.workspace = true
 arrow-array.workspace = true
 arrow-buffer.workspace = true
+arrow-data.workspace = true
 arrow-schema.workspace = true
 parquet.workspace = true
 arrow-ipc.workspace = true

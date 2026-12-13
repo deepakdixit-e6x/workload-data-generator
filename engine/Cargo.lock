@@ -2270,6 +2270,7 @@ dependencies = [
  "arrow-array",
  "arrow-avro",
  "arrow-buffer",
+ "arrow-data",
  "arrow-ipc",
  "arrow-schema",
  "futures",

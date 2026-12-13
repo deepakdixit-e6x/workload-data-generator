@@ -263,3 +263,18 @@ def test_errors_carry_no_secrets(emulators, monkeypatch):
     with pytest.raises(OSError) as e:
         generate(_plan("small_plan.json"), _url(emulators, "s3", "denied"))
     assert SECRET not in str(e.value) and "Signature=" not in str(e.value)
+
+
+@pytest.mark.engine
+@live
+@pytest.mark.parametrize("kind", STORES)
+def test_iceberg_tables_in_object_stores(emulators, kind):
+    plan = _plan("tpch_2mb.json")
+    url = _url(emulators, kind, "ice")
+    m = generate(plan, url, format="parquet", table_format="iceberg")
+    store = _engine.ObjectStore(url)
+    meta = json.loads(store.get("nation/metadata/v1.metadata.json"))
+    assert meta["location"] == f"{url}/nation" and store.get("nation/metadata/version-hint.text") == b"1"
+    snap = meta["snapshots"][0]["manifest-list"]
+    assert snap.startswith(f"{url}/nation/metadata/") and store.head(snap[len(url) + 1 :]) is not None
+    assert m.table_format == "iceberg"

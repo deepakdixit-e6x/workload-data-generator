@@ -68,6 +68,147 @@ pub fn field(name: &str, t: &DType, nullable: bool) -> Field {
     }
 }
 
+/// A column's type in Parquet files for a table format.
+pub fn flavor_type(flavor: crate::write::Flavor, t: &DType) -> DType {
+    use crate::write::Flavor;
+    if flavor == Flavor::Plain {
+        return t.clone();
+    }
+    match t {
+        DType::Int { bits, signed } => match (bits, signed) {
+            (64, false) => DType::Decimal {
+                precision: 20,
+                scale: 0,
+            },
+            (64, true) | (32, false) => DType::Int {
+                bits: 64,
+                signed: true,
+            },
+            _ => DType::Int {
+                bits: 32,
+                signed: true,
+            },
+        },
+        DType::List { element, size } => DType::List {
+            element: Box::new(flavor_type(flavor, element)),
+            size: *size,
+        },
+        DType::Map { key, value } => DType::Map {
+            key: Box::new(flavor_type(flavor, key)),
+            value: Box::new(flavor_type(flavor, value)),
+        },
+        DType::Struct(fs) => DType::Struct(
+            fs.iter()
+                .map(|(n, ft)| (n.clone(), flavor_type(flavor, ft)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The schema with Iceberg field ids ("PARQUET:field_id"): column i of the table gets i + 1; nested
+/// fields get ids from n + 1 on (n columns), column by column, depth first: a list's element; a
+/// map's key, then value; all fields of a struct before their children (as workload_engine.tables
+/// assigns them in the table metadata). `cols` are the table columns the schema holds.
+pub fn with_field_ids(all: &[Column], cols: &[usize], schema: &SchemaRef) -> SchemaRef {
+    let mut next = all.len() as i32 + 1;
+    let mut fields: Vec<Option<Field>> = vec![None; all.len()];
+    for (i, c) in all.iter().enumerate() {
+        let id = i as i32 + 1;
+        match cols.iter().position(|&k| k == i) {
+            Some(pos) => fields[i] = Some(ids(schema.field(pos), &c.dtype, id, &mut next)),
+            None => {
+                let f = field(&c.name, &c.dtype, true);
+                ids(&f, &c.dtype, id, &mut next); // advances `next` as the column would
+            }
+        }
+    }
+    Arc::new(Schema::new(
+        cols.iter()
+            .map(|&k| fields[k].clone().expect("column in schema"))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// The batch under `schema`: the same arrays, their (nested) field metadata taken from the schema.
+pub fn relabel(b: &RecordBatch, schema: &SchemaRef) -> Result<RecordBatch, String> {
+    let cols: Vec<ArrayRef> = b
+        .columns()
+        .iter()
+        .zip(schema.fields())
+        .map(|(a, f)| relabel_data(a.to_data(), f.data_type()).map(arrow_array::make_array))
+        .collect::<Result<_, _>>()?;
+    RecordBatch::try_new(schema.clone(), cols).map_err(|e| e.to_string())
+}
+
+fn relabel_data(d: arrow_data::ArrayData, t: &DataType) -> Result<arrow_data::ArrayData, String> {
+    let child_types: Vec<DataType> = match t {
+        DataType::List(f) | DataType::FixedSizeList(f, _) | DataType::Map(f, _) => {
+            vec![f.data_type().clone()]
+        }
+        DataType::Struct(fs) => fs.iter().map(|f| f.data_type().clone()).collect(),
+        _ => Vec::new(),
+    };
+    if child_types.is_empty() {
+        return Ok(d);
+    }
+    let children = d
+        .child_data()
+        .iter()
+        .zip(&child_types)
+        .map(|(c, ct)| relabel_data(c.clone(), ct))
+        .collect::<Result<Vec<_>, _>>()?;
+    d.into_builder()
+        .data_type(t.clone())
+        .child_data(children)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn ids(f: &Field, t: &DType, id: i32, next: &mut i32) -> Field {
+    let dt = match (f.data_type(), t) {
+        (DataType::List(e), DType::List { element, .. }) => {
+            let eid = *next;
+            *next += 1;
+            DataType::List(Arc::new(ids(e, element, eid, next)))
+        }
+        (DataType::FixedSizeList(e, n), DType::List { element, .. }) => {
+            let eid = *next;
+            *next += 1;
+            DataType::FixedSizeList(Arc::new(ids(e, element, eid, next)), *n)
+        }
+        (DataType::Map(entries, sorted), DType::Map { key, value }) => {
+            let (kid, vid) = (*next, *next + 1);
+            *next += 2;
+            let DataType::Struct(kv) = entries.data_type() else {
+                unreachable!("map entries are a struct")
+            };
+            let k = ids(&kv[0], key, kid, next);
+            let v = ids(&kv[1], value, vid, next);
+            let e = entries
+                .as_ref()
+                .clone()
+                .with_data_type(DataType::Struct(vec![k, v].into()));
+            DataType::Map(Arc::new(e), *sorted)
+        }
+        (DataType::Struct(fs), DType::Struct(defs)) => {
+            let base = *next;
+            *next += defs.len() as i32;
+            let new: Vec<Field> = fs
+                .iter()
+                .zip(defs)
+                .enumerate()
+                .map(|(i, (ff, (_, dt)))| ids(ff, dt, base + i as i32, next))
+                .collect();
+            DataType::Struct(new.into())
+        }
+        (d, _) => d.clone(),
+    };
+    let mut md = f.metadata().clone();
+    md.insert("PARQUET:field_id", id.to_string());
+    f.clone().with_data_type(dt).with_metadata(md)
+}
+
 /// Schema of the given columns of a table, in that order.
 pub fn schema(cols: &[&Column]) -> SchemaRef {
     Arc::new(Schema::new(

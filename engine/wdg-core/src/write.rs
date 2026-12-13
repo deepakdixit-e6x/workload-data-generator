@@ -54,6 +54,18 @@ pub struct ParquetOptions {
     pub compression: Compression,
     /// rows per row group (a chunk with more rows gets several row groups)
     pub row_group_rows: usize,
+    /// the table format the files are for: its type mapping (and Iceberg's field ids)
+    pub flavor: Flavor,
+}
+
+/// Table format of Parquet output (docs/design/table-formats.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Flavor {
+    /// plain Parquet: the plan's types as they are
+    #[default]
+    Plain,
+    /// Iceberg data files: Iceberg types (int, long, decimal(20,0) for uint64) and field ids
+    Iceberg,
 }
 
 pub const DEFAULT_ZSTD_LEVEL: i32 = 3;
@@ -64,6 +76,7 @@ impl Default for ParquetOptions {
         ParquetOptions {
             compression: Compression::Zstd(DEFAULT_ZSTD_LEVEL),
             row_group_rows: DEFAULT_ROW_GROUP_ROWS,
+            flavor: Flavor::Plain,
         }
     }
 }
@@ -157,6 +170,8 @@ pub struct FileResult {
     pub path: String,
     pub bytes: u64,
     pub sha256: String,
+    /// rows in the file
+    pub rows: u64,
     /// (column, canonical text or None for Hive's default partition) of a partitioned file
     pub partition: Vec<(String, Option<String>)>,
 }
@@ -306,11 +321,22 @@ fn write_parquet<W: Write + Send>(
 ) -> Result<(), String> {
     let tab = &plan.tables[t];
     let cs: Vec<_> = cols.iter().map(|&c| &tab.columns[c]).collect();
-    let schema = columnar::schema(&cs);
+    let types: Vec<_> = cs
+        .iter()
+        .map(|c| columnar::flavor_type(o.flavor, &c.dtype))
+        .collect();
+    let mut schema = columnar::schema_as(&cs, &types);
+    let plain = schema.clone();
+    if o.flavor == Flavor::Iceberg {
+        schema = columnar::with_field_ids(&tab.columns, cols, &schema);
+    }
     let mut pw = ArrowWriter::try_new(w, schema.clone(), Some(parquet_properties(o)?))
         .map_err(|e| e.to_string())?;
     for part in rows.chunks(o.row_group_rows.max(1)) {
-        let b = columnar::batch(plan, t, part, cols, &schema)?;
+        let mut b = columnar::batch_as(plan, t, part, cols, &types, &plain)?;
+        if o.flavor == Flavor::Iceberg {
+            b = columnar::relabel(&b, &schema)?;
+        }
         pw.write(&b).map_err(|e| e.to_string())?;
         pw.flush().map_err(|e| e.to_string())?;
     }
@@ -329,15 +355,18 @@ fn write_chunk(
     let tab = &plan.tables[t];
     let (start, end) = tab.chunk_range(k);
     let file =
-        |rel: String, partition: Vec<(String, Option<String>)>, (bytes, sha256)| FileResult {
-            table: tab.name.clone(),
-            chunk: k,
-            start,
-            end,
-            path: rel,
-            bytes,
-            sha256,
-            partition,
+        |rel: String, partition: Vec<(String, Option<String>)>, rows: u64, (bytes, sha256)| {
+            FileResult {
+                table: tab.name.clone(),
+                chunk: k,
+                start,
+                end,
+                path: rel,
+                bytes,
+                sha256,
+                rows,
+                partition,
+            }
         };
     let layout = match layout {
         Some(l) if !(l.partition.is_empty() && l.sort.is_empty()) => l,
@@ -359,7 +388,7 @@ fn write_chunk(
                     })?
                 }
             };
-            return Ok(vec![file(rel, Vec::new(), w)]);
+            return Ok(vec![file(rel, Vec::new(), end.min(tab.rows) - start, w)]);
         }
     };
     let names: Vec<&str> = layout
@@ -407,8 +436,10 @@ fn write_chunk(
             }
         }
     }
+    // Iceberg data files keep their partition columns (readers need every required field)
+    let keep_all = matches!(fmt, Format::Parquet(o) if o.flavor == Flavor::Iceberg);
     let cols: Vec<usize> = (0..tab.columns.len())
-        .filter(|c| !layout.partition.contains(c))
+        .filter(|c| keep_all || !layout.partition.contains(c))
         .collect();
     let mut results = Vec::new();
     let mut i = 0;
@@ -463,7 +494,7 @@ fn write_chunk(
             .map(|n| n.to_string())
             .zip(group[0].3.iter().cloned())
             .collect();
-        results.push(file(rel, part, w));
+        results.push(file(rel, part, (j - i) as u64, w));
         i = j;
     }
     Ok(results)
@@ -474,7 +505,7 @@ fn journal_line(files: &[FileResult], table: &str, chunk: u64, start: u64, end: 
     let fs: Vec<serde_json::Value> = files
         .iter()
         .map(|f| {
-            let mut v = serde_json::json!({"path": f.path, "bytes": f.bytes, "sha256": f.sha256});
+            let mut v = serde_json::json!({"path": f.path, "bytes": f.bytes, "sha256": f.sha256, "rows": f.rows});
             if !f.partition.is_empty() {
                 v["partition"] = serde_json::Value::Array(
                     f.partition

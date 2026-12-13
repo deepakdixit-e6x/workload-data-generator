@@ -17,8 +17,8 @@ from .plan import Int, Model
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
 # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro;
-# 1.6: location
-MANIFEST_FORMAT_MINOR = 6
+# 1.6: location; 1.7: table_format, rows
+MANIFEST_FORMAT_MINOR = 7
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -36,6 +36,7 @@ class ChunkFile(Model):
     # partitioned tables: the file's value of each partition column (canonical text; None for the
     # default partition, which holds nulls and empty strings); those columns are not in the file
     partition: dict[str, str | None] | None = None
+    rows: Int | None = None  # rows in the file (set for table formats, whose metadata needs them)
 
 
 class TableOutput(Model):
@@ -91,6 +92,8 @@ class GenerationManifest(Model):
     avro: BatchOutput | None = None  # set when data_format is "avro"
     # object-store output: the folder's URL without credentials, query or fragment; None on local disk
     location: str | None = None
+    # Parquet output that is also an Iceberg or Delta table (docs/design/table-formats.md)
+    table_format: Literal["iceberg", "delta"] | None = None
 
     @field_validator("manifest_format")
     @classmethod

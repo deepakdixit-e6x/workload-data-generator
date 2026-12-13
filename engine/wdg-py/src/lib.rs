@@ -82,6 +82,7 @@ type FileTuple = (
     u64,
     String,
     Vec<(String, Option<String>)>,
+    u64,
 );
 
 #[pymethods]
@@ -118,6 +119,7 @@ impl Engine {
                     f.bytes,
                     f.sha256,
                     f.partition,
+                    f.rows,
                 )
             })
             .collect())
@@ -131,7 +133,7 @@ impl Engine {
     /// chunk).
     /// `format`: "csv", "parquet", "arrow" or "avro"; `compression` (zstd at `compression_level`
     /// for Parquet), `row_group_rows`: rows per Parquet row group, Arrow batch or Avro block.
-    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None, store=None))]
+    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None, store=None, table_format=None))]
     #[allow(clippy::too_many_arguments)]
     fn generate_chunks(
         &self,
@@ -146,8 +148,22 @@ impl Engine {
         compression_level: Option<i32>,
         row_group_rows: Option<usize>,
         store: Option<PyRef<'_, ObjectStore>>,
+        table_format: Option<&str>,
     ) -> PyResult<Vec<FileTuple>> {
-        let fmt = output_format(format, compression, compression_level, row_group_rows)?;
+        let mut fmt = output_format(format, compression, compression_level, row_group_rows)?;
+        if let Some(tf) = table_format {
+            let wdg_core::Format::Parquet(o) = &mut fmt else {
+                return Err(PyValueError::new_err("table formats take Parquet files"));
+            };
+            o.flavor = match tf {
+                "iceberg" => wdg_core::Flavor::Iceberg,
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "unknown table format {other:?}"
+                    )))
+                }
+            };
+        }
         let mut by_index = HashMap::new();
         for (table, (partition, sort)) in layouts.unwrap_or_default() {
             let t = self
@@ -198,6 +214,7 @@ impl Engine {
                     f.bytes,
                     f.sha256,
                     f.partition,
+                    f.rows,
                 )
             })
             .collect())
@@ -284,6 +301,7 @@ fn output_format(
         "parquet" => wdg_core::Format::Parquet(wdg_core::ParquetOptions {
             compression: comp,
             row_group_rows: rows.unwrap_or(wdg_core::write::DEFAULT_ROW_GROUP_ROWS),
+            flavor: wdg_core::Flavor::Plain,
         }),
         "arrow" => wdg_core::Format::Arrow(wdg_core::TypedOptions {
             compression: comp,
