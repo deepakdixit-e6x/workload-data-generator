@@ -126,8 +126,9 @@ Publishing is not set up: no wheel is uploaded anywhere.
 once written (multipart above `part_size`, default 16 MiB), writes the manifest last, and records
 the URL without credentials as `location`. Credentials come from the environment only.
 `resume=True` skips objects whose size and recorded SHA-256 match; shards and `merge_shards` work
-across processes. `download(url, local_dir)` copies the output back (checking hashes) for
-`verify_data`. Details: `docs/design/sinks.md`.
+across processes. `download(url, local_dir)` copies the output back (checking hashes), table
+metadata and catalog file included, for `verify_data`; `relocate_tables(plan, local_dir)` then
+points a copied Iceberg warehouse at its new folder for Iceberg readers. Details: `docs/design/sinks.md`.
 
 ## Table formats
 

@@ -85,7 +85,9 @@ def test_metadata(tmp_path):
     m2 = generate(plan, tmp_path / "again", format="parquet", table_format="iceberg", layout=TPCH_LAYOUT)
     again = json.loads((tmp_path / "again/default/nation/metadata/v1.metadata.json").read_text())
     assert (again["current-snapshot-id"], again["table-uuid"]) == (meta["current-snapshot-id"], meta["table-uuid"])
-    assert m2.model_copy(update={"location": None}) == m
+    # Iceberg metadata holds absolute paths: the same files, but their hashes follow the folder
+    assert [f.path for f in m2.metadata_files] == [f.path for f in m.metadata_files]
+    assert m2.model_copy(update={"metadata_files": None}) == m.model_copy(update={"metadata_files": None})
     # field ids in the data files are the schema's
     schema = pq.read_schema(next((tmp_path / "default/customer").rglob("*.parquet")))
     cust = json.loads((tmp_path / "default/customer/metadata/v1.metadata.json").read_text())["schemas"][0]["fields"]
@@ -137,7 +139,9 @@ def test_shards_and_resume(tmp_path):
     for k in range(2):
         generate(plan, tmp_path / "sh", format="parquet", table_format="iceberg", shard=(k, 2))
     assert not (tmp_path / "sh/default/nation/metadata").exists()  # written by merge_shards
-    assert merge_shards(plan, tmp_path / "sh", 2) == one
+    merged = merge_shards(plan, tmp_path / "sh", 2)  # metadata hashes follow the folder (absolute paths)
+    assert merged.model_copy(update={"metadata_files": None}) == one.model_copy(update={"metadata_files": None})
+    assert [f.path for f in merged.metadata_files] == [f.path for f in one.metadata_files]
     assert (tmp_path / "sh/default/nation/metadata/v1.metadata.json").is_file()
     assert generate(plan, tmp_path / "one", format="parquet", table_format="iceberg", resume=True) == one
     plain = generate(plan, tmp_path / "one", format="parquet", resume=True)  # other options: all written again

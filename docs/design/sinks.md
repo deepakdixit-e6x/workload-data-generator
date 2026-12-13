@@ -60,8 +60,15 @@ of every URL removed (where SAS tokens and presigned signatures live).
 ## Verification
 
 `verify_data` reads local folders. For object-store output, copy it first:
-`workload_engine.download(url, local_dir)` fetches the manifest and every file it lists and checks
-each file's size and SHA-256. (Reading in place through DuckDB's httpfs/azure extensions was not
+`workload_engine.download(url, local_dir)` fetches the manifest and every file it lists (data
+files, and for Iceberg and Delta output the `metadata_files`: table metadata, manifest lists and
+manifests, `catalog.db`, Delta logs) and checks each file's size and SHA-256. Files are copied
+unchanged, so the copy's Iceberg metadata and catalog still point at the URL; `verify_data` reads
+the copy through the manifest and does not need them. To read the copy with an Iceberg reader,
+call `relocate_tables(plan, local_dir)`: it writes the table metadata and catalog for the local
+folder (what generating there would write) and updates its manifest; data files are not touched.
+Delta logs hold relative paths and come out unchanged. A manifest with a table format but no
+`metadata_files` (written before manifest format 1.10) is refused by `download`. (Reading in place through DuckDB's httpfs/azure extensions was not
 chosen: the azure extension is not available offline, and emulator endpoints need per-store
 settings.)
 
@@ -72,6 +79,7 @@ Azurite in Docker when `WDG_TEST_OBJECT_STORES=docker`; the fixture starts its o
 free ports and removes them. The GCS emulator must accept XML API uploads: the
 `tustvold/fake-gcs-server` fork (on arm64, build it from its `support-xml-api` branch and pass
 `WDG_TEST_GCS_IMAGE`). It has no multipart uploads, so multipart is tested on S3 and Azure only.
+`WDG_TEST_GCS_IMAGE=none` starts no GCS emulator; the gs:// cases skip.
 
 Later: a REST/Glue catalog, server-side encryption options, and writing straight from memory
 without staging.

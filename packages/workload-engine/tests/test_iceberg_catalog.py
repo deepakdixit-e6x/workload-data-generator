@@ -141,7 +141,9 @@ def test_shards_write_the_catalog_when_merged(tmp_path):
     for k in range(2):
         generate(plan, tmp_path / "sh", format="parquet", table_format="iceberg", catalog_name="lake", shard=(k, 2))
     assert not (tmp_path / "sh/catalog.db").exists()  # written by merge_shards
-    assert merge_shards(plan, tmp_path / "sh", 2) == one
+    merged = merge_shards(plan, tmp_path / "sh", 2)  # metadata hashes follow the folder (absolute paths)
+    assert merged.model_copy(update={"metadata_files": None}) == one.model_copy(update={"metadata_files": None})
+    assert [f.path for f in merged.metadata_files] == [f.path for f in one.metadata_files]
 
     def rows(root):
         base = root.resolve().as_uri()

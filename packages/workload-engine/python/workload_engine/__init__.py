@@ -31,6 +31,7 @@ from workload_models.manifest import (
     GenerationManifest,
     IcebergCatalog,
     IcebergTable,
+    MetadataFile,
     ParquetOutput,
     Shard,
     TableOutput,
@@ -54,6 +55,7 @@ __all__ = [
     "load_plan_text",
     "manifest_name",
     "merge_shards",
+    "relocate_tables",
     "shard_chunks",
 ]
 
@@ -632,7 +634,7 @@ def generate(
     _check_folder_case(files)
     manifest = _manifest(p, text, files, layouts, sh, pq, out.location, tf, refs, cat)
     if tf is not None and sh is None:
-        _write_table_metadata(out, p, manifest)
+        manifest = manifest.model_copy(update={"metadata_files": _write_table_metadata(out, p, manifest)})
     out.write_text(manifest_name(sh), dump_manifest(manifest))  # the run is done once this is written
     if isinstance(out, _Remote):
         out.clear_journal(sh)
@@ -689,7 +691,7 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
     cat = output[0].iceberg_catalog
     manifest = _manifest(p, text, files, layouts, None, _manifest_output(output[0]), out.location, tf, refs, cat)
     if tf is not None:
-        _write_table_metadata(out, p, manifest)
+        manifest = manifest.model_copy(update={"metadata_files": _write_table_metadata(out, p, manifest)})
     out.write_text(MANIFEST_FILE, dump_manifest(manifest))
     return manifest
 
@@ -733,20 +735,53 @@ def _iceberg(
     return refs, cat
 
 
-def _write_table_metadata(out: _Local | _Remote, p: Plan, m: GenerationManifest) -> None:
+def _write_table_metadata(out: _Local | _Remote, p: Plan, m: GenerationManifest) -> list[MetadataFile]:
+    """Write the table-format files of m (table metadata, then the catalog file) and return them
+    for the manifest, sorted by path."""
     base = out.location if out.location is not None else out.root.resolve().as_uri()
-    for name, data in tables.table_files(m.table_format, p, m, base, ENGINE_VERSION).items():
+    written = dict(tables.table_files(m.table_format, p, m, base, ENGINE_VERSION))
+    for name, data in written.items():
         out.write_bytes(name, data)
     c = m.iceberg_catalog
     if c is not None:  # after the tables: the catalog points at their metadata
         refs = {t.name: t.iceberg for t in m.tables if t.iceberg is not None}
-        out.write_bytes(c.file, catalog.catalog_db(c.name, base, refs, tables.ICEBERG_METADATA))
+        written[c.file] = catalog.catalog_db(c.name, base, refs, tables.ICEBERG_METADATA)
+        out.write_bytes(c.file, written[c.file])
+    return [
+        MetadataFile(path=n, bytes=len(d), sha256=hashlib.sha256(d).hexdigest()) for n, d in sorted(written.items())
+    ]
+
+
+def relocate_tables(plan: Any, local_dir: str | os.PathLike) -> GenerationManifest:
+    """Rewrite the table-format files of Iceberg or Delta output that was copied to local_dir (for
+    example by download) so they point at local_dir, and update its manifest.json; returns the new
+    manifest. Iceberg metadata and the catalog file hold absolute paths, so a copy keeps reading the
+    original location until it is relocated (Delta logs are relative and come out unchanged). Data
+    files are not touched. `plan` must be the plan the output was generated from."""
+    if is_object_url(local_dir):
+        raise ValueError("relocate_tables takes a local folder; generate into the final location instead")
+    p, text = load_plan_text(plan)
+    out = _Local(local_dir)
+    mtext = out.read_text(MANIFEST_FILE)
+    if mtext is None:
+        raise ValueError(f"{local_dir} has no {MANIFEST_FILE}")
+    m = load_manifest(mtext)
+    if m.table_format is None:
+        raise ValueError(f"{local_dir} holds no Iceberg or Delta tables")
+    if m.plan_sha256 != hashlib.sha256(text.encode()).hexdigest():
+        raise ValueError(f"{local_dir} was generated from another plan")
+    m = m.model_copy(update={"location": None, "metadata_files": None})
+    m = m.model_copy(update={"metadata_files": _write_table_metadata(out, p, m)})
+    out.write_text(MANIFEST_FILE, dump_manifest(m))
+    return m
 
 
 def download(url: str, local_dir: str | os.PathLike, threads: int = 8) -> GenerationManifest:
-    """Copy generated output from an object store (its manifest.json and every file it lists) to a
-    local folder, checking each file's size and SHA-256; returns the manifest. Use it before
-    workload_planner.verify_data, which reads local folders."""
+    """Copy generated output from an object store (its manifest.json, every data file and every
+    table-format file it lists: Iceberg metadata and catalog file, Delta logs) to a local folder,
+    checking each file's size and SHA-256; returns the manifest. Files are copied unchanged, so
+    Iceberg metadata in the copy still points at `url`: workload_planner.verify_data reads the copy
+    through the manifest, and relocate_tables makes Iceberg readers use the copy."""
     if not is_object_url(url):
         raise ValueError("download takes an object-store URL (s3://, gs://, az://, abfs[s]://)")
     src = _Remote(url)
@@ -754,9 +789,14 @@ def download(url: str, local_dir: str | os.PathLike, threads: int = 8) -> Genera
     if text is None:
         raise ValueError(f"{src.location} has no {MANIFEST_FILE} (an unfinished or sharded run?)")
     m = load_manifest(text)
+    if m.table_format is not None and m.metadata_files is None:
+        raise ValueError(
+            f"{src.location}/{MANIFEST_FILE} lists no {m.table_format} metadata files (written before manifest "
+            "format 1.10); generate it again to download it"
+        )
     dest = Path(local_dir)
 
-    def fetch(f: ChunkFile) -> None:
+    def fetch(f: ChunkFile | MetadataFile) -> None:
         data = src.store.get(f.path)
         if data is None or len(data) != f.bytes or hashlib.sha256(data).hexdigest() != f.sha256:
             raise ValueError(f"{src.location}/{f.path} is missing or differs from the manifest")
@@ -765,7 +805,7 @@ def download(url: str, local_dir: str | os.PathLike, threads: int = 8) -> Genera
         p.write_bytes(data)
 
     with ThreadPoolExecutor(max(1, threads)) as pool:
-        list(pool.map(fetch, [f for t in m.tables for f in t.files]))
+        list(pool.map(fetch, [f for t in m.tables for f in t.files] + list(m.metadata_files or [])))
     (dest / MANIFEST_FILE).write_text(text)
     return m
 

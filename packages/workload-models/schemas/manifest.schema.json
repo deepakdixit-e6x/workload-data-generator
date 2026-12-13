@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.9",
+ "$comment": "workload-data-generator.manifest/1.10",
  "$defs": {
   "BatchOutput": {
    "additionalProperties": false,
@@ -220,6 +220,41 @@
     "folder"
    ],
    "title": "IcebergTable",
+   "type": "object"
+  },
+  "MetadataFile": {
+   "additionalProperties": false,
+   "description": "A file of a table format written with the data: Iceberg metadata, manifest lists and\nmanifests, the catalog file, or a Delta log, with its size and SHA-256.",
+   "properties": {
+    "bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Bytes"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    },
+    "sha256": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Sha256",
+     "type": "string"
+    }
+   },
+   "required": [
+    "path",
+    "bytes",
+    "sha256"
+   ],
+   "title": "MetadataFile",
    "type": "object"
   },
   "ParquetOutput": {
@@ -495,6 +530,21 @@
   "manifest_format": {
    "title": "Manifest Format",
    "type": "string"
+  },
+  "metadata_files": {
+   "anyOf": [
+    {
+     "items": {
+      "$ref": "#/$defs/MetadataFile"
+     },
+     "type": "array"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Metadata Files"
   },
   "parquet": {
    "anyOf": [
