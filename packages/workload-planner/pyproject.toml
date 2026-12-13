@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Analyzes DDL, workload and query history and plans synthetic data generation (emits plan.json)"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
     "workload-models",  # ExtractedWorkloadBundle, the input of Workload.from_bundle
     "sqlglot==30.40.0",  # pinned: AST shapes are part of planner semantics

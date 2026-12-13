@@ -34,3 +34,7 @@ uv run python scripts/run_benchmarks.py --data-sf 1 --data-format parquet   # th
 ```
 
 Start with [docs/design/architecture.md](docs/design/architecture.md). Contribution rules: [AGENTS.md](AGENTS.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Each package ships the same file.
