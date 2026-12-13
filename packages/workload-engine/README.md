@@ -123,7 +123,8 @@ Publishing is not set up: no wheel is uploaded anywhere.
 ## Object stores
 
 `generate(plan, "s3://bucket/prefix")` (also `gs://`, `az://`, `abfs[s]://`) uploads every file
-once written (multipart above `part_size`, default 16 MiB), writes the manifest last, and records
+once written (multipart above `part_size`, default 16 MiB; at most `upload_requests` requests in
+flight, default 8, each with a `request_timeout` of 600 s), writes the manifest last, and records
 the URL without credentials as `location`. Credentials come from the environment only.
 `resume=True` skips objects whose size and recorded SHA-256 match; shards and `merge_shards` work
 across processes. `download(url, local_dir)` copies the output back (checking hashes), table

@@ -22,9 +22,15 @@ struct ObjectStore {
 #[pymethods]
 impl ObjectStore {
     #[new]
-    #[pyo3(signature = (url, part_size=None))]
-    fn new(url: &str, part_size: Option<usize>) -> PyResult<Self> {
-        let sink = wdg_core::ObjectSink::open(url, part_size).map_err(PyValueError::new_err)?;
+    #[pyo3(signature = (url, part_size=None, max_requests=None, timeout_secs=None))]
+    fn new(
+        url: &str,
+        part_size: Option<usize>,
+        max_requests: Option<usize>,
+        timeout_secs: Option<u64>,
+    ) -> PyResult<Self> {
+        let sink = wdg_core::ObjectSink::open(url, part_size, max_requests, timeout_secs)
+            .map_err(PyValueError::new_err)?;
         Ok(ObjectStore { sink })
     }
 

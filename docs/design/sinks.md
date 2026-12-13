@@ -30,6 +30,18 @@ Retries: every request is retried by object_store (up to 10 times, exponential b
 at most); a file whose upload still fails is uploaded again from the start, 3 attempts in all
 (4 s and 16 s apart; an unfinished multipart upload is aborted).
 
+Bandwidth: every generator thread uploads its own files, so the sink caps the upload requests in
+flight across all of them: `upload_requests` (default 8; a single PUT holds one, a multipart upload
+up to 4 parts). Each request has a time limit of `request_timeout` seconds (default 600; object_store's
+own 30 s is too short for a 16 MiB part on a slow link). Found on a live S3 run from a laptop
+uploading at about 1.1 MB/s: with 14 threads, up to 56 parts of 16 MiB were in flight, each needed
+minutes, and every one hit the 30 s limit. Raise `upload_requests` on a fast link (a cloud machine
+in the bucket's region), lower it on a slow one.
+
+An abort can fail too (the link that failed the upload may fail the abort): the incomplete upload
+then stays in the bucket until removed. Set a lifecycle rule on the bucket
+(`AbortIncompleteMultipartUpload` after a day) or abort them (`aws s3api list-multipart-uploads`).
+
 ## Resume and sharding
 
 `resume=True` reads the manifest and the journal objects of the earlier run and skips every chunk

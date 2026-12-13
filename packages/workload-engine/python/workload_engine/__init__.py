@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -124,8 +125,15 @@ class _Remote:
 
     remote = True
 
-    def __init__(self, url: str, part_size: int | None = None):
-        self.store = _engine.ObjectStore(url, part_size)
+    def __init__(
+        self,
+        url: str,
+        part_size: int | None = None,
+        max_requests: int | None = None,
+        timeout: float | None = None,
+    ):
+        secs = None if timeout is None else max(1, math.ceil(timeout))
+        self.store = _engine.ObjectStore(url, part_size, max_requests, secs)
         self.location = self.store.location
 
     def read_text(self, name: str) -> str | None:
@@ -163,8 +171,15 @@ def _journal_object(shard: tuple[int, int] | None, table: str, chunk: int) -> st
     return f"{_journal_prefix(shard)}/{_engine.chunk_file(table, chunk, 'csv').rsplit('/', 1)[0]}/{chunk:05d}.json"
 
 
-def _folder(out_dir: str | os.PathLike, part_size: int | None = None) -> _Local | _Remote:
-    return _Remote(out_dir, part_size) if is_object_url(out_dir) else _Local(out_dir)
+def _folder(
+    out_dir: str | os.PathLike,
+    part_size: int | None = None,
+    max_requests: int | None = None,
+    timeout: float | None = None,
+) -> _Local | _Remote:
+    if is_object_url(out_dir):
+        return _Remote(str(out_dir), part_size, max_requests, timeout)
+    return _Local(out_dir)
 
 
 def load_plan_text(plan: Any) -> tuple[Plan, str]:
@@ -497,6 +512,8 @@ def generate(
     row_group_rows: int | None = None,
     batch_rows: int | None = None,
     part_size: int | None = None,
+    upload_requests: int | None = None,
+    request_timeout: float | None = None,
     table_format: str | None = None,
     iceberg_catalog: str | None = "sqlite",
     catalog_name: str | None = None,
@@ -521,6 +538,9 @@ def generate(
     (docs/design/sinks.md). Each file is written to a local staging folder, uploaded (multipart above
     `part_size` bytes, default 16 MiB) and removed; the manifest is written last and records the URL
     (without credentials) as `location`. Resume skips objects whose size and recorded SHA-256 match.
+    `upload_requests` caps the upload requests in flight across all threads (default 8; a single
+    PUT takes one, a multipart upload up to 4 parts), and `request_timeout` is the time limit of one
+    request in seconds (default 600): raise the first on a fast link, lower it on a slow one.
 
     Parquet files are written once, in one type mapping that plain Parquet, Iceberg and Delta readers
     all take (Iceberg field ids; int32/int64, uint64 as decimal(20,0), time and uuid as text), with
@@ -557,9 +577,15 @@ def generate(
         if unknown:
             raise ValueError(f"unknown tables: {', '.join(unknown)}")
     work = [w for w in shard_chunks(p, sh) if names is None or w[0] in names]
-    if part_size is not None and not is_object_url(out_dir):
-        raise ValueError("part_size applies to object-store output only")
-    out = _folder(out_dir, part_size)
+    remote = {"part_size": part_size, "upload_requests": upload_requests, "request_timeout": request_timeout}
+    for k, v in remote.items():
+        if v is not None and not is_object_url(out_dir):
+            raise ValueError(f"{k} applies to object-store output only")
+    if upload_requests is not None and (isinstance(upload_requests, bool) or upload_requests < 1):
+        raise ValueError("upload_requests must be a positive integer")
+    if request_timeout is not None and not request_timeout > 0:
+        raise ValueError("request_timeout must be positive (seconds)")
+    out = _folder(out_dir, part_size, upload_requests, request_timeout)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
     wanted = set(work)
     found = _done_files(out, plan_sha, layouts, sh, pq) if resume else {}
