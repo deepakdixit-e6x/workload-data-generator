@@ -112,7 +112,16 @@ for `shop.sales`), and `loadNamespaceMetadata()` reports the namespace's `locati
   (field ids 1000+). Unlike plain Parquet output, the data files keep their partition columns;
   readers need every required field. Partition columns must be integers, decimals, strings,
   booleans, dates or timestamps.
-- **Manifests:** they hold record counts and file sizes, but no column statistics (later).
+- **Manifests:** each data file's record count and size, and metrics for every non-nested column
+  (field id → value), as Iceberg's own writers record them from the Parquet footer:
+  `column_sizes` (compressed bytes), `value_counts` (values, nulls included), `null_value_counts`,
+  `nan_value_counts` (float and double columns; counted while writing, since Parquet statistics
+  leave NaN out), and `lower_bounds` / `upper_bounds` in Iceberg's single-value serialization
+  (spec Appendix D). Strings keep at most 16 characters and binary 16 bytes (metrics mode
+  `truncate(16)`, Iceberg's default); a truncated upper bound has its last kept character
+  (byte) incremented, and is left out if none can be. Bounds exclude NaN and nulls; a column with
+  only nulls in a file has none. Nested columns have no metrics yet. Readers use the bounds to
+  skip files (tested with pyiceberg's scan planning).
   Manifest Avro files are written by `workload_engine.tables.avro_file`: codec null, with a sync
   marker derived from the seed.
 
@@ -133,9 +142,13 @@ One commit, `<table>/_delta_log/00000000000000000000.json`, with these lines:
   text; null for the default partition), size, `modificationTime` `TIMESTAMP_MS`, and `stats`:
   - `numRecords`;
   - `nullCount` for every non-nested column;
-  - `minValues` / `maxValues` for integer, date and string columns, read from the Parquet
-    footer. Strings are included only when the footer holds them exactly; floats, decimals,
-    timestamps and binary are omitted.
+  - `minValues` / `maxValues` for integer, float, double, decimal, date, timestamp and string
+    columns, read from the Parquet footer. Floats are JSON numbers (shortest text that reads back
+    as the same value; NaN and infinities leave the column out), decimals are JSON numbers with
+    every digit, timestamps are milliseconds (`yyyy-MM-ddTHH:mm:ss.SSSZ`, no `Z` for `timestamp`
+    without time zone) with the minimum rounded down and the maximum rounded up, so the bounds
+    still hold every value. Strings are included only when the footer holds them exactly;
+    booleans, times, UUIDs and binary are omitted.
 
 The log is the same wherever the table is written: its paths are relative. As in plain Parquet
 output, partition columns are not in the data files; Delta readers take them from

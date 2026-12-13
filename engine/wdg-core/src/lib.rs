@@ -12,6 +12,7 @@ pub mod plan;
 pub mod prng;
 pub mod render;
 pub mod sink;
+pub mod stats;
 pub mod typed_out;
 pub mod types;
 pub mod write;

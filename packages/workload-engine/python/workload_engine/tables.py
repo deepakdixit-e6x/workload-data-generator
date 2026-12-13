@@ -223,12 +223,14 @@ def _iceberg_table(plan: Plan, t: TableOutput, root: str, folder: str) -> dict[s
             {"name": "file_format", "type": "string", "field-id": 101},
             {"name": "partition", "type": p_schema, "field-id": 102},
             {"name": "record_count", "type": "long", "field-id": 103},
-            {"name": "file_size_in_bytes", "type": "long", "field-id": 104}]}}]}  # fmt: skip
+            {"name": "file_size_in_bytes", "type": "long", "field-id": 104},
+            *[{"name": n, "type": ["null", _avro_map(k, v, vt)], "default": None, "field-id": fid}
+              for n, fid, k, v, vt in _METRICS]]}}]}  # fmt: skip
     entries = [
         {"status": 1, "snapshot_id": snapshot, "sequence_number": 1, "file_sequence_number": 1,
          "data_file": {"content": 0, "file_path": f"{root}/{f.path[len(folder) + 1 :]}", "file_format": "PARQUET",
                        "partition": {n: _partition_value((f.partition or {}).get(n), types[n]) for n in part},
-                       "record_count": f.rows, "file_size_in_bytes": f.bytes}}
+                       "record_count": f.rows, "file_size_in_bytes": f.bytes, **_metrics(f.stats)}}
         for f in t.files
     ]  # fmt: skip
     manifest_name = f"metadata/{table_uuid}-m0.avro"
@@ -282,6 +284,41 @@ def _iceberg_table(plan: Plan, t: TableOutput, root: str, folder: str) -> dict[s
         ICEBERG_METADATA: (json.dumps(meta, indent=2, sort_keys=True) + "\n").encode(),
         "metadata/version-hint.text": f"{ICEBERG_VERSION}".encode(),
     }
+
+
+# Iceberg data_file metrics: (name, field id, key id, value id, value type), in the spec's order;
+# the engine reports them per flat column as JSON keyed by field id (wdg-core stats::iceberg_stats)
+_METRICS = [
+    ("column_sizes", 108, 117, 118, "long"),
+    ("value_counts", 109, 119, 120, "long"),
+    ("null_value_counts", 110, 121, 122, "long"),
+    ("nan_value_counts", 137, 138, 139, "long"),
+    ("lower_bounds", 125, 126, 127, "bytes"),
+    ("upper_bounds", 128, 129, 130, "bytes"),
+]
+_METRIC_KEYS = {"column_sizes": "size", "value_counts": "values", "null_value_counts": "nulls",
+                "nan_value_counts": "nans", "lower_bounds": "lower", "upper_bounds": "upper"}  # fmt: skip
+
+
+def _avro_map(k: int, v: int, vt: str) -> dict:
+    """An Iceberg map<int, vt> in Avro: an array of key/value records (logicalType map)."""
+    return {"type": "array", "logicalType": "map", "items": {"type": "record", "name": f"k{k}_v{v}", "fields": [
+        {"name": "key", "type": "int", "field-id": k}, {"name": "value", "type": vt, "field-id": v}]}}  # fmt: skip
+
+
+def _metrics(stats: str | None) -> dict[str, Any]:
+    """The metrics fields of a data file from its engine statistics (None: no metrics)."""
+    cols = json.loads(stats) if stats else {}
+    out: dict[str, Any] = {}
+    for name, *_ in _METRICS:
+        key = _METRIC_KEYS[name]
+        entries = []
+        for fid, m in sorted(cols.items(), key=lambda kv: int(kv[0])):
+            if key in m:
+                val = m[key]
+                entries.append({"key": int(fid), "value": bytes.fromhex(val) if isinstance(val, str) else val})
+        out[name] = entries or None
+    return out
 
 
 def _in_table(f: ChunkFile) -> str:

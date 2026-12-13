@@ -18,6 +18,8 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use parquet::arrow::ArrowWriter;
+
+use crate::types::DType;
 use parquet::basic::{Compression as PqCompression, ZstdLevel};
 use parquet::file::properties::{EnabledStatistics, WriterProperties, WriterVersion};
 
@@ -350,16 +352,55 @@ fn write_parquet<W: Write + Send>(
     }
     let mut pw = ArrowWriter::try_new(w, schema.clone(), Some(parquet_properties(o)?))
         .map_err(|e| e.to_string())?;
+    // Iceberg: NaN count of each float column (Parquet statistics leave NaN out)
+    let mut nans: Vec<Option<u64>> = types
+        .iter()
+        .map(|t| matches!(t, DType::Float32 | DType::Float64).then_some(0))
+        .collect();
     for part in rows.chunks(o.row_group_rows.max(1)) {
         let mut b = columnar::batch_as(plan, t, part, cols, &types, &plain)?;
         if o.flavor == Flavor::Iceberg {
+            count_nans(&b, &mut nans);
             b = columnar::relabel(&b, &schema)?;
         }
         pw.write(&b).map_err(|e| e.to_string())?;
         pw.flush().map_err(|e| e.to_string())?;
     }
     let meta = pw.close().map_err(|e| e.to_string())?;
-    Ok((o.flavor == Flavor::Delta).then(|| columnar::delta_stats(&meta, &cs, &types)))
+    Ok(match o.flavor {
+        Flavor::Delta => Some(crate::stats::delta_stats(&meta, &cs, &types)),
+        Flavor::Iceberg => {
+            let ids: Vec<i32> = cols.iter().map(|&c| c as i32 + 1).collect();
+            Some(crate::stats::iceberg_stats(&meta, &types, &ids, &nans))
+        }
+        Flavor::Plain => None,
+    })
+}
+
+fn count_nans(b: &arrow_array::RecordBatch, nans: &mut [Option<u64>]) {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Float32Type, Float64Type};
+    use arrow_array::Array;
+    for (i, n) in nans.iter_mut().enumerate() {
+        let Some(n) = n else { continue };
+        let a = b.column(i);
+        let count = match a.data_type() {
+            arrow_schema::DataType::Float32 => {
+                let p = a.as_primitive::<Float32Type>();
+                (0..p.len())
+                    .filter(|&k| p.is_valid(k) && p.value(k).is_nan())
+                    .count()
+            }
+            arrow_schema::DataType::Float64 => {
+                let p = a.as_primitive::<Float64Type>();
+                (0..p.len())
+                    .filter(|&k| p.is_valid(k) && p.value(k).is_nan())
+                    .count()
+            }
+            _ => 0,
+        };
+        *n += count as u64;
+    }
 }
 
 fn write_chunk(
