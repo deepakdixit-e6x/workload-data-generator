@@ -12,6 +12,8 @@ Each query becomes a QueryAnalysis holding:
 from __future__ import annotations
 
 import hashlib
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -42,8 +44,10 @@ class Instance:
 
 
 # A step into a nested value: ("field", name) of a struct, ("index", i) of a list (0-based),
-# ("key", k) of a map, or ("any", g): some element of a list, the same one for every predicate
-# of group g (array_contains, exists(list, x -> ...), x = ANY(list)).
+# ("key", k) of a map, or ("any", g): some element of a list (or entry value of a map), the same
+# one for every predicate of group g (array_contains, exists(list, x -> ...), x = ANY(list),
+# map_contains_value). ("all", None): every element (forall); ("every", None): every element, for
+# negations (NOT array_contains, NOT exists), whose literals are values the data should avoid.
 Step = tuple[str, Any]
 
 
@@ -158,6 +162,9 @@ class _Analyzer:
         # (source alias, column) and by column alone
         self.unnest_vars: dict[tuple[str, str], tuple[Cell, tuple[Step, ...], dict]] = {}
         self.unnest_bare: dict[str, tuple[Cell, tuple[Step, ...], dict]] = {}
+        # position / key / path columns of unnested values (posexplode, WITH ORDINALITY, FLATTEN)
+        self.unnest_meta: list[_UnnestSource] = []
+        self.consumed: set[int] = set()  # conditions already used to bind an unnested element
         self.any_groups = 0
         self.capture: list[Pred] | None = None  # when set, predicates go here instead of qa.preds
         self.schema = schema
@@ -324,6 +331,8 @@ class _Analyzer:
             if base and isinstance(name, exp.Literal) and name.is_string:
                 return self.step(base, ("field", name.this))
             return None
+        if isinstance(node, exp.Anonymous) and node.name.lower() == "map_extract_value" and len(node.expressions) == 2:
+            return self.map_entry(scope, node.expressions[0], node.expressions[1])  # DuckDB m[k]
         if isinstance(node, exp.Anonymous) and node.name.lower() == "tupleelement" and len(node.expressions) == 2:
             base = self.path_of(scope, node.expressions[0])
             arg = node.expressions[1]
@@ -335,6 +344,17 @@ class _Analyzer:
             fields = base[2]["fields"]
             return self.step(base, ("field", fields[i]["name"])) if 0 <= i < len(fields) else None
         if isinstance(node, exp.Bracket) and len(node.expressions) == 1:
+            inner = node.this
+            if (
+                isinstance(inner, exp.Anonymous)
+                and inner.name.lower() in ("map_extract", "element_at")
+                and len(inner.expressions) == 2
+            ):  # DuckDB map_extract(m, k)[1]: the one-element list of m's value at k
+                try:
+                    first = evaluate(node.expressions[0]) + self.index_offset == 1
+                except (NotConst, TypeError):
+                    first = False
+                return self.map_entry(scope, inner.expressions[0], inner.expressions[1]) if first else None
             base = self.path_of(scope, node.this)
             if base is None:
                 return None
@@ -391,8 +411,10 @@ class _Analyzer:
             if f is None:  # names compare exactly, then case-folded
                 f = next((f for f in fields if f["name"].casefold() == str(s[1]).casefold()), None)
             return (cell, (*steps, ("field", f["name"])), f["type"]) if f else None
-        if s[0] in ("index", "index_end", "any") and kind == "list":
+        if s[0] in ("index", "index_end", "any", "all", "every") and kind == "list":
             return (cell, (*steps, s), t["element"])
+        if s[0] == "any" and kind == "map":
+            return (cell, (*steps, s), t["value"])
         if s[0] == "key" and kind == "map":
             try:
                 k = coerce(s[1], t["key"])
@@ -434,9 +456,12 @@ class _Analyzer:
             if s[0] == "field" and kind == "struct":
                 path += ["field", s[1]]
                 typ = next(f["type"] for f in typ["fields"] if f["name"] == s[1])
-            elif s[0] in ("index", "index_end", "any") and kind == "list":
+            elif s[0] in ("index", "index_end", "any", "all") and kind == "list":
                 path.append("element")
                 typ = typ["element"]
+            elif s[0] == "any" and kind == "map":
+                path.append("map_value")
+                typ = typ["value"]
             elif s[0] == "key" and kind == "map":
                 if s[1] is not NULL:
                     lits.append((t, c, (*path, "map_key"), "eq", s[1]))
@@ -471,37 +496,93 @@ class _Analyzer:
             g = self.new_any_group()
             self.nested_pred(witness, target[0], "eq", v, (*target[1], ("any", g)), target[2]["element"])
             return True
-        if isinstance(c, exp.MapContainsKey):
-            target = self.path_of(scope, c.this)
-            try:
-                k = evaluate(c.args["key"])
-            except NotConst:
-                return False
-            entry = self.step(target, ("key", k)) if target else None
+        mck = _map_contains_key(c)
+        if mck is not None:
+            entry = self.map_entry(scope, *mck)
             if entry is None:
                 return False
             self.nested_pred(witness, entry[0], "present", None, entry[1], None)
             return True
-        if isinstance(c, exp.Exists) and isinstance(c.args.get("expression"), exp.Lambda):
-            lam = c.expression
-            target = self.path_of(scope, c.this)
-            if target is None or target[2]["kind"] != "list" or len(lam.expressions) != 1:
-                return False
-            g = self.new_any_group()
-            elem = self.step(target, ("any", g))
-            name = lam.expressions[0].name
-            saved = self.lambda_vars.get(name)
-            self.lambda_vars[name] = elem
-            try:
-                for part in self.conjuncts(lam.this):
-                    self.handle_one(scope, part, witness)
-            finally:
-                if saved is None:
-                    del self.lambda_vars[name]
-                else:
-                    self.lambda_vars[name] = saved
+        if isinstance(c, exp.Anonymous) and len(c.expressions) in (2, 3):
+            name, args = c.name.lower(), c.expressions
+            if name == "map_contains_value" and len(args) == 2:  # DuckDB: some entry has value v
+                target = self.path_of(scope, args[0])
+                try:
+                    v = evaluate(args[1])
+                except NotConst:
+                    return False
+                if target is None or target[2]["kind"] != "map" or v is NULL:
+                    return False
+                g = self.new_any_group()
+                self.nested_pred(witness, target[0], "eq", v, (*target[1], ("any", g)), target[2]["value"])
+                return True
+            if name == "map_contains_entry" and len(args) == 3:  # DuckDB: m[k] = v
+                entry = self.map_entry(scope, args[0], args[1])
+                try:
+                    v = evaluate(args[2])
+                except NotConst:
+                    return False
+                if entry is None or v is NULL:
+                    return False
+                self.nested_pred(witness, entry[0], "eq", v, entry[1], entry[2])
+                return True
+        q = _quantifier(c)
+        if q is None:
+            return False
+        kind, lst, lam = q
+        target = self.path_of(scope, lst)
+        if target is None or target[2]["kind"] != "list" or len(lam.expressions) != 1:
+            return False
+        if kind == "exists":
+            elem = self.step(target, ("any", self.new_any_group()))
+            self.in_lambda(lam, elem, lambda: self.handle(scope, lam.this, witness))
             return True
-        return False
+        if kind == "all":  # every element satisfies the body
+            self.nested_pred(witness, target[0], "not_null", None, target[1], None)
+            elem = self.step(target, ("all", None))
+            self.in_lambda(lam, elem, lambda: self.handle(scope, lam.this, witness))
+            return True
+        return self.quantified_not(scope, "exists", target, lam, witness)  # none_match
+
+    def in_lambda(self, lam: exp.Lambda, elem: tuple, fn: Callable[[], None]) -> None:
+        """Run fn with the lambda's parameter bound to `elem`."""
+        name = lam.expressions[0].name
+        saved = self.lambda_vars.get(name)
+        self.lambda_vars[name] = elem
+        try:
+            fn()
+        finally:
+            if saved is None:
+                del self.lambda_vars[name]
+            else:
+                self.lambda_vars[name] = saved
+
+    def quantified_not(self, scope: Scope, kind: str, target: tuple, lam: exp.Lambda, witness: bool) -> bool:
+        """NOT exists(x, e -> c): a non-null list whose elements are non-null and all fail c;
+        NOT forall(x, e -> c): one element fails c. Only a body of one condition is negated."""
+        parts = self.conjuncts(lam.this)
+        if len(parts) != 1 or len(lam.expressions) != 1 or isinstance(parts[0], exp.Or):
+            return False
+        if kind == "exists":
+            every = (*target[1], ("every", None))
+            self.nested_pred(witness, target[0], "not_null", None, target[1], None)
+            self.nested_pred(witness, target[0], "not_null", None, every, None)
+            elem = (target[0], every, target[2]["element"])
+        else:
+            elem = self.step(target, ("any", self.new_any_group()))
+        self.in_lambda(lam, elem, lambda: self.handle_not(scope, parts[0], witness))
+        return True
+
+    def map_entry(self, scope: Scope, m: exp.Expression, key: exp.Expression) -> tuple | None:
+        """The value of map `m` at constant key `key`, as a path; None if either is not usable."""
+        target = self.path_of(scope, m)
+        try:
+            k = evaluate(key)
+        except NotConst:
+            return None
+        if target is None or target[2]["kind"] != "map" or k is NULL:
+            return None
+        return self.step(target, ("key", k))
 
     def unnested(self, col: exp.Column) -> tuple[Cell, tuple[Step, ...], dict] | None:
         """The list element an unnested column stands for (u.s, s), or a struct field of one
@@ -518,45 +599,142 @@ class _Analyzer:
 
     def bind_unnests(self, scope: Scope, sel: exp.Select) -> None:
         """Bind the columns of unnested lists in a SELECT's FROM to an element of the list: UNNEST(x)
-        AS u(s), LATERAL VIEW explode(x) t AS s, ARRAY JOIN x AS s, LATERAL FLATTEN(input => x) f
-        (its VALUE). A filter on the column then needs one element that satisfies it."""
-        sources: list[tuple[exp.Expression, str, str]] = []  # (list expression, alias, element column)
+        AS u(s) [WITH ORDINALITY], LATERAL VIEW [pos]explode(x) t AS [pos,] s, ARRAY JOIN x AS s,
+        LATERAL FLATTEN(input => x) f (VALUE, and INDEX, KEY, PATH; also of a map). A filter on
+        the element column then needs one element that satisfies it; position = k, key = 'k' or
+        path = '[k]' in the WHERE pin which element (see bind_positions)."""
+        sources: list[_UnnestSource] = []
         for lat in sel.args.get("laterals") or []:
             sources.extend(self._lateral(lat))
         for j in sel.args.get("joins") or []:
             src = j.this
             if (j.args.get("kind") or "").upper() == "ARRAY":  # ClickHouse ARRAY JOIN x [AS s]
                 if isinstance(src, exp.Alias):
-                    sources.append((src.this, "", src.alias))
+                    sources.append(_UnnestSource(src.this, "", src.alias))
                 elif isinstance(src, exp.Column):
-                    sources.append((src, "", src.name))
-            elif isinstance(src, exp.Lateral):
+                    sources.append(_UnnestSource(src, "", src.name))
+            elif isinstance(src, (exp.Lateral, exp.TableFromRows)):
                 sources.extend(self._lateral(src))
             elif isinstance(src, exp.Unnest) and len(src.expressions) == 1:
                 alias = src.args.get("alias")
                 cols = alias.columns if alias is not None else []
                 if len(cols) == 1:
-                    sources.append((src.expressions[0], alias.name, cols[0].name))
-        for expr, alias, col in sources:
-            target = self.path_of(scope, expr)
-            if target is None or target[2]["kind"] != "list":
+                    off = src.args.get("offset")  # WITH ORDINALITY AS u(s, n): n counts from 1
+                    pos = off.name if isinstance(off, exp.Identifier) else None
+                    sources.append(_UnnestSource(src.expressions[0], alias.name, cols[0].name, pos=pos, base=1))
+        for u in sources:
+            target = self.path_of(scope, u.expr)
+            if target is None or target[2]["kind"] not in ("list", "map"):
                 continue
-            elem = self.step(target, ("any", self.new_any_group()))
-            if elem is None:
+            if target[2]["kind"] == "map" and not u.flatten:
+                continue  # only FLATTEN of a map is modeled
+            u.target = target
+            if u.elem:
+                self.bind_element(u, self.step(target, ("any", self.new_any_group())))
+            self.unnest_meta.append(u)
+
+    def bind_element(self, u: _UnnestSource, elem: tuple | None) -> None:
+        if elem is None:
+            return
+        u.bound = elem
+        if u.elem:
+            self.unnest_vars[(u.alias.lower(), u.elem.lower())] = elem
+            self.unnest_bare[u.elem.lower()] = elem
+
+    def bind_positions(self, sel: exp.Select, witness: bool) -> None:
+        """Conditions of the WHERE that pin an unnested element: pos = k (posexplode, from 0),
+        n = k (WITH ORDINALITY, from 1), f.index = k, f.key = 'k', f.path = '[k]' or 'k'
+        (FLATTEN). The element is then the list's k-th element or the map's entry at k; the
+        condition is used up. Other conditions on these columns stay unmodeled."""
+        where = sel.args.get("where")
+        if where is None or not self.unnest_meta:
+            return
+        for c in self.conjuncts(where.this):
+            if type(c) is not exp.EQ:
                 continue
-            self.unnest_vars[(alias.lower(), col.lower())] = elem
-            self.unnest_bare[col.lower()] = elem
+            for col, other in ((c.this, c.expression), (c.expression, c.this)):
+                hit = self._meta_column(col)
+                if hit is None:
+                    continue
+                u, role = hit
+                try:
+                    v = evaluate(other)
+                except NotConst:
+                    break
+                step = self._position_step(u, role, v)
+                if step is None or u.pinned:
+                    break
+                elem = self.step(u.target, step)
+                if elem is None:
+                    break
+                u.pinned = True
+                self.consumed.add(id(c))
+                self.bind_element(u, elem)
+                self.nested_pred(witness, elem[0], "present", None, elem[1], None)
+                break
+
+    def _meta_column(self, col: exp.Expression) -> tuple[_UnnestSource, str] | None:
+        if not isinstance(col, exp.Column):
+            return None
+        name, table = col.name.lower(), col.table.lower()
+        hits = []
+        for u in self.unnest_meta:
+            for role in ("pos", "key", "path"):
+                rc = getattr(u, role)
+                if (
+                    rc
+                    and rc.lower() == name
+                    and (table == u.alias.lower() or (not table and (u.elem or "").lower() != name))
+                ):
+                    hits.append((u, role))
+        return hits[0] if len(hits) == 1 else None
 
     @staticmethod
-    def _lateral(lat: exp.Expression) -> list[tuple[exp.Expression, str, str]]:
+    def _position_step(u: _UnnestSource, role: str, v: Any) -> Step | None:
+        kind = u.target[2]["kind"]
+        if role == "pos" and kind == "list" and isinstance(v, (int, Fraction)) and not isinstance(v, bool):
+            i = int(v) - u.base
+            return ("index", i) if v == int(v) and i >= 0 else None
+        if role == "key" and kind == "map" and v is not NULL:
+            return ("key", v)
+        if role == "path" and isinstance(v, str):
+            if kind == "list":
+                m = re.fullmatch(r"\[(\d+)\]", v)
+                return ("index", int(m.group(1))) if m else None
+            m = re.fullmatch(r"\['((?:[^']|'')*)'\]", v)
+            if m:
+                return ("key", m.group(1).replace("''", "'"))
+            return ("key", v) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v) else None
+        return None
+
+    @staticmethod
+    def _lateral(lat: exp.Expression) -> list[_UnnestSource]:
         inner, alias = lat.this, lat.args.get("alias")
-        if not isinstance(inner, exp.Explode) or alias is None:
+        if not isinstance(inner, (exp.Explode, exp.ExplodeOuter)) or alias is None:
             return []
         arg, cols = inner.this, [c.name for c in alias.columns]
-        if isinstance(arg, exp.Kwarg):  # Snowflake FLATTEN(input => x): the element is VALUE
-            value = next((c for c in cols if c.lower() == "value"), None)
-            return [(arg.expression, alias.name, value)] if value and arg.this.name.lower() == "input" else []
-        return [(arg, alias.name, cols[0])] if len(cols) == 1 else []
+        if isinstance(arg, exp.Kwarg):  # Snowflake FLATTEN(input => x): SEQ, KEY, PATH, INDEX, VALUE, THIS
+            if arg.this.name.lower() != "input":
+                return []
+            if not cols:  # TABLE(FLATTEN(...)) f: the default column names
+                cols = list(_FLATTEN_COLUMNS)
+            if len(cols) != len(_FLATTEN_COLUMNS):
+                return []
+            by = {d: c for d, c in zip(_FLATTEN_COLUMNS, cols, strict=True)}
+            return [
+                _UnnestSource(
+                    arg.expression,
+                    alias.name,
+                    by["value"],
+                    pos=by["index"],
+                    key=by["key"],
+                    path=by["path"],
+                    flatten=True,
+                )
+            ]
+        if isinstance(inner, exp.Posexplode):  # posexplode(x) t AS pos, s: pos counts from 0
+            return [_UnnestSource(arg, alias.name, cols[1], pos=cols[0])] if len(cols) == 2 else []
+        return [_UnnestSource(arg, alias.name, cols[0])] if len(cols) == 1 else []
 
     def handle_not_contains(self, scope: Scope, c: exp.Expression, witness: bool) -> bool:
         """NOT array_contains(x, v): a non-null list none of whose elements is null or v; NOT
@@ -577,10 +755,24 @@ class _Analyzer:
             self.nested_pred(witness, target[0], "not_null", None, every, None)
             self.nested_pred(witness, target[0], "ne", v, every, target[2]["element"])
             return True
-        if isinstance(c, exp.MapContainsKey):
-            target = self.path_of(scope, c.this)
+        q = _quantifier(c)
+        if q is not None:
+            kind, lst, lam = q
+            target = self.path_of(scope, lst)
+            if target is None or target[2]["kind"] != "list":
+                return False
+            if kind == "none":  # NOT none_match: some element satisfies the body
+                if len(lam.expressions) != 1:
+                    return False
+                elem = self.step(target, ("any", self.new_any_group()))
+                self.in_lambda(lam, elem, lambda: self.handle(scope, lam.this, witness))
+                return True
+            return self.quantified_not(scope, kind, target, lam, witness)
+        mck = _map_contains_key(c)
+        if mck is not None:
+            target = self.path_of(scope, mck[0])
             try:
-                k = evaluate(c.args["key"])
+                k = evaluate(mck[1])
             except NotConst:
                 return False
             if target is None or target[2]["kind"] != "map" or k is NULL:
@@ -694,6 +886,8 @@ class _Analyzer:
             self.handle_one(scope, c, witness)
 
     def handle_one(self, scope: Scope, c: exp.Expression, witness: bool) -> None:
+        if id(c) in self.consumed:
+            return
         if isinstance(c, exp.Or):
             branches = self.disjuncts(c)
             mark = self._marks()
@@ -774,7 +968,7 @@ class _Analyzer:
             if o and o[0] == "cell":
                 self.use(o[1], "not_null")
                 self.null_pred(witness, o, "not_null")
-        elif isinstance(inner, exp.Exists):
+        elif isinstance(inner, exp.Exists) and not isinstance(inner.args.get("expression"), exp.Lambda):
             self.qa.note("NOT EXISTS: anti-join not guaranteed by witnesses")
         elif self.handle_not_contains(scope, inner, witness):
             return
@@ -993,6 +1187,7 @@ class _Analyzer:
             witness = True
             nullable_insts |= self.null_supplying(s)
             self.bind_unnests(s, sel)
+            self.bind_positions(sel, witness)
             conds = []
             where = sel.args.get("where")
             if where is not None:
@@ -1026,6 +1221,60 @@ class _Analyzer:
                     if cell:
                         self.use(cell, "aggregated")
         self.drop_anti_joins(nullable_insts)
+
+
+_FLATTEN_COLUMNS = ("seq", "key", "path", "index", "value", "this")
+
+
+@dataclass
+class _UnnestSource:
+    """An unnested list (or FLATTENed map) in a FROM: its element column and, when the source has
+    them, its position, key and path columns. `pos` counts from `base`."""
+
+    expr: exp.Expression
+    alias: str
+    elem: str | None
+    pos: str | None = None
+    base: int = 0
+    key: str | None = None
+    path: str | None = None
+    flatten: bool = False
+    target: tuple | None = None
+    bound: tuple | None = None
+    pinned: bool = False
+
+
+_QUANTIFIERS = {  # name: (kind, list argument position)
+    "any_match": ("exists", 0),
+    "arrayexists": ("exists", 1),
+    "forall": ("all", 0),
+    "all_match": ("all", 0),
+    "arrayall": ("all", 1),
+    "none_match": ("none", 0),
+}
+
+
+def _quantifier(c: exp.Expression) -> tuple[str, exp.Expression, exp.Lambda] | None:
+    """(exists | all | none, list, lambda) of exists(x, e -> ...), forall / all_match / arrayAll,
+    any_match / arrayExists and none_match; None for anything else."""
+    if isinstance(c, exp.Exists) and isinstance(c.args.get("expression"), exp.Lambda):
+        return ("exists", c.this, c.expression)
+    if isinstance(c, exp.Anonymous) and len(c.expressions) == 2:
+        q = _QUANTIFIERS.get(c.name.lower())
+        if q is not None:
+            lst, lam = c.expressions[q[1]], c.expressions[1 - q[1]]
+            if isinstance(lam, exp.Lambda):
+                return (q[0], lst, lam)
+    return None
+
+
+def _map_contains_key(c: exp.Expression) -> tuple[exp.Expression, exp.Expression] | None:
+    """(map, key) of map_contains_key(m, k) and DuckDB's map_contains(m, k)."""
+    if isinstance(c, exp.MapContainsKey):
+        return (c.this, c.args["key"])
+    if isinstance(c, exp.Anonymous) and c.name.lower() == "map_contains" and len(c.expressions) == 2:
+        return (c.expressions[0], c.expressions[1])
+    return None
 
 
 def index_offset(dialect: str) -> int:

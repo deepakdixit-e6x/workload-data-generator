@@ -144,7 +144,7 @@ def build_value(
         idx: dict[int, list[Pred]] = {}
         ends: dict[int, list[Pred]] = {}  # k: the k-th element from the end
         anys: dict[Any, list[Pred]] = {}
-        every: list[Pred] = []  # every element (NOT array_contains)
+        every: list[Pred] = []  # every element (NOT array_contains, forall, NOT exists)
         for p in deeper:
             s = p.path[0]
             if s[0] == "index":
@@ -153,7 +153,7 @@ def build_value(
                 ends.setdefault(s[1], []).append(_strip(p))
             elif s[0] == "any":
                 anys.setdefault(s[1], []).append(_strip(p))
-            elif s[0] == "every":
+            elif s[0] in ("every", "all"):
                 every.append(_strip(p))
             else:
                 raise NestedUnsat(f"{what}: step {s} into a list")
@@ -184,10 +184,14 @@ def build_value(
     kt, knode, vt, vnode = t["key"], gen["key"], t["value"], gen["value"]
     keyed: dict[str, tuple[Any, list[Pred]]] = {}
     absent: set[str] = set()  # keys the map must not have (NOT map_contains_key)
+    anys: dict[Any, list[Pred]] = {}  # some entry's value (map_contains_value, FLATTEN of a map)
     for p in deeper:
         s = p.path[0]
         if s[0] == "absent":
             absent.add(value_text(s[1], kt))
+            continue
+        if s[0] == "any":
+            anys.setdefault(s[1], []).append(_strip(p))
             continue
         if s[0] != "key":
             raise NestedUnsat(f"{what}: step {s} into a map")
@@ -195,7 +199,7 @@ def build_value(
         keyed.setdefault(kt_text, (s[1], []))[1].append(_strip(p))
     if absent & set(keyed):
         raise NestedUnsat(f"{what}: a key that must be both present and absent")
-    n = _length(gen, t, len(keyed), sizes, what)
+    n = _length(gen, t, len(keyed) + len(anys), sizes, what)
     keys = [v for v, _ in keyed.values()]
     seen = set(keyed) | absent
     attempt = 0
@@ -209,8 +213,9 @@ def build_value(
             seen.add(kt_text)
             keys.append(kv)
     vn = _node_nullable(vnode)
+    fresh = dict(zip(range(len(keyed), n), sorted(anys, key=str), strict=False))  # new keys for "any" groups
     out = []
     for i, kv in enumerate(keys):
-        sub = keyed.get(value_text(kv, kt), (kv, []))[1]
+        sub = anys[fresh[i]] if i in fresh else keyed.get(value_text(kv, kt), (kv, []))[1]
         out.append((kv, build_value(vt, vnode["generator"], vn, sub, choose, _h(h, "value", i), f"{what}[{kv!r}]")))
     return out

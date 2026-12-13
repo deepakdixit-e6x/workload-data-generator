@@ -477,9 +477,29 @@ error, so it stays unwitnessed); and filters on the rows of an unnested list:
 AS s` and Snowflake `LATERAL FLATTEN(input => x) f` (its `VALUE`). A filter on
 the unnested column (or a struct field of it) needs one element of the list
 that satisfies it, like `exists`. Verification runs ARRAY JOIN and FLATTEN in
-DuckDB as `unnest`. Not witnessed (`approximate`): other negated nested
-predicates (`NOT exists`), `posexplode`, other FLATTEN columns, and predicates
-that compare nested values with other columns.
+DuckDB as `unnest`.
+
+List quantifiers: `forall(x, e -> c)`, Trino `all_match` and ClickHouse
+`arrayAll` (a non-null list whose every element satisfies `c`); `any_match` and
+`arrayExists` (like `exists`); `NOT exists(x, e -> c)` and `none_match` (a
+non-null list whose elements are non-null and all fail `c`); `NOT forall` (one
+element fails `c`). A negated body must be one condition (`NOT` of an `AND` is
+an `OR`, not modeled). Positions of unnested elements: `posexplode(x) t AS pos,
+s` (from 0; also `OUTER` and `LATERAL posexplode(x) AS t(pos, s)`), `UNNEST(x)
+WITH ORDINALITY AS u(s, n)` (from 1) and FLATTEN's `INDEX` (from 0) and `PATH`
+(`'[i]'`): a WHERE condition `position = k` pins the element to the list's
+element at that index and is used up. FLATTEN of a map: `KEY = 'k'` (or `PATH =
+'k'` / `"['k']"`) pins `VALUE` to the entry at `k`; without one, `VALUE` is some
+entry's value. DuckDB's `map_contains` (also negated), `map_contains_value` (some
+entry has the value), `map_contains_entry`, `map_extract_value(m, k)` and
+`map_extract(m, k)[1]`. Verification translates the quantifiers to DuckDB with
+their three-valued results (`exists` is NULL when no element satisfies the body
+and some gives NULL; `forall` is NULL when none fails it and some gives NULL),
+posexplode and FLATTEN with INDEX / KEY / PATH to lateral `unnest ... WITH
+ORDINALITY` (`map_entries` for a map). Not witnessed (`approximate`): ranges or
+several conditions on a position, FLATTEN's `SEQ` and `THIS`, FLATTEN of a
+struct, `UNNEST` of a map, and predicates that compare nested values with other
+columns.
 
 Literals of nested filters also feed the background data (plan format 1.3).
 The planner records each literal at the generator node it is compared with: a

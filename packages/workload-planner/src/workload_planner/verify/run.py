@@ -15,6 +15,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
 
+from ..analyze.workload import _quantifier
 from ..generate.reference import ReferenceGenerator
 
 _DUCK = {
@@ -114,7 +115,8 @@ def duckdb_sql(stmt: exp.Expression, dialect: str, plan: dict[str, Any]) -> str:
     """The query in DuckDB SQL. Fixes what sqlglot's translation gets wrong for nested values:
     it moves an integer map key like a list subscript (codes[1] is the entry with key 1, not the
     first element), writes map_contains_key with its arguments swapped and size(map) as a list
-    length, and keeps ClickHouse's tupleElement, which DuckDB lacks, and ARRAY JOIN and FLATTEN."""
+    length, and keeps ClickHouse's tupleElement, which DuckDB lacks, ARRAY JOIN, FLATTEN, posexplode
+    and the list quantifiers (forall, all_match, any_match, none_match, arrayAll, arrayExists)."""
     tree = sqlglot.parse_one(stmt.sql(dialect), read=dialect)
     maps = {c["name"] for t in plan["tables"] for c in t["columns"] if c["type"].startswith("map<")}
     shift = Dialect.get_or_raise(dialect).INDEX_OFFSET - Dialect.get_or_raise("duckdb").INDEX_OFFSET
@@ -133,14 +135,123 @@ def duckdb_sql(stmt: exp.Expression, dialect: str, plan: dict[str, Any]) -> str:
             arg = f.expressions[1]
             name = "struct_extract" if isinstance(arg, exp.Literal) and arg.is_string else "struct_extract_at"
             f.replace(exp.Anonymous(this=name, expressions=list(f.expressions)))
-    _unnest_joins(tree)
+    _quantifiers(tree)
+    lists = {c["name"].lower() for t in plan["tables"] for c in t["columns"] if c["type"].startswith("list<")}
+    _unnest_joins(tree, lists, {m.lower() for m in maps})
     return tree.sql("duckdb")
 
 
-def _unnest_joins(tree: exp.Expression) -> None:
-    """ClickHouse ARRAY JOIN x AS s and Snowflake LATERAL FLATTEN(input => x) f as DuckDB
-    unnest(x) AS u(s): sqlglot keeps both as they are, which DuckDB cannot parse. FLATTEN becomes
-    unnest(x) AS f(value) only when no column other than VALUE is read from it."""
+def _lambda(lam: exp.Lambda, body: exp.Expression) -> exp.Lambda:
+    return exp.Lambda(this=body, expressions=[p.copy() for p in lam.expressions])
+
+
+def _count(lst: exp.Expression, lam: exp.Lambda, body: exp.Expression) -> exp.Expression:
+    """len(list_filter(lst, e -> body)) > 0"""
+    f = exp.Anonymous(this="list_filter", expressions=[lst.copy(), _lambda(lam, body)])
+    return exp.GT(this=exp.Anonymous(this="len", expressions=[f]), expression=exp.Literal.number(0))
+
+
+def _quantifiers(tree: exp.Expression) -> None:
+    """exists / any_match / arrayExists, forall / all_match / arrayAll and none_match in DuckDB, with
+    their three-valued results: exists is NULL when no element satisfies the body and some
+    element gives NULL; forall is NULL when no element fails it and some gives NULL."""
+    for node in list(tree.find_all(exp.Exists, exp.Anonymous)):
+        q = _quantifier(node)
+        if q is None:
+            continue
+        kind, lst, lam = q
+        body = exp.Paren(this=lam.this.copy())
+        unknown = _count(lst, lam, exp.Is(this=body.copy(), expression=exp.Null()))
+        if kind == "all":
+            hit, hit_value, miss_value = _count(lst, lam, exp.Not(this=body)), exp.false(), exp.true()
+        else:
+            hit, hit_value, miss_value = _count(lst, lam, body), exp.true(), exp.false()
+        case = exp.Case(
+            ifs=[
+                exp.If(this=exp.Is(this=lst.copy(), expression=exp.Null()), true=exp.Null()),
+                exp.If(this=hit, true=hit_value),
+                exp.If(this=unknown, true=exp.Null()),
+            ],
+            default=miss_value,
+        )
+        node.replace(exp.Not(this=exp.Paren(this=case)) if kind == "none" else exp.Paren(this=case))
+
+
+def _lateral_join(sql: str, lst: exp.Expression) -> exp.Join:
+    """A DuckDB join parsed from `sql`, its list placeholder _wdg_list replaced by `lst`."""
+    j = sqlglot.parse_one(f"SELECT 1 FROM _wdg_t {sql}", read="duckdb").args["joins"][0]
+    for c in list(j.find_all(exp.Column)):
+        if c.name == "_wdg_list":
+            c.replace(lst.copy())
+    return j
+
+
+def _explode_join(lat: exp.Lateral) -> exp.Join | None:
+    """LATERAL [VIEW] [OUTER] posexplode(x) t AS pos, s (and a LATERAL explode in a join) as a DuckDB
+    lateral join over unnest(x) WITH ORDINALITY; positions count from 0."""
+    inner, alias = lat.this, lat.args.get("alias")
+    if alias is None or isinstance(inner.this, exp.Kwarg):
+        return None
+    cols = [c.name for c in alias.columns]
+    outer = bool(lat.args.get("outer")) or type(inner).__name__.endswith("Outer")
+    if isinstance(inner, exp.Posexplode) and len(cols) == 2:
+        select = f'"_o" - 1 AS {_q(cols[0])}, "_v" AS {_q(cols[1])}'
+    elif len(cols) == 1:
+        select = f'"_v" AS {_q(cols[0])}'
+    else:
+        return None
+    sub = f'(SELECT {select} FROM unnest(_wdg_list) WITH ORDINALITY AS "_u"("_v", "_o")) AS {_q(alias.name)}'
+    return _lateral_join(f"LEFT JOIN LATERAL {sub} ON TRUE" if outer else f"CROSS JOIN LATERAL {sub}", inner.this)
+
+
+# FLATTEN's PATH of a map entry: the key, or ['key'] when it is not a plain identifier
+_MAP_PATH = (
+    'CASE WHEN regexp_full_match(CAST("_e"."key" AS VARCHAR), \'[A-Za-z_][A-Za-z0-9_]*\') '
+    'THEN CAST("_e"."key" AS VARCHAR) '
+    "ELSE '[''' || replace(CAST(\"_e\".\"key\" AS VARCHAR), '''', '''''') || ''']' END"
+)
+
+
+def _flatten_join(src: exp.Expression, lists: set[str], maps: set[str], used: set[str]) -> exp.Join | None:
+    """Snowflake [LATERAL] FLATTEN(input => x) f, or TABLE(FLATTEN(...)) f, as a DuckDB lateral join
+    giving VALUE, INDEX (from 0), KEY and PATH ('[i]' for a list, the key or ['key'] for a map)."""
+    inner, alias = src.this, src.args.get("alias")
+    if not (isinstance(inner, exp.Explode) and isinstance(inner.this, exp.Kwarg) and alias is not None):
+        return None
+    arg = inner.this
+    if arg.this.name.lower() != "input" or not isinstance(arg.expression, exp.Column):
+        return None
+    name = arg.expression.name.lower()  # sets of lower-case column names
+    if name in maps:
+        sel = f'"_e"."key" AS "key", "_e"."value" AS "value", CAST(NULL AS BIGINT) AS "index", {_MAP_PATH} AS "path"'
+        frm = 'unnest(map_entries(_wdg_list)) AS "_u"("_e")'
+    elif name in lists and not used - {"value"}:
+        sel, frm = '"_v" AS "value"', 'unnest(_wdg_list) AS "_u"("_v")'
+    elif name in lists:
+        sel = (
+            '"_v" AS "value", "_o" - 1 AS "index", CAST(NULL AS VARCHAR) AS "key", '
+            "'[' || CAST(\"_o\" - 1 AS VARCHAR) || ']' AS \"path\""
+        )
+        frm = 'unnest(_wdg_list) WITH ORDINALITY AS "_u"("_v", "_o")'
+    else:
+        return None
+    return _lateral_join(f"CROSS JOIN LATERAL (SELECT {sel} FROM {frm}) AS {_q(alias.name)}", arg.expression)
+
+
+def _unnest_joins(tree: exp.Expression, lists: set[str], maps: set[str]) -> None:
+    """ClickHouse ARRAY JOIN x AS s, Snowflake FLATTEN, and Spark posexplode / LATERAL explode joins
+    as DuckDB unnest joins: sqlglot keeps the first two as they are, which DuckDB cannot parse,
+    and writes a broken join for the last."""
+    for sel in list(tree.find_all(exp.Select)):
+        moved = []
+        for lat in list(sel.args.get("laterals") or []):  # LATERAL VIEW posexplode(x) t AS pos, s
+            if isinstance(lat.this, exp.Posexplode):
+                j = _explode_join(lat)
+                if j is not None:
+                    lat.pop()
+                    moved.append(j)
+        for j in moved:
+            sel.append("joins", j)
     for j in list(tree.find_all(exp.Join)):
         src = j.this
         if (j.args.get("kind") or "").upper() == "ARRAY":
@@ -152,16 +263,18 @@ def _unnest_joins(tree: exp.Expression) -> None:
                 continue
             alias = exp.TableAlias(this=exp.to_identifier(f"_aj_{name}"), columns=[exp.to_identifier(name)])
             j.replace(exp.Join(this=exp.Unnest(expressions=[lst.copy()], alias=alias)))
-        elif isinstance(src, exp.Lateral) and isinstance(src.this, exp.Explode):
-            arg, alias = src.this.this, src.args.get("alias")
-            if not (isinstance(arg, exp.Kwarg) and arg.this.name.lower() == "input" and alias is not None):
-                continue
-            f = alias.name.lower()
-            used = {c.name.lower() for c in tree.find_all(exp.Column) if c.table.lower() == f}
-            if used - {"value"}:
-                continue
-            ta = exp.TableAlias(this=exp.to_identifier(alias.name), columns=[exp.to_identifier("value")])
-            j.replace(exp.Join(this=exp.Unnest(expressions=[arg.expression.copy()], alias=ta)))
+        elif isinstance(src, (exp.Lateral, exp.TableFromRows)) and isinstance(
+            src.this, (exp.Explode, exp.ExplodeOuter)
+        ):
+            alias = src.args.get("alias")
+            if isinstance(src.this.this, exp.Kwarg):
+                f = alias.name.lower() if alias is not None else ""
+                used = {c.name.lower() for c in tree.find_all(exp.Column) if c.table.lower() == f}
+                new = _flatten_join(src, lists, maps, used)
+            else:
+                new = _explode_join(src) if isinstance(src, exp.Lateral) else None
+            if new is not None:
+                j.replace(new)
 
 
 def _q(name: str) -> str:

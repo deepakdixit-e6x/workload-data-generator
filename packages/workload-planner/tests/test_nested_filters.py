@@ -141,8 +141,10 @@ def test_integer_map_keys_are_not_moved_like_list_subscripts():
 def test_unsupported_nested_conditions_stay_approximate():
     qs = {
         "negative_subscript": "SELECT id FROM events WHERE scores[-1] = 3",  # NULL in Spark
-        "not_exists": "SELECT id FROM events WHERE NOT exists(items, x -> x.qty > 3)",
-        "posexplode": "SELECT id FROM events LATERAL VIEW posexplode(scores) x AS p, v WHERE v = 3",
+        # NOT of a body with two conditions is an OR: not modeled
+        "not_exists_and": "SELECT id FROM events WHERE NOT exists(items, x -> x.qty > 3 AND x.sku = 'A')",
+        # a position range does not pin an element
+        "posexplode_range": "SELECT id FROM events LATERAL VIEW posexplode(scores) x AS p, v WHERE p > 1 AND v = 3",
     }
     w = Workload("databricks", ddl=(("events.sql", SPARK_DDL),), queries=tuple(Query(k, q) for k, q in qs.items()))
     r = plan(w, seed=1, size="200KB")
