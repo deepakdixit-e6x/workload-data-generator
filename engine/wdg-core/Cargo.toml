@@ -17,3 +17,7 @@ arrow-schema.workspace = true
 parquet.workspace = true
 arrow-ipc.workspace = true
 arrow-avro.workspace = true
+object_store.workspace = true
+tokio.workspace = true
+futures.workspace = true
+url.workspace = true

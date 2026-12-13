@@ -20,6 +20,11 @@ arrow-schema = { version = "60", features = ["canonical_extension_types"] }
 # Arrow IPC files and Avro object container files (D4)
 arrow-ipc = { version = "60", features = ["zstd", "lz4"] }
 arrow-avro = { version = "60", default-features = false, features = ["deflate", "snappy", "zstd", "canonical_extension_types"] }
+# object-store output (D5): S3, GCS and Azure clients over one interface, rustls TLS
+object_store = { version = "0.14", default-features = false, features = ["aws", "gcp", "azure"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+futures = { version = "0.3", default-features = false, features = ["std"] }
+url = "2"
 parquet = { version = "60", default-features = false, features = ["arrow", "zstd", "snap", "arrow_canonical_extension_types"] }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
 

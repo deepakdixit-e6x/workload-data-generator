@@ -86,7 +86,7 @@ the L1/L2 solver's error on TPC-DS.
 | Name rules | Opt-in, enabled by default, versioned |
 | History sources | Databricks, then Snowflake, then Trino |
 | Formats | Parquet first; CSV, Avro, Arrow; Iceberg and Delta on Parquet |
-| Sinks | Local FS, S3 and S3-compatible, GCS, Azure Blob/ADLS |
+| Sinks | Local FS, S3 and S3-compatible, GCS, Azure Blob/ADLS (implemented: docs/design/sinks.md) |
 | Iceberg/Delta determinism | Data files identical; table metadata (snapshot IDs, timestamps) need not be |
 | Performance | Linear scaling with cores until disk or network saturates; bounded memory |
 | Implementation | Python planner + Rust execution engine (see "Implementation language") |

@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.5",
+ "$comment": "workload-data-generator.manifest/1.6",
  "$defs": {
   "BatchOutput": {
    "additionalProperties": false,
@@ -370,6 +370,18 @@
   "engine_version": {
    "title": "Engine Version",
    "type": "string"
+  },
+  "location": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Location"
   },
   "manifest_format": {
    "title": "Manifest Format",

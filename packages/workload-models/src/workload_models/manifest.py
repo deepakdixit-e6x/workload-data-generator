@@ -16,8 +16,9 @@ from .plan import Int, Model
 
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
-# 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro
-MANIFEST_FORMAT_MINOR = 5
+# 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro;
+# 1.6: location
+MANIFEST_FORMAT_MINOR = 6
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -88,6 +89,8 @@ class GenerationManifest(Model):
     parquet: ParquetOutput | None = None  # set when data_format is "parquet"
     arrow: BatchOutput | None = None  # set when data_format is "arrow"
     avro: BatchOutput | None = None  # set when data_format is "avro"
+    # object-store output: the folder's URL without credentials, query or fragment; None on local disk
+    location: str | None = None
 
     @field_validator("manifest_format")
     @classmethod
