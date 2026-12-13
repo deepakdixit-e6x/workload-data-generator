@@ -7,6 +7,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use serde_json::Value as J;
 
+use crate::fk::FkChoice;
 use crate::keys::{IntKey, Size};
 use crate::prng::stream_key;
 use crate::render::{parse_date, parse_decimal, parse_time, parse_timestamp, ColType, Value};
@@ -166,7 +167,7 @@ pub enum Gen {
         parent: usize,
         pcol: usize,
         rel: String,
-        kparent: u64,
+        choice: Box<FkChoice>,
     },
     CalSeq {
         start: i64,
@@ -296,6 +297,25 @@ fn prob(v: &J) -> R<(u128, u128)> {
         return Err(format!("probability out of [0, 1]: {v}"));
     }
     Ok((n as u128, d))
+}
+
+type FkTier = crate::fk::Tier;
+
+/// A foreign key's `distribution`: "uniform" (no tiers) or {"kind": "tiers", "tiers": [...]}.
+fn fk_tiers(d: &J) -> R<Vec<FkTier>> {
+    if d.as_str() == Some("uniform") {
+        return Ok(Vec::new());
+    }
+    if s(d, "kind")? != "tiers" {
+        return Err(format!("unknown foreign key distribution {d}"));
+    }
+    let ts = get(d, "tiers")?.as_array().ok_or("tiers")?;
+    if ts.is_empty() {
+        return Err("tiers must not be empty".into());
+    }
+    ts.iter()
+        .map(|t| Ok((prob(get(t, "parents")?)?, prob(get(t, "share")?)?)))
+        .collect()
 }
 
 fn gcd(a: u128, b: u128) -> u128 {
@@ -738,6 +758,7 @@ impl Plan {
             }
             let mut columns = Vec::new();
             let mut int_key = None;
+            let mut fk_dists: HashMap<String, Vec<FkTier>> = HashMap::new();
             for c in get(t, "columns")?.as_array().ok_or("columns")? {
                 let cname = s(c, "name")?.to_string();
                 let ty = ColType::parse(s(c, "type")?);
@@ -799,11 +820,23 @@ impl Plan {
                         let (parent, pcol) = parent_ref(g).map_err(at)?;
                         let rel = s(g, "relationship")?.to_string();
                         let kparent = stream_key(&[&seed, &name, &rel, "parent"]);
+                        let khot = stream_key(&[&seed, &name, &rel, "hot"]);
+                        let tiers = fk_tiers(get(g, "distribution")?).map_err(at)?;
+                        let choice =
+                            FkChoice::new(kparent, khot, rows[parent], &tiers).map_err(at)?;
+                        if let Some(prev) = fk_dists.get(&rel) {
+                            if *prev != tiers {
+                                return Err(at(format!(
+                                    "columns of relationship {rel} have different distributions"
+                                )));
+                            }
+                        }
+                        fk_dists.insert(rel.clone(), tiers);
                         Gen::ForeignKey {
                             parent,
                             pcol,
                             rel,
-                            kparent,
+                            choice: Box::new(choice),
                         }
                     }
                     "calendar_sequence" => Gen::CalSeq {

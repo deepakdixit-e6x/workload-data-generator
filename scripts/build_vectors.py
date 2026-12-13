@@ -184,6 +184,43 @@ def nested_literals_plan() -> dict:
     return json.loads(dump_plan(load_plan(json.dumps(d))))
 
 
+FK_SKEW_DDL = """
+CREATE TABLE cust (c_id INTEGER PRIMARY KEY, c_name VARCHAR);
+CREATE TABLE item (i_id INTEGER PRIMARY KEY, i_name VARCHAR);
+CREATE TABLE solo (o_id INTEGER PRIMARY KEY);
+CREATE TABLE pair (p_a INTEGER, p_b INTEGER, p_note VARCHAR, PRIMARY KEY (p_a, p_b));
+CREATE TABLE sale (
+  s_no INTEGER PRIMARY KEY,
+  s_cust INTEGER REFERENCES cust (c_id),
+  s_item INTEGER REFERENCES item (i_id),
+  s_solo INTEGER REFERENCES solo (o_id),
+  s_pa INTEGER, s_pb INTEGER, s_amt INTEGER,
+  FOREIGN KEY (s_pa, s_pb) REFERENCES pair (p_a, p_b)
+);
+"""
+FK_SKEW_QUERIES = """
+SELECT count(*) FROM sale JOIN cust ON s_cust = c_id WHERE c_name = 'Ann';
+SELECT s_amt FROM sale JOIN pair ON s_pa = p_a AND s_pb = p_b WHERE p_note = 'x';
+SELECT i_name, sum(s_amt) FROM sale JOIN item ON s_item = i_id GROUP BY i_name;
+"""
+
+
+def fk_skew_plan() -> dict:
+    """Skewed foreign keys (plan format 1.4): the default tiers on a 300-row parent, a 7-row parent
+    (its first tier still gets one parent), a one-row parent, a two-column foreign key, given tiers
+    with a share-0 tier, and witness rows pinning parents."""
+    w = Workload("duckdb", (("fk.sql", FK_SKEW_DDL),), (Query("q.sql", FK_SKEW_QUERIES),))
+    counts = {"cust": 300, "item": 7, "solo": 1, "pair": 20, "sale": 400}
+    classes = {t: {"class": "fact" if t == "sale" else "dimension"} for t in counts}
+    skew = {"sale(s_item)->item(i_id)": [("1/2", 1), ("1/2", 0)]}
+    d = json.loads(plan(w, seed=11, row_counts=counts, overrides=classes, chunk_size=3000, fk_skew=skew).to_json())
+    for t in d["tables"]:
+        for c in t["columns"]:
+            if c["generator"]["kind"] == "string":
+                c["generator"]["length"] = {"min": 1, "max": 4}
+    return json.loads(dump_plan(load_plan(json.dumps(d))))
+
+
 JSON_STRINGS = ["", "plain", 'q"uote', "back\\slash", "tab\there", "nl\n", "\x00\x1f\x7f", "Ünï列"]
 
 
@@ -260,6 +297,7 @@ FILES = {
     "tpch_2mb.json": lambda: plan_vectors(tpch_plan(), full_text=False),
     "nested_plan.json": nested_vectors,  # plan format 1.1
     "nested_literals_plan.json": lambda: plan_vectors(nested_literals_plan(), full_text=True),  # 1.3
+    "fk_skew_plan.json": lambda: plan_vectors(fk_skew_plan(), full_text=True),  # 1.4
 }
 
 

@@ -90,6 +90,15 @@ Bad arguments raise `ValueError`; a workload no plan can be made for raises `Pla
   the `witness_variants` most-run variants (default 3) get witness rows and appear in
   `queries.items`. The rest are counted as `not_witnessed` in `queries.summary`, and `verify` does
   not run them. A history of 10,000 variants of one query plans in a few seconds.
+- **Foreign keys can be skewed.** `plan(fk_skew="default")` (the default) gives foreign keys from
+  fact to dimension tables a moderate skew: the hottest 1% of parents get 1/5 of the child rows,
+  the next 9% get 3/10, the other 90% get 1/2. Others stay uniform. Column statistics on the
+  foreign key column override it (distinct count: parents never referenced stay childless;
+  frequent values, with value statistics allowed: the hottest parents at their observed share).
+  `fk_skew="uniform"` turns it off (the data plans made before skew); a mapping
+  `{relationship id: "uniform" | "default" | [(parents, share), ...]}` sets single relationships.
+  `relationships[].fan_out` records the choice and where it came from; `verify_data` reports the
+  observed spread. Skew is not fitted to history yet.
 - **Observed numbers are recorded as targets.** For each witnessed history query and each template,
   `observed` gives what the engine reported for its runs: `result_rows`, `rows_scanned`,
   `bytes_scanned`, `duration_ms`, each as `runs` reporting it, `min`, `max` and exact `mean`. They

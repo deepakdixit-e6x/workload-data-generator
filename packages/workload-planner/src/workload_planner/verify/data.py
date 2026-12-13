@@ -193,7 +193,10 @@ def verify_data(
             f"SELECT count(*) FROM {child} AS c WHERE {not_null} "
             f"AND NOT EXISTS (SELECT 1 FROM {parent} AS p WHERE {on})"
         ).fetchone()[0]
-        fk_rows.append({"relationship": r["id"], "orphans": orphans})
+        row = {"relationship": r["id"], "orphans": orphans}
+        if r.get("fan_out"):
+            row["spread"] = _spread(con, plan, r, child)
+        fk_rows.append(row)
 
     located = sorted(
         {(loc["catalog"] or "memory", loc["schema"] or "main") for t in tables.values() if (loc := t.get("location"))}
@@ -240,6 +243,67 @@ def verify_data(
 # is at most ln 2 (actual within a factor of two of the target); the run passes when the median
 # over the targeted templates does. Reported as pass / warn: it never changes `ok`.
 ACCEPT_ABS_LOG_RATIO = round(math.log(2), 6)
+
+
+def _distribution(plan: dict[str, Any], r: dict[str, Any]) -> Any:
+    t = next(t for t in plan["tables"] if t["name"] == r["child"])
+    c = next(c for c in t["columns"] if c["name"] == r["child_columns"][0])
+    return c["generator"].get("distribution", "uniform") if c["generator"]["kind"] == "foreign_key" else "uniform"
+
+
+def planned_spread(dist: Any, parents: int, children: int) -> tuple[Fraction, float]:
+    """Expected share of the children held by the hottest 1% of parents (exact, by rank), and the
+    expected share of parents without children (rounded), under a foreign key's distribution."""
+    top = -(-parents // 100)
+    tiers = (
+        [(Fraction(1), Fraction(1))]
+        if dist == "uniform"
+        else [(Fraction(t["parents"]), Fraction(t["share"])) for t in dist["tiers"]]
+    )
+    bounds, cum, lo = [], Fraction(0), 0
+    for i, (f, sh) in enumerate(tiers):
+        cum += f
+        hi = parents if i == len(tiers) - 1 else min(parents, -((-cum.numerator * parents) // cum.denominator))
+        bounds.append((lo, hi, sh))
+        lo = hi
+    live = [(a, b, sh) for a, b, sh in bounds if b > a and sh > 0] or [(0, parents, Fraction(1))]
+    total = sum(sh for _, _, sh in live)
+    top_share = sum((sh / total) * Fraction(max(0, min(b, top) - a), b - a) for a, b, sh in live)
+    empty = 0.0
+    for a, b, sh in bounds:
+        per = children * float(sh / total) / (b - a) if (a, b, sh) in live else 0.0
+        empty += (b - a) * math.exp(-per) if b > a else 0.0
+    return top_share, empty / parents if parents else 0.0
+
+
+def _spread(con: Any, plan: dict[str, Any], r: dict[str, Any], child: str) -> dict[str, Any]:
+    """How the generated children spread over parents: the share held by the hottest 1% of
+    parents and the share of parents without children, observed and planned."""
+    parents = next(t["rows"] for t in plan["tables"] if t["name"] == r["parent"])
+    cols = ", ".join(_q(c) for c in r["child_columns"])
+    not_null = " AND ".join(f"{_q(c)} IS NOT NULL" for c in r["child_columns"])
+    counts = [
+        n
+        for (n,) in con.execute(
+            f"SELECT count(*) AS n FROM {child} WHERE {not_null} GROUP BY {cols} ORDER BY n DESC"
+        ).fetchall()
+    ]
+    children, top = sum(counts), -(-parents // 100)
+    planned_top, planned_empty = planned_spread(_distribution(plan, r), parents, children)
+    return {
+        "distribution": r["fan_out"]["distribution"],
+        "source": r["fan_out"]["source"],
+        "parents": parents,
+        "children": children,
+        "top_1pct_share": _dec(Fraction(sum(counts[:top]), children or 1)),
+        "planned_top_1pct_share": _dec(planned_top),
+        "childless_share": _dec(Fraction(parents - len(counts), parents or 1)),
+        "planned_childless_share": f"{planned_empty:.4f}",
+    }
+
+
+def _dec(f: Fraction) -> str:
+    return f"{float(f):.4f}"
 
 
 def log_ratio(actual: Fraction, target: Fraction) -> float:

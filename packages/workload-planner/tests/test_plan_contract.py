@@ -57,7 +57,7 @@ def _plan_text(name: str) -> str:
 def test_benchmark_plans_round_trip_through_the_contract(name):
     text_ = _plan_text(name)
     p = load_plan(text_)
-    assert p.plan_format == PLAN_FORMAT == "workload-data-generator.plan/1.3"
+    assert p.plan_format == PLAN_FORMAT == "workload-data-generator.plan/1.4"
     assert dump_plan(p) == text_
     assert dump_plan(Plan.model_validate_json(dump_plan(p))) == text_
 
@@ -78,7 +78,7 @@ def test_unknown_major_is_refused(fmt):
 
 def test_newer_minor_is_refused_and_older_text_is_not_a_plan():
     d = _tpch()
-    d["plan_format"] = "workload-data-generator.plan/1.4"
+    d["plan_format"] = "workload-data-generator.plan/1.5"
     with pytest.raises(PlanFormatError, match="newer"):
         load_plan(json.dumps(d))
     d["plan_format"] = "workload-data-generator.plan/1.0"  # an older minor is read

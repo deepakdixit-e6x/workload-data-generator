@@ -67,11 +67,11 @@ impl Plan {
                 parent,
                 pcol,
                 rel,
-                kparent,
+                choice,
             } => {
                 let prow = match w.and_then(|w| w.fk_rows.get(rel)) {
                     Some(r) => *r,
-                    None => bounded_u64(self.tables[*parent].rows, *kparent, row, 0),
+                    None => choice.parent_row(row),
                 };
                 self.value(*parent, prow, *pcol)
             }

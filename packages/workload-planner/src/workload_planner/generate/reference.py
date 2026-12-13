@@ -82,6 +82,55 @@ def chance(p: Fraction, k: int, row: int, i: int) -> bool:
     return bounded(p.denominator, k, row, i) < p.numerator
 
 
+class FkChoice:
+    """Parent row choice of one foreign key relationship (section 4.2): uniform, or tiers of a
+    seeded rank permutation."""
+
+    def __init__(self, k_parent: int, k_hot: int, n: int, distribution: Any):
+        self.k, self.n = k_parent, n
+        self.live: list[tuple[int, int]] = []  # (B_(i-1), B_i) of the live tiers
+        self.thresholds: list[int] = []
+        self.d = 1
+        if distribution == "uniform" or distribution is None:
+            return
+        if n > 2**63:
+            raise GenerationError(f"skewed foreign key with {n} parent rows (at most 2^63)")
+        bounds, cum, lo = [], Fraction(0), 0
+        tiers = distribution["tiers"]
+        for i, t in enumerate(tiers):
+            cum += Fraction(t["parents"])
+            hi = n if i == len(tiers) - 1 else min(n, -((-cum.numerator * n) // cum.denominator))
+            bounds.append((lo, hi, Fraction(t["share"])))
+            lo = hi
+        live = [(a, b, sh) for a, b, sh in bounds if b > a and sh > 0]
+        if not live:
+            return
+        total = sum(sh for _, _, sh in live)
+        ws = [sh / total for _, _, sh in live]
+        self.d = math.lcm(*(w.denominator for w in ws))
+        acc = Fraction(0)
+        for (a, b, _), w in zip(live, ws, strict=True):
+            acc += w
+            self.live.append((a, b))
+            self.thresholds.append(int(acc * self.d))
+        if n == 1:
+            self.a, self.b = 1, 0
+        else:
+            a = 1 + draw(k_hot, 0, 0) % (n - 1)
+            while math.gcd(a, n) != 1:
+                a = 1 if a == n - 1 else a + 1
+            self.a, self.b = a, draw(k_hot, 0, 1) % n
+
+    def parent_row(self, row: int) -> int:
+        if not self.live:
+            return bounded(self.n, self.k, row, 0)
+        u = bounded(self.d, self.k, row, 0)
+        j = next(j for j, t in enumerate(self.thresholds) if u < t)
+        lo, hi = self.live[j]
+        rank = lo + bounded(hi - lo, self.k, row, 2)  # draws 0 and 1 may go to the tier choice
+        return (self.a * rank + self.b) % self.n
+
+
 def string_at(kl: int, kv: int, row: int, lo: int, hi: int) -> str:
     n = lo + bounded(hi - lo + 1, kl, row, 0)
     out: list[str] = []
@@ -372,14 +421,24 @@ class ReferenceGenerator:
         self.order = {n: [c["name"] for c in t["columns"]] for n, t in self.tables.items()}
         self.witness = {t: {int(w["row"]): w for w in ws} for t, ws in p["witnesses"].items()}
         self.int_keys: dict[str, IntKey] = {}
-        self.k_parent: dict[tuple[str, str], int] = {}
+        self.fk: dict[tuple[str, str], FkChoice] = {}
+        self.fk_dist: dict[tuple[str, str], Any] = {}
         for n, cols in self.cols.items():
             for c in cols.values():
                 g = c.gen
                 if g["kind"] == "key_int":
                     self.int_keys[n] = IntKey(self.n_rows[n], [int(v) for v in g["literals"]])
                 if g["kind"] == "foreign_key":
-                    self.k_parent[(n, g["relationship"])] = stream_key(seed, n, g["relationship"], "parent")
+                    rel = g["relationship"]
+                    choice = FkChoice(
+                        stream_key(seed, n, rel, "parent"),
+                        stream_key(seed, n, rel, "hot"),
+                        self.n_rows[g["parent"]],
+                        g.get("distribution", "uniform"),
+                    )
+                    if (n, rel) in self.fk and self.fk_dist[(n, rel)] != g.get("distribution", "uniform"):
+                        raise GenerationError(f"columns of relationship {rel} have different distributions")
+                    self.fk[(n, rel)], self.fk_dist[(n, rel)] = choice, g.get("distribution", "uniform")
         self._cache: dict[tuple[str, int, str], Any] = {}
         self.touched: dict[str, set[int]] = {}  # rows of other tables read while computing values
 
@@ -459,7 +518,7 @@ class ReferenceGenerator:
             rel = g["relationship"]
             prow = (w or {}).get("fk_rows", {}).get(rel)
             if prow is None:
-                prow = bounded(self.n_rows[g["parent"]], self.k_parent[(t, rel)], row, 0)
+                prow = self.fk[(t, rel)].parent_row(row)
             return self._final(g["parent"], int(prow), g["parent_column"])
         if k == "calendar_sequence":
             return dt.date.fromisoformat(g["start"]) + dt.timedelta(days=row)

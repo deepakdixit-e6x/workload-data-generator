@@ -435,6 +435,18 @@ matched from history/statistics. The parent key is computed from that index
 via the parent's key construction; parents are never loaded. Configurable
 orphan rate (default 0) produces keys outside the parent's key set.
 
+Implemented (plan format 1.4, `generator-semantics.md` 4.2): `uniform`, or `tiers` over a seeded
+affine permutation of parent rows (hot parents spread over the key range). The planner skews
+foreign keys from fact to dimension tables by default (the hottest 1% of parents get 1/5 of the
+rows, the next 9% get 3/10, the other 90% get 1/2) and keeps the others uniform. Column statistics
+on a single-column foreign key take precedence: the distinct count makes the unreferenced share of
+parents childless; with value-bearing statistics, the frequent values become the hottest tier at
+their observed share. `plan(fk_skew=...)` takes "uniform" (every foreign key even, as before
+1.4) or per-relationship settings; `relationships[].fan_out` records each choice and its source.
+`verify_data` reports, per skewed or uniform foreign key, the share of children held by the
+busiest 1% of parents and the share of childless parents, observed and planned. Orphan rates
+other than 0 are still refused.
+
 **Complex types.** Struct, array, and map follow v1 rules: recursive
 addressing, distinct null/empty/null-element states, unique non-null map keys
 with bounded deterministic selection, maximum depth 8. Implemented in plan
@@ -539,7 +551,8 @@ Implemented (plan format 1.2, `plan/solver.py`, decision 0002): queries whose
 result is their qualifying rows, joined along generated foreign keys from one
 root table, are modeled; targets are selectivities on the root's customer row
 count. The solver sets literal weights and the upper bounds of uniform domains
-(range coverage); join fan-out is fixed by uniform foreign keys. Each template
+(range coverage); join fan-out is not a variable (foreign keys are uniform or skewed
+independently of filters, see "Foreign keys"). Each template
 in `plan.json` reports its target, estimate and status (solved, compromise,
 not_modeled with a reason); `verify_data` adds actual rows and the median
 absolute log-ratio error. Rows scanned (L2) are reported only: generated files
@@ -551,8 +564,8 @@ the branches' miss chances; ORs of literals on one column are one exact literal
 union), IN lists, `<>` / NOT IN / NOT LIKE (the rows that avoid the values;
 the values' mixture weights are solved down), and ranges on string columns
 (their share of background strings counted exactly in byte order; not a
-variable). Join fan-out stays fixed at one parent per child row: a skewed
-foreign-key distribution would change the generators and is not done.
+variable). Skewed foreign keys (plan format 1.4) exist but are not fitted to history: the
+expected share of children whose parent passes a filter is still the filter's selectivity.
 
 Acceptance: a template passes when |ln((actual + 1) / (target + 1))| ≤ ln 2
 (within a factor of two), a run when the median over its targeted templates

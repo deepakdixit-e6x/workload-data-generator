@@ -35,6 +35,7 @@ from .plan.build import (
     history_queries_only,
     jsonable,
 )
+from .plan.domains import FK_SKEW_MODES, check_tiers
 from .plan.report import render_report
 from .workload import Workload
 
@@ -177,6 +178,7 @@ def plan(
     name_rules: bool = True,
     chunk_size: int | str = DEFAULT_CHUNK_BYTES,
     witness_variants: int = DEFAULT_WITNESS_VARIANTS,
+    fk_skew: str | Mapping[str, Any] = "default",
 ) -> PlanResult:
     """Plan synthetic data for the workload.
 
@@ -186,6 +188,13 @@ def plan(
     inferred from column and table names. History queries of the same shape (template) with other
     literals are grouped: the `witness_variants` most-run ones get witness rows. Raises ValueError
     for bad arguments and PlanningError (with `.diags`) when no plan can be made.
+
+    `fk_skew` sets how generated foreign keys spread over their parents: "default" skews foreign
+    keys from fact to dimension tables (the hottest 1% of parents get 1/5 of the rows, the next 9%
+    get 3/10) unless column statistics or history say otherwise, and keeps others uniform;
+    "uniform" spreads every foreign key evenly (the data of plans before skew). A mapping
+    {relationship id: "default" | "uniform" | [(parents, share), ...]} sets single relationships;
+    tiers are exact fractions (int, Fraction or "p/q"), hottest first, each column summing to 1.
     """
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**64:
         raise ValueError("seed must be an unsigned 64-bit integer")
@@ -193,6 +202,19 @@ def plan(
         raise ValueError("give size or scale_factor, not both")
     if isinstance(witness_variants, bool) or not isinstance(witness_variants, int) or witness_variants < 1:
         raise ValueError("witness_variants must be a positive integer")
+    if isinstance(fk_skew, str):
+        if fk_skew not in FK_SKEW_MODES:
+            raise ValueError(f"fk_skew must be one of {', '.join(FK_SKEW_MODES)}, or a mapping")
+    elif isinstance(fk_skew, Mapping):
+        for k, v in fk_skew.items():
+            if isinstance(v, str):
+                if v not in FK_SKEW_MODES:
+                    raise ValueError(f"fk_skew[{k!r}] must be one of {', '.join(FK_SKEW_MODES)}, or tiers")
+            else:
+                check_tiers(v, f"fk_skew[{k!r}]")
+        fk_skew = dict(fk_skew)
+    else:
+        raise ValueError("fk_skew must be 'default', 'uniform' or a mapping")
     counts, fixed = _row_counts(row_counts or {})
     if size is None and scale_factor is None and not counts:
         raise ValueError("give size or scale_factor, or row_counts for exact counts")
@@ -224,6 +246,7 @@ def plan(
         table_counts=[(c.catalog, c.schema, c.table, c.rows) for c in workload.table_counts],
         column_stats=list(workload.column_stats),
         stats_values=workload.stats_values,
+        fk_skew=fk_skew,
     )
     result, diags, _ = build_plan(inputs)
     out = PlanResult(jsonable(result), diags.items)

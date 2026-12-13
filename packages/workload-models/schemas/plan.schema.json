@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.plan/1.3",
+ "$comment": "workload-data-generator.plan/1.4",
  "$defs": {
   "Binary": {
    "additionalProperties": false,
@@ -1028,6 +1028,88 @@
    "title": "DomainGroup",
    "type": "object"
   },
+  "FanOut": {
+   "additionalProperties": false,
+   "properties": {
+    "distribution": {
+     "enum": [
+      "uniform",
+      "tiers"
+     ],
+     "title": "Distribution",
+     "type": "string"
+    },
+    "reason": {
+     "title": "Reason",
+     "type": "string"
+    },
+    "source": {
+     "enum": [
+      "given",
+      "column_stats",
+      "history",
+      "default",
+      "uniform"
+     ],
+     "title": "Source",
+     "type": "string"
+    }
+   },
+   "required": [
+    "distribution",
+    "source",
+    "reason"
+   ],
+   "title": "FanOut",
+   "type": "object"
+  },
+  "FkTier": {
+   "additionalProperties": false,
+   "properties": {
+    "parents": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Parents",
+     "type": "string"
+    },
+    "share": {
+     "description": "exact number p/q",
+     "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$",
+     "title": "Share",
+     "type": "string"
+    }
+   },
+   "required": [
+    "parents",
+    "share"
+   ],
+   "title": "FkTier",
+   "type": "object"
+  },
+  "FkTiers": {
+   "additionalProperties": false,
+   "description": "Skewed parent choice (generator-semantics.md 4.2): parents ranked by a seeded permutation,\ncut into tiers; a child picks a tier by its share, then a parent uniformly in the tier.",
+   "properties": {
+    "kind": {
+     "const": "tiers",
+     "title": "Kind",
+     "type": "string"
+    },
+    "tiers": {
+     "items": {
+      "$ref": "#/$defs/FkTier"
+     },
+     "title": "Tiers",
+     "type": "array"
+    }
+   },
+   "required": [
+    "kind",
+    "tiers"
+   ],
+   "title": "FkTiers",
+   "type": "object"
+  },
   "ForeignKey": {
    "additionalProperties": false,
    "properties": {
@@ -1045,9 +1127,16 @@
      "title": "Component"
     },
     "distribution": {
-     "const": "uniform",
-     "title": "Distribution",
-     "type": "string"
+     "anyOf": [
+      {
+       "const": "uniform",
+       "type": "string"
+      },
+      {
+       "$ref": "#/$defs/FkTiers"
+      }
+     ],
+     "title": "Distribution"
     },
     "domain_group": {
      "anyOf": [
@@ -2335,6 +2424,17 @@
      },
      "title": "Child Columns",
      "type": "array"
+    },
+    "fan_out": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/FanOut"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     },
     "generator": {
      "title": "Generator",

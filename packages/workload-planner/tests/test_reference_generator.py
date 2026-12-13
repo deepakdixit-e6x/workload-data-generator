@@ -59,7 +59,9 @@ def test_known_values_of_the_mixing_function():
     assert sm(0x9E3779B97F4A7C15) == 0x6E789E6AA1B965F4
 
 
-@pytest.mark.parametrize("name", ["small_plan.json", "tpch_2mb.json", "nested_plan.json", "nested_literals_plan.json"])
+@pytest.mark.parametrize(
+    "name", ["small_plan.json", "tpch_2mb.json", "nested_plan.json", "nested_literals_plan.json", "fk_skew_plan.json"]
+)
 def test_plan_vectors_chunk_by_chunk(name):
     v = _vectors(name)
     g = ReferenceGenerator(v["plan"])

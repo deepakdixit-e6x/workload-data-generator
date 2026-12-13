@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -68,6 +69,9 @@ class PlanInputs:
     # (catalog, schema, table, column, metric, value text) from the engine's column statistics
     column_stats: list[tuple[str | None, str | None, str, str, str, str]] = field(default_factory=list)
     stats_values: bool = False  # value-bearing statistics (min, max, top_values) may be used
+    # parent skew of generated foreign keys: "default" (fact to dimension skewed unless statistics or
+    # history say otherwise), "uniform", or {relationship id: "default" | "uniform" | tiers}
+    fk_skew: Any = "default"
 
 
 class PlanningError(Exception):
@@ -346,6 +350,15 @@ def _column_stats(schema, inp: PlanInputs, diags: Diagnostics) -> dict[tuple[str
     return out
 
 
+def _fk_skew_json(opt: Any) -> Any:
+    if isinstance(opt, str):
+        return opt
+    return {
+        k: v if isinstance(v, str) else [[str(Fraction(f)), str(Fraction(s_))] for f, s_ in v]
+        for k, v in sorted(opt.items())
+    }
+
+
 def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, Any]]:
     diags = Diagnostics()
     for code, message in inp.notes:
@@ -371,8 +384,25 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
     usage = set().union(*(qa.usage for qa in analyses)) if analyses else set()
     classes = classify_tables(schema, rels, usage, counts, inp.fixed_tables, inp.overrides, inp.name_rules)
     reg = LiteralRegistry.build(analyses)
+    if isinstance(inp.fk_skew, Mapping):
+        ids = {r.id for r in rels if r.generator}
+        unknown = sorted(k for k in inp.fk_skew if k not in ids)
+        if unknown:
+            diags.error("input.unknown_relationship", f"fk_skew names unknown relationships: {', '.join(unknown)}")
+            raise PlanningError(diags)
+    customer_rows = {t: n for t, n in counts.items() if count_sources.get(t) in CUSTOMER_COUNT_SOURCES}
     plans, info = build_column_plans(
-        schema, rels, classes, reg, usage, groups, inp.name_rules, _column_stats(schema, inp, diags), inp.stats_values
+        schema,
+        rels,
+        classes,
+        reg,
+        usage,
+        groups,
+        inp.name_rules,
+        _column_stats(schema, inp, diags),
+        inp.stats_values,
+        inp.fk_skew,
+        customer_rows,
     )
     history_groups = _template_groups(analyses, inp)
     solved = None
@@ -474,6 +504,8 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
         **({"runs": dict(sorted(inp.runs.items()))} if inp.runs else {}),
         **({"witness_variants": inp.witness_variants} if inp.history else {}),
         **({"column_stats": sorted(inp.column_stats), "stats_values": inp.stats_values} if inp.column_stats else {}),
+        # foreign key skew changes the data; "uniform" generates what plans before skew did
+        **({"fk_skew": _fk_skew_json(inp.fk_skew)} if inp.fk_skew != "uniform" else {}),
         # observed result rows set literal weights and domains (result-size solver)
         **({"observed_result_rows": _observed_result_rows(inp)} if solved is not None else {}),
     }
@@ -605,6 +637,7 @@ def build_plan(inp: PlanInputs) -> tuple[dict[str, Any], Diagnostics, dict[str, 
                 "generator": r.generator,
                 "queries": len(r.queries),
                 **({"note": r.note} if r.note else {}),
+                **({"fan_out": info["fan_out"][r.id]} if r.id in info["fan_out"] else {}),
             }
             for r in rels
         ],

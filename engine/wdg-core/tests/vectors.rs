@@ -147,6 +147,11 @@ fn nested_literals_plan_matches_reference() {
 }
 
 #[test]
+fn fk_skew_plan_matches_reference() {
+    check_plan("fk_skew_plan.json");
+}
+
+#[test]
 fn json_strings() {
     let v = vectors("nested_plan.json");
     for c in arr(&v["json_string"]) {
