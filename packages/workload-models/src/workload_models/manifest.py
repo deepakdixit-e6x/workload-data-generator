@@ -38,7 +38,9 @@ class ChunkFile(Model):
     # default partition, which holds nulls and empty strings); those columns are not in the file
     partition: dict[str, str | None] | None = None
     rows: Int | None = None  # rows in the file (set for table formats, whose metadata needs them)
-    stats: str | None = None  # Delta data files: the add action's statistics (JSON)
+    # table-format data files: Delta, the add action's statistics (JSON); Iceberg, the manifest
+    # entry's metrics (JSON keyed by field id: size, values, nulls, nans, lower/upper as hex)
+    stats: str | None = None
 
 
 class MetadataFile(Model):
