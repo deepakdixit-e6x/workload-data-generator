@@ -4,7 +4,10 @@
 (as for `format="parquet"`) plus the table format's metadata, in the table's folder: `<out>/<table>/`
 for Delta, `<out>/<namespace>/<table>/` for Iceberg (below). The folder can be local or an object-store URL (`docs/design/sinks.md`).
 Metadata is written after every data file, just before `manifest.json`. A sharded run writes it
-in `merge_shards`. `manifest.json` records `table_format`, and each file's `rows`.
+in `merge_shards`. `manifest.json` records `table_format`, each file's `rows`, and (format 1.10)
+`metadata_files`: every table-format file with its size and SHA-256 (table metadata, manifest
+lists, manifests, Delta logs, then the catalog file), which `download` copies and `verify_data`
+checks. `relocate_tables(plan, folder)` rewrites them for another local folder (a copy).
 
 Determinism: data files are byte-identical for a given plan and options. Metadata is too, for a
 given output location. Iceberg metadata holds absolute paths, so it changes with the folder. No

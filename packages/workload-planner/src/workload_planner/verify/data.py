@@ -149,15 +149,15 @@ def verify_data(
     if missing:
         raise DataError(f"{data_dir} has no data for {', '.join(missing)}")
     file_problems = []
-    for t in manifest.tables:
-        for f in t.files:
-            path = data_dir / f.path
-            if not path.is_file():
-                file_problems.append({"path": f.path, "problem": "missing"})
-            elif path.stat().st_size != f.bytes:
-                file_problems.append({"path": f.path, "problem": "size differs from the manifest"})
-            elif check_files and _sha256(path) != f.sha256:
-                file_problems.append({"path": f.path, "problem": "SHA-256 differs from the manifest"})
+    # data files, then table-format files (Iceberg metadata, catalog file, Delta logs)
+    for f in [f for t in manifest.tables for f in t.files] + list(manifest.metadata_files or []):
+        path = data_dir / f.path
+        if not path.is_file():
+            file_problems.append({"path": f.path, "problem": "missing"})
+        elif path.stat().st_size != f.bytes:
+            file_problems.append({"path": f.path, "problem": "size differs from the manifest"})
+        elif check_files and _sha256(path) != f.sha256:
+            file_problems.append({"path": f.path, "problem": "SHA-256 differs from the manifest"})
     if file_problems:
         raise DataError(f"{len(file_problems)} files are missing or changed, e.g. {file_problems[0]}")
 

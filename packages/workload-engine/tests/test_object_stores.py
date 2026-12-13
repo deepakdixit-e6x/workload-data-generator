@@ -24,7 +24,15 @@ from pathlib import Path
 import pytest
 from test_verify_data import LAYOUT, _tpch
 
-from workload_engine import _engine, catalog_rows, download, generate, is_object_url, merge_shards
+from workload_engine import (
+    _engine,
+    catalog_rows,
+    download,
+    generate,
+    is_object_url,
+    merge_shards,
+    relocate_tables,
+)
 from workload_planner import verify_data
 
 VECTORS = Path(__file__).resolve().parents[2] / "workload-planner" / "tests" / "vectors"
@@ -107,6 +115,8 @@ def _az_container(base: str, name: str) -> None:
 def emulators(tmp_path_factory):
     tag = f"wdgtest-{os.getpid()}-{uuid.uuid4().hex[:6]}"
     s3p, gp, ap = _free_port(), _free_port(), _free_port()
+    # WDG_TEST_GCS_IMAGE=none: no GCS emulator (its arm64 image must be built by hand); gs:// tests skip
+    gcs = os.environ.get("WDG_TEST_GCS_IMAGE", "tustvold/fake-gcs-server") != "none"
     names = [f"{tag}-minio", f"{tag}-gcs", f"{tag}-azurite"]
     runs = [
         ["-p", f"127.0.0.1:{s3p}:9000", "-e", "MINIO_ROOT_USER=wdgtest", "-e", f"MINIO_ROOT_PASSWORD={SECRET}",
@@ -118,10 +128,11 @@ def emulators(tmp_path_factory):
     ]  # fmt: skip
     try:
         for name, args in zip(names, runs, strict=True):
-            subprocess.run(["docker", "run", "-d", "--rm", "--name", name, *args], check=True, capture_output=True)
+            if gcs or not name.endswith("-gcs"):
+                subprocess.run(["docker", "run", "-d", "--rm", "--name", name, *args], check=True, capture_output=True)
         for url in (
             f"http://127.0.0.1:{s3p}/minio/health/live",
-            f"http://127.0.0.1:{gp}/storage/v1/b",
+            *([f"http://127.0.0.1:{gp}/storage/v1/b"] if gcs else []),
             f"http://127.0.0.1:{ap}/",
         ):
             _wait(url)
@@ -140,11 +151,16 @@ def emulators(tmp_path_factory):
         }
         os.environ.update(env)
         _s3_bucket(s3p)
-        req = urllib.request.Request(f"http://127.0.0.1:{gp}/storage/v1/b?project=test", method="POST",
-                                     data=b'{"name":"wdg"}', headers={"Content-Type": "application/json"})  # fmt: skip
-        urllib.request.urlopen(req)
+        if gcs:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{gp}/storage/v1/b?project=test",
+                method="POST",
+                data=b'{"name":"wdg"}',
+                headers={"Content-Type": "application/json"},
+            )
+            urllib.request.urlopen(req)
         _az_container(f"http://127.0.0.1:{ap}", "wdg")
-        yield {"s3": "s3://wdg", "gs": "gs://wdg", "az": "az://wdg"}
+        yield {"s3": "s3://wdg", **({"gs": "gs://wdg"} if gcs else {}), "az": "az://wdg"}
     finally:
         subprocess.run(["docker", "rm", "-f", *names], capture_output=True)
 
@@ -170,6 +186,8 @@ STORES = ["s3", "gs", "az"]
 
 
 def _url(emulators, kind: str, name: str) -> str:
+    if kind not in emulators:
+        pytest.skip(f"no {kind} emulator (WDG_TEST_GCS_IMAGE=none)")
     return f"{emulators[kind]}/{name}-{uuid.uuid4().hex[:8]}"
 
 
@@ -296,3 +314,36 @@ def test_delta_tables_in_object_stores(emulators, tmp_path, kind):
     log = "nation/_delta_log/00000000000000000000.json"
     assert _engine.ObjectStore(url).get(log) == (tmp_path / "local" / log).read_bytes()
     assert local.table_format == "delta"
+
+
+@pytest.mark.engine
+@live
+@pytest.mark.parametrize("kind", STORES)
+@pytest.mark.parametrize("table_format", ["iceberg", "delta"])
+def test_download_table_formats(emulators, tmp_path, kind, table_format):
+    """download copies the table format's files with the data; verify_data reads the copy, and a
+    relocated Iceberg copy reads like one generated there."""
+    w, p = _tpch()
+    url = _url(emulators, kind, f"dl-{table_format}")
+    m = generate(p, url, format="parquet", table_format=table_format, layout=LAYOUT)
+    assert m.metadata_files
+    got = download(url, tmp_path / "copy")
+    assert got == m
+    store = _engine.ObjectStore(url)
+    for f in m.metadata_files:
+        assert (tmp_path / "copy" / f.path).read_bytes() == store.get(f.path), f.path
+    r = verify_data(p, w, tmp_path / "copy")
+    assert r.ok, (r.guaranteed_failures, r.primary_keys, r.foreign_keys)
+    local = relocate_tables(p, tmp_path / "copy")
+    assert local.location is None
+    if table_format == "delta":  # relative logs: unchanged
+        assert local.metadata_files == m.metadata_files
+        return
+    from pyiceberg.catalog.sql import SqlCatalog
+
+    copy = (tmp_path / "copy").resolve()
+    cat = SqlCatalog("wdg", uri=f"sqlite:///{copy / 'catalog.db'}", warehouse=copy.as_uri())
+    for t in local.tables:
+        table = cat.load_table((*t.iceberg.namespace, t.iceberg.name))
+        assert table.metadata.location == f"{copy.as_uri()}/{t.iceberg.folder}"
+        assert table.scan().to_arrow().num_rows == t.rows, t.name

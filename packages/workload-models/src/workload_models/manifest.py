@@ -17,8 +17,9 @@ from .plan import Int, Model
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
 # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet; 1.5: arrow, avro;
-# 1.6: location; 1.7: table_format, rows; 1.8: stats; 1.9: iceberg (table), iceberg_catalog
-MANIFEST_FORMAT_MINOR = 9
+# 1.6: location; 1.7: table_format, rows; 1.8: stats; 1.9: iceberg (table), iceberg_catalog;
+# 1.10: metadata_files
+MANIFEST_FORMAT_MINOR = 10
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -38,6 +39,15 @@ class ChunkFile(Model):
     partition: dict[str, str | None] | None = None
     rows: Int | None = None  # rows in the file (set for table formats, whose metadata needs them)
     stats: str | None = None  # Delta data files: the add action's statistics (JSON)
+
+
+class MetadataFile(Model):
+    """A file of a table format written with the data: Iceberg metadata, manifest lists and
+    manifests, the catalog file, or a Delta log, with its size and SHA-256."""
+
+    path: str  # relative to the output folder, '/'-separated
+    bytes: Int
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class IcebergTable(Model):
@@ -116,6 +126,9 @@ class GenerationManifest(Model):
     table_format: Literal["iceberg", "delta"] | None = None
     # the catalog file written with Iceberg tables; None when none was asked for
     iceberg_catalog: IcebergCatalog | None = None
+    # every table-format file (table metadata, then the catalog file), sorted by path; set with
+    # table_format on a manifest.json (shard manifests have none: merge_shards writes the metadata)
+    metadata_files: list[MetadataFile] | None = None
 
     @field_validator("manifest_format")
     @classmethod
