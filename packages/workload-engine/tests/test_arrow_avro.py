@@ -66,6 +66,8 @@ def _label(s: str, i: int = 0) -> tuple[tuple, int]:
 
 def _leaf(v, label: str) -> str:
     ct = col_type(label)
+    if isinstance(v, str) and ct.kind in ("time", "uuid"):
+        return v  # Delta stores them as their canonical text
     if ct.kind == "uuid" and isinstance(v, bytes):
         v = uuid.UUID(bytes=v)
     if ct.kind == "int":

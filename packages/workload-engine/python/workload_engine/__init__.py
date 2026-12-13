@@ -260,6 +260,7 @@ def _chunk_file(d: Mapping[str, Any], f: Mapping[str, Any], rows: bool = False) 
         sha256=f["sha256"],
         **({"partition": {n: v for n, v in part}} if part else {}),
         **({"rows": f["rows"]} if rows else {}),
+        **({"stats": f["stats"]} if rows and f.get("stats") is not None else {}),
     )
 
 
@@ -270,6 +271,8 @@ def _journal_entry(table: str, files: list[ChunkFile]) -> str:
         e: dict[str, Any] = {"path": f.path, "bytes": f.bytes, "sha256": f.sha256}
         if f.rows is not None:
             e["rows"] = f.rows
+        if f.stats is not None:
+            e["stats"] = f.stats
         if f.partition is not None:
             e["partition"] = [[n, v] for n, v in f.partition.items()]
         fs.append(e)
@@ -509,6 +512,11 @@ def generate(
     Table metadata is written with the manifest (by merge_shards for sharded runs); see
     docs/design/table-formats.md.
 
+    `table_format="delta"` (with format="parquet"): each table is also a Delta table
+    (<table>/_delta_log/00000000000000000000.json: protocol, metaData, one add action per file with
+    numRecords, nullCount and min/max statistics; partition columns from the layout, in folder
+    names as for plain Parquet).
+
     `shard=(k, n)`: write only shard k of n (see shard_chunks), for n processes or machines sharing
     the work; the manifest is manifest.shard-<k>-of-<n>.json, and merge_shards joins the n of them
     into manifest.json. Files do not depend on sharding.
@@ -570,7 +578,7 @@ def generate(
     files = dict(done)
     for w in todo:
         files[w] = []
-    for table, chunk, start, end, path, size, sha, part, rows in written:
+    for table, chunk, start, end, path, size, sha, part, rows, stats in written:
         files[(table, chunk)].append(
             ChunkFile(
                 chunk=chunk,
@@ -581,6 +589,7 @@ def generate(
                 sha256=sha,
                 **({"partition": {n: v for n, v in part}} if part else {}),
                 **({"rows": rows} if tf is not None else {}),
+                **({"stats": stats} if stats is not None else {}),
             )
         )
     files = {w: fs for w, fs in files.items() if fs}  # a partitioned chunk always has rows; kept safe
@@ -653,6 +662,8 @@ def _table_format(tf: str | None, format: str, p: Plan, layouts: Layouts) -> str
         tables.check_partition_columns(tf, t.name, t.columns, layouts.get(t.name, ([], []))[0])
         if tf == "iceberg":
             tables.iceberg_schema(t.columns)  # refuses what Iceberg cannot hold
+        else:
+            tables.delta_schema(t.columns)
     return tf
 
 

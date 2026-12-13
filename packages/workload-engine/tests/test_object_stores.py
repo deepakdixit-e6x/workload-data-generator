@@ -278,3 +278,16 @@ def test_iceberg_tables_in_object_stores(emulators, kind):
     snap = meta["snapshots"][0]["manifest-list"]
     assert snap.startswith(f"{url}/nation/metadata/") and store.head(snap[len(url) + 1 :]) is not None
     assert m.table_format == "iceberg"
+
+
+@pytest.mark.engine
+@live
+@pytest.mark.parametrize("kind", STORES)
+def test_delta_tables_in_object_stores(emulators, tmp_path, kind):
+    plan = _plan("tpch_2mb.json")
+    url = _url(emulators, kind, "delta")
+    local = generate(plan, tmp_path / "local", format="parquet", table_format="delta")
+    generate(plan, url, format="parquet", table_format="delta")
+    log = "nation/_delta_log/00000000000000000000.json"
+    assert _engine.ObjectStore(url).get(log) == (tmp_path / "local" / log).read_bytes()
+    assert local.table_format == "delta"

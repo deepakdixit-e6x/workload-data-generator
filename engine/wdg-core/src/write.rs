@@ -66,6 +66,9 @@ pub enum Flavor {
     Plain,
     /// Iceberg data files: Iceberg types (int, long, decimal(20,0) for uint64) and field ids
     Iceberg,
+    /// Delta data files: Delta types (wider signed ints for unsigned, decimal(20,0) for uint64,
+    /// time and uuid as text) and add-action statistics
+    Delta,
 }
 
 pub const DEFAULT_ZSTD_LEVEL: i32 = 3;
@@ -172,6 +175,8 @@ pub struct FileResult {
     pub sha256: String,
     /// rows in the file
     pub rows: u64,
+    /// Delta add-action statistics (JSON) of a Delta data file
+    pub stats: Option<String>,
     /// (column, canonical text or None for Hive's default partition) of a partitioned file
     pub partition: Vec<(String, Option<String>)>,
 }
@@ -301,16 +306,21 @@ fn write_typed<W: Write + Send>(
     cols: &[usize],
     fmt: Format,
     w: W,
+    stats: &mut Option<String>,
 ) -> Result<(), String> {
     match fmt {
-        Format::Parquet(o) => write_parquet(plan, t, rows, cols, &o, w),
+        Format::Parquet(o) => {
+            *stats = write_parquet(plan, t, rows, cols, &o, w)?;
+            Ok(())
+        }
         Format::Arrow(o) => crate::typed_out::write_arrow(plan, t, rows, cols, &o, w),
         Format::Avro(o) => crate::typed_out::write_avro(plan, t, rows, cols, &o, w),
         Format::Csv => unreachable!("CSV is written as text"),
     }
 }
 
-/// Writes rows (in this order) and columns of table t as one Parquet file to `w`.
+/// Writes rows (in this order) and columns of table t as one Parquet file to `w`; returns the
+/// Delta statistics of a Delta data file.
 fn write_parquet<W: Write + Send>(
     plan: &Plan,
     t: usize,
@@ -318,7 +328,7 @@ fn write_parquet<W: Write + Send>(
     cols: &[usize],
     o: &ParquetOptions,
     w: W,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let tab = &plan.tables[t];
     let cs: Vec<_> = cols.iter().map(|&c| &tab.columns[c]).collect();
     let types: Vec<_> = cs
@@ -340,8 +350,8 @@ fn write_parquet<W: Write + Send>(
         pw.write(&b).map_err(|e| e.to_string())?;
         pw.flush().map_err(|e| e.to_string())?;
     }
-    pw.close().map_err(|e| e.to_string())?;
-    Ok(())
+    let meta = pw.close().map_err(|e| e.to_string())?;
+    Ok((o.flavor == Flavor::Delta).then(|| columnar::delta_stats(&meta, &cs, &types)))
 }
 
 fn write_chunk(
@@ -366,12 +376,14 @@ fn write_chunk(
                 sha256,
                 rows,
                 partition,
+                stats: None,
             }
         };
     let layout = match layout {
         Some(l) if !(l.partition.is_empty() && l.sort.is_empty()) => l,
         _ => {
             let rel = chunk_file_as(&tab.name, k, fmt);
+            let mut stats = None;
             let w = match fmt {
                 Format::Csv => {
                     let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
@@ -384,11 +396,13 @@ fn write_chunk(
                     let rows: Vec<u64> = (start..end.min(tab.rows)).collect();
                     let cols: Vec<usize> = (0..tab.columns.len()).collect();
                     write_file(out, &rel, |hw| {
-                        write_typed(plan, t, &rows, &cols, typed, hw)
+                        write_typed(plan, t, &rows, &cols, typed, hw, &mut stats)
                     })?
                 }
             };
-            return Ok(vec![file(rel, Vec::new(), end.min(tab.rows) - start, w)]);
+            let mut f = file(rel, Vec::new(), end.min(tab.rows) - start, w);
+            f.stats = stats;
+            return Ok(vec![f]);
         }
     };
     let names: Vec<&str> = layout
@@ -457,9 +471,12 @@ fn write_chunk(
             format!("{d}/part-{k:05}.{}", fmt.extension())
         };
         let group = &rows[i..j];
+        let mut stats = None;
         let w = if fmt != Format::Csv {
             let rs: Vec<u64> = group.iter().map(|g| g.2).collect();
-            write_file(out, &rel, |hw| write_typed(plan, t, &rs, &cols, fmt, hw))?
+            write_file(out, &rel, |hw| {
+                write_typed(plan, t, &rs, &cols, fmt, hw, &mut stats)
+            })?
         } else {
             write_file(out, &rel, |sink| {
                 let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
@@ -494,7 +511,9 @@ fn write_chunk(
             .map(|n| n.to_string())
             .zip(group[0].3.iter().cloned())
             .collect();
-        results.push(file(rel, part, (j - i) as u64, w));
+        let mut f = file(rel, part, (j - i) as u64, w);
+        f.stats = stats;
+        results.push(f);
         i = j;
     }
     Ok(results)
@@ -506,6 +525,9 @@ fn journal_line(files: &[FileResult], table: &str, chunk: u64, start: u64, end: 
         .iter()
         .map(|f| {
             let mut v = serde_json::json!({"path": f.path, "bytes": f.bytes, "sha256": f.sha256, "rows": f.rows});
+            if let Some(s) = &f.stats {
+                v["stats"] = serde_json::Value::String(s.clone());
+            }
             if !f.partition.is_empty() {
                 v["partition"] = serde_json::Value::Array(
                     f.partition
