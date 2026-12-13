@@ -4,6 +4,7 @@
 //! workload_planner.generate.ReferenceGenerator).
 
 pub mod columnar;
+pub mod fk;
 pub mod gen;
 pub mod keys;
 pub mod layout;

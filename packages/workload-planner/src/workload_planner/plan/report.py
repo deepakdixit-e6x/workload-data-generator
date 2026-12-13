@@ -107,13 +107,15 @@ def render_report(plan: dict[str, Any]) -> str:
     rels = plan["relationships"]
     if rels:
         out.append("## Relationships\n")
-        out.append("| Child | Parent | Source | Queries | Generates values |")
-        out.append("| --- | --- | --- | ---: | --- |")
+        out.append("| Child | Parent | Source | Queries | Generates values | Spread over parents |")
+        out.append("| --- | --- | --- | ---: | --- | --- |")
         for r in rels:
             gen = "yes" if r["generator"] else f"no ({r.get('note', '')})"
+            fo = r.get("fan_out")
+            spread = f"{'skewed' if fo['distribution'] == 'tiers' else 'uniform'} ({fo['source']})" if fo else ""
             out.append(
                 f"| {r['child']}({', '.join(r['child_columns'])}) | {r['parent']}({', '.join(r['parent_columns'])}) | "
-                f"{r['source']} | {r['queries']} | {gen} |"
+                f"{r['source']} | {r['queries']} | {gen} | {spread} |"
             )
         out.append("")
     if plan["domain_groups"]:

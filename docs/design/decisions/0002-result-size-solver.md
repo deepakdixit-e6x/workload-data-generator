@@ -69,9 +69,13 @@ exact numbers in `plan.json`.
   in its bounds, characters uniform in ALNUM) inside it, compared byte by byte like DuckDB's
   VARCHAR. It is not a variable: other factors of the query take the correction. Engines with
   other collations may count differently.
-- **Join fan-out** is unchanged: one parent per child row. Skewing foreign keys toward parents
-  that match a filter would need a non-uniform foreign-key distribution in generator-semantics.md
-  and both generators; not done.
+- **Join fan-out.** Each child row still has one parent. Since plan format 1.4 a foreign key's
+  parents can be skewed (tiers over a seeded rank permutation, generator-semantics.md 4.2): fact to
+  dimension foreign keys get a default skew, and column statistics (distinct count, frequent
+  values) shape it. The skew is not correlated with parent filters, so the expected share of
+  children whose parent passes a filter is still the filter's selectivity: the solver's model is
+  unchanged. Fitting skew to history (parents that match a filter receiving more or fewer
+  children) is not done.
 - **Acceptance threshold.** A template passes when |ln((actual + 1) / (target + 1))| <= ln 2
   (actual within a factor of two of the target); a run passes when the median over its targeted
   templates does. `verify_data` reports `acceptance` (pass / warn) per template and for the run,

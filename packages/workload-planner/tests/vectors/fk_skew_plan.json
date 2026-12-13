@@ -1,0 +1,969 @@
+{
+ "plan": {
+  "plan_format": "workload-data-generator.plan/1.4",
+  "generator_version": "0.1.0-proto",
+  "planner": {
+   "sqlglot_version": "30.40.0",
+   "name_rules": "names/0.1"
+  },
+  "config_fingerprint": "dbca22130fa6b03a91e99af7fc8ce0fe842085ab535f6aa773f2a067e269b549",
+  "seed": "11",
+  "inputs": {
+   "dialect": "duckdb",
+   "ddl_files": [
+    {
+     "name": "fk.sql",
+     "sha256": "c96cdd4c2a9e86d7e09bca5367904233a6d674ce2c30da0d7a1ce09fdbe2392e"
+    }
+   ],
+   "workload_files": [
+    {
+     "name": "q.sql",
+     "sha256": "3d7f531fc0ee567047739787a5f45ca184f51f83c0ca2d481a46ce27db813b23"
+    }
+   ],
+   "row_counts": {
+    "cust": {
+     "rows": 300,
+     "mode": "reference"
+    },
+    "item": {
+     "rows": 7,
+     "mode": "reference"
+    },
+    "pair": {
+     "rows": 20,
+     "mode": "reference"
+    },
+    "sale": {
+     "rows": 400,
+     "mode": "reference"
+    },
+    "solo": {
+     "rows": 1,
+     "mode": "reference"
+    }
+   },
+   "overrides": {
+    "cust": {
+     "class": "dimension"
+    },
+    "item": {
+     "class": "dimension"
+    },
+    "solo": {
+     "class": "dimension"
+    },
+    "pair": {
+     "class": "dimension"
+    },
+    "sale": {
+     "class": "fact"
+    }
+   },
+   "name_rules": true
+  },
+  "sizing": {
+   "unit": "canonical CSV bytes",
+   "canonical_csv": {
+    "delimiter": "|",
+    "line_terminator": "\\n",
+    "header": false,
+    "null": "",
+    "quote": "\"",
+    "quote_when": "field is empty (an empty string, not null) or contains delimiter, quote, CR or LF",
+    "integer": "base-10, leading '-' for negatives",
+    "decimal": "plain notation with exactly `scale` fractional digits",
+    "float": "shortest round-trip representation",
+    "boolean": "true|false",
+    "date": "YYYY-MM-DD",
+    "timestamp": "YYYY-MM-DD HH:MM:SS[.ffffff], UTC for zoned types",
+    "time": "HH:MM:SS[.ffffff]",
+    "binary": "lowercase hex",
+    "uuid": "8-4-4-4-12 lowercase hex",
+    "complex": "compact JSON"
+   },
+   "target_bytes": null,
+   "scale_factor": null,
+   "planned_bytes": 13605,
+   "planned_bytes_exact": "108841337819/8000008",
+   "difference_bytes": null,
+   "growth_factor": "1",
+   "row_formula": "rows = R for fixed/calendar tables, else max(1, floor(R * g ** alpha))",
+   "date_domain": {
+    "min": "1960-01-01",
+    "max": "2040-12-31",
+    "source": "default"
+   },
+   "defaults": {
+    "int_domain": {
+     "8": [
+      0,
+      100
+     ],
+     "16": [
+      0,
+      10000
+     ],
+     "32": [
+      0,
+      1000000
+     ],
+     "64": [
+      0,
+      1000000
+     ]
+    },
+    "decimal_integer_digits_max": 6,
+    "numeric_literal_domain": "[0 or -B, B], B = smallest power of ten >= 2 * max |literal|",
+    "float_domain": [
+     0,
+     1000000
+    ],
+    "date_domain": [
+     "1960-01-01",
+     "2040-12-31"
+    ],
+    "string_length": [
+     0,
+     64
+    ],
+    "char_length": "uniform [ceil(n/2), n] for CHAR(n)",
+    "varchar_length": "uniform [1, min(n, 64)] for VARCHAR(n)",
+    "list_length": [
+     0,
+     8
+    ],
+    "null_fraction_nullable": "1/20",
+    "null_fraction_witness_rows": "0: witness rows are never nulled, except cells a witness pins to null",
+    "literal_weight_total": "1/2",
+    "dimension_reference_rows": 10000,
+    "fixed_reference_rows": 100,
+    "time_calendar_rows": 86400
+   },
+   "chunk_target_bytes": 3000
+  },
+  "tables": [
+   {
+    "name": "cust",
+    "class": "dimension",
+    "alpha": "1/2",
+    "classification": {
+     "reasons": [
+      "override"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 300,
+    "reference_rows_source": "given",
+    "rows": 300,
+    "row_width": "5181/400",
+    "planned_bytes": 3885,
+    "primary_key": {
+     "columns": [
+      "c_id"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 230,
+     "count": 2
+    },
+    "columns": [
+     {
+      "name": "c_id",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "66/25",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "c_name",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "Ann",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 4,
+         "max": 25
+        },
+        "alphabet": "alnum",
+        "semantic": "name"
+       }
+      },
+      "expected_width": "133/16",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "name rule: name",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "item",
+    "class": "dimension",
+    "alpha": "1/2",
+    "classification": {
+     "reasons": [
+      "override"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 7,
+    "reference_rows_source": "given",
+    "rows": 7,
+    "row_width": "671/40",
+    "planned_bytes": 117,
+    "primary_key": {
+     "columns": [
+      "i_id"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 176,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "i_id",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "1",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "i_name",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "string",
+       "length": {
+        "min": 1,
+        "max": 4
+       },
+       "alphabet": "alnum",
+       "semantic": "name"
+      },
+      "expected_width": "551/40",
+      "usage": [
+       "group_by"
+      ],
+      "rules": [
+       "name rule: name"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "solo",
+    "class": "dimension",
+    "alpha": "1/2",
+    "classification": {
+     "reasons": [
+      "override"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 1,
+    "reference_rows_source": "given",
+    "rows": 1,
+    "row_width": "2",
+    "planned_bytes": 2,
+    "primary_key": {
+     "columns": [
+      "o_id"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 1500,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "o_id",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "1"
+     }
+    ]
+   },
+   {
+    "name": "pair",
+    "class": "dimension",
+    "alpha": "1/2",
+    "classification": {
+     "reasons": [
+      "override"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 20,
+    "reference_rows_source": "given",
+    "rows": 20,
+    "row_width": "369/10",
+    "planned_bytes": 738,
+    "primary_key": {
+     "columns": [
+      "p_a",
+      "p_b"
+     ],
+     "source": "ddl",
+     "construction": "composite",
+     "group_size": 1
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 81,
+     "count": 1
+    },
+    "columns": [
+     {
+      "name": "p_a",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 0
+      },
+      "expected_width": "31/20",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "p_b",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "composite_key_component",
+       "position": 1
+      },
+      "expected_width": "1",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "p_note",
+      "type": "string",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "mixture",
+       "entries": [
+        {
+         "value": "x",
+         "weight": "1/2"
+        }
+       ],
+       "background": {
+        "kind": "string",
+        "length": {
+         "min": 10,
+         "max": 120
+        },
+        "alphabet": "alnum",
+        "semantic": "text"
+       }
+      },
+      "expected_width": "627/20",
+      "usage": [
+       "eq",
+       "filtered"
+      ],
+      "rules": [
+       "name rule: text",
+       "workload literals mixed in (total weight 1/2, by query count)"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "sale",
+    "class": "fact",
+    "alpha": "1",
+    "classification": {
+     "reasons": [
+      "override"
+     ],
+     "ambiguous": false
+    },
+    "reference_rows": 400,
+    "reference_rows_source": "given",
+    "rows": 400,
+    "row_width": "44309937421/2000002000",
+    "planned_bytes": 8861,
+    "primary_key": {
+     "columns": [
+      "s_no"
+     ],
+     "source": "ddl",
+     "construction": "key_int"
+    },
+    "partitioned_by": [],
+    "chunks": {
+     "rows_per_chunk": 130,
+     "count": 4
+    },
+    "columns": [
+     {
+      "name": "s_no",
+      "type": "int32",
+      "nullable": false,
+      "null_fraction": "0",
+      "generator": {
+       "kind": "key_int",
+       "literals": []
+      },
+      "expected_width": "273/100"
+     },
+     {
+      "name": "s_cust",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "sale(s_cust)->cust(c_id)",
+       "parent": "cust",
+       "parent_column": "c_id",
+       "component": 0,
+       "distribution": {
+        "kind": "tiers",
+        "tiers": [
+         {
+          "parents": "1/100",
+          "share": "1/5"
+         },
+         {
+          "parents": "9/100",
+          "share": "3/10"
+         },
+         {
+          "parents": "9/10",
+          "share": "1/2"
+         }
+        ]
+       },
+       "orphan_rate": "0"
+      },
+      "expected_width": "627/250",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_item",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "sale(s_item)->item(i_id)",
+       "parent": "item",
+       "parent_column": "i_id",
+       "component": 0,
+       "distribution": {
+        "kind": "tiers",
+        "tiers": [
+         {
+          "parents": "1/2",
+          "share": "1"
+         },
+         {
+          "parents": "1/2",
+          "share": "0"
+         }
+        ]
+       },
+       "orphan_rate": "0"
+      },
+      "expected_width": "19/20",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_solo",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "sale(s_solo)->solo(o_id)",
+       "parent": "solo",
+       "parent_column": "o_id",
+       "component": 0,
+       "distribution": {
+        "kind": "tiers",
+        "tiers": [
+         {
+          "parents": "1/100",
+          "share": "1/5"
+         },
+         {
+          "parents": "9/100",
+          "share": "3/10"
+         },
+         {
+          "parents": "9/10",
+          "share": "1/2"
+         }
+        ]
+       },
+       "orphan_rate": "0"
+      },
+      "expected_width": "19/20"
+     },
+     {
+      "name": "s_pa",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "sale(s_pa,s_pb)->pair(p_a,p_b)",
+       "parent": "pair",
+       "parent_column": "p_a",
+       "component": 0,
+       "distribution": {
+        "kind": "tiers",
+        "tiers": [
+         {
+          "parents": "1/100",
+          "share": "1/5"
+         },
+         {
+          "parents": "9/100",
+          "share": "3/10"
+         },
+         {
+          "parents": "9/10",
+          "share": "1/2"
+         }
+        ]
+       },
+       "orphan_rate": "0"
+      },
+      "expected_width": "589/400",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_pb",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "foreign_key",
+       "relationship": "sale(s_pa,s_pb)->pair(p_a,p_b)",
+       "parent": "pair",
+       "parent_column": "p_b",
+       "component": 1,
+       "distribution": {
+        "kind": "tiers",
+        "tiers": [
+         {
+          "parents": "1/100",
+          "share": "1/5"
+         },
+         {
+          "parents": "9/100",
+          "share": "3/10"
+         },
+         {
+          "parents": "9/10",
+          "share": "1/2"
+         }
+        ]
+       },
+       "orphan_rate": "0"
+      },
+      "expected_width": "19/20",
+      "usage": [
+       "joined"
+      ]
+     },
+     {
+      "name": "s_amt",
+      "type": "int32",
+      "nullable": true,
+      "null_fraction": "1/20",
+      "generator": {
+       "kind": "uniform_int",
+       "min": 0,
+       "max": 1000000
+      },
+      "expected_width": "111889043/20000020",
+      "usage": [
+       "aggregated"
+      ]
+     }
+    ]
+   }
+  ],
+  "relationships": [
+   {
+    "id": "sale(s_pa,s_pb)->pair(p_a,p_b)",
+    "child": "sale",
+    "child_columns": [
+     "s_pa",
+     "s_pb"
+    ],
+    "parent": "pair",
+    "parent_columns": [
+     "p_a",
+     "p_b"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 1,
+    "fan_out": {
+     "distribution": "tiers",
+     "source": "default",
+     "reason": "fact to dimension: the hottest 1% of parents get 1/5 of the rows, the next 9% get 3/10"
+    }
+   },
+   {
+    "id": "sale(s_cust)->cust(c_id)",
+    "child": "sale",
+    "child_columns": [
+     "s_cust"
+    ],
+    "parent": "cust",
+    "parent_columns": [
+     "c_id"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 1,
+    "fan_out": {
+     "distribution": "tiers",
+     "source": "default",
+     "reason": "fact to dimension: the hottest 1% of parents get 1/5 of the rows, the next 9% get 3/10"
+    }
+   },
+   {
+    "id": "sale(s_item)->item(i_id)",
+    "child": "sale",
+    "child_columns": [
+     "s_item"
+    ],
+    "parent": "item",
+    "parent_columns": [
+     "i_id"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 1,
+    "fan_out": {
+     "distribution": "tiers",
+     "source": "given",
+     "reason": "tiers given to plan()"
+    }
+   },
+   {
+    "id": "sale(s_solo)->solo(o_id)",
+    "child": "sale",
+    "child_columns": [
+     "s_solo"
+    ],
+    "parent": "solo",
+    "parent_columns": [
+     "o_id"
+    ],
+    "source": "ddl",
+    "generator": true,
+    "queries": 0,
+    "fan_out": {
+     "distribution": "tiers",
+     "source": "default",
+     "reason": "fact to dimension: the hottest 1% of parents get 1/5 of the rows, the next 9% get 3/10"
+    }
+   }
+  ],
+  "domain_groups": [],
+  "literal_registry": {
+   "values": {
+    "cust.c_name": [
+     {
+      "value": "Ann",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ],
+    "pair.p_note": [
+     {
+      "value": "x",
+      "queries": 1,
+      "ops": [
+       "eq"
+      ]
+     }
+    ]
+   },
+   "patterns": {}
+  },
+  "queries": {
+   "summary": {
+    "guaranteed": 3
+   },
+   "items": [
+    {
+     "id": "q.sql#1",
+     "template": "ba4610c1b87f400b",
+     "tables": [
+      "cust",
+      "sale"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q.sql#2",
+     "template": "82ee2fce566cbb8b",
+     "tables": [
+      "pair",
+      "sale"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    },
+    {
+     "id": "q.sql#3",
+     "template": "ec2e45904e4723e6",
+     "tables": [
+      "item",
+      "sale"
+     ],
+     "l0": "guaranteed",
+     "witness_rows": 2
+    }
+   ]
+  },
+  "witnesses": {
+   "cust": [
+    {
+     "row": 150,
+     "queries": [
+      "q.sql#1"
+     ],
+     "cells": {
+      "c_name": {
+       "value": "Ann"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "item": [
+    {
+     "row": 3,
+     "queries": [
+      "q.sql#3"
+     ],
+     "cells": {},
+     "fk_rows": {}
+    }
+   ],
+   "pair": [
+    {
+     "row": 10,
+     "queries": [
+      "q.sql#2"
+     ],
+     "cells": {
+      "p_note": {
+       "value": "x"
+      }
+     },
+     "fk_rows": {}
+    }
+   ],
+   "sale": [
+    {
+     "row": 66,
+     "queries": [
+      "q.sql#1"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "sale(s_cust)->cust(c_id)": 150
+     }
+    },
+    {
+     "row": 200,
+     "queries": [
+      "q.sql#2"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "sale(s_pa,s_pb)->pair(p_a,p_b)": 10
+     }
+    },
+    {
+     "row": 333,
+     "queries": [
+      "q.sql#3"
+     ],
+     "cells": {},
+     "fk_rows": {
+      "sale(s_item)->item(i_id)": 3
+     }
+    }
+   ]
+  },
+  "diagnostics": []
+ },
+ "tables": {
+  "cust": {
+   "rows": 300,
+   "sha256": "0e1a0fa3835222e88743417fa7d78ee3953a7744c65564d6b89edffcdc77b3ec",
+   "bytes": 3868,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      230
+     ],
+     "sha256": "e79f7beae2a4f1c51349e9e2e8558d937aa2fb516c4c71ce0438f36d664f165e"
+    },
+    {
+     "rows": [
+      230,
+      300
+     ],
+     "sha256": "93e3ff6244eb60622d2b7b3d7717da357c55d4d4d24f61eb3697a347b69aaad2"
+    }
+   ],
+   "csv": "1|Ann\n2|H3gYinI\n3|0L9dMtwHfwU\n4|Ann\n5|Ann\n6|Ann\n7|eVdpRtJAByw0wn14cUxKe47\n8|MXDdxoD8tgd72Oj43z\n9|QZvwZtQfUMD8\n10|Ann\n11|89ZwImhMTtB\n12|wCguiB\n13|Ann\n14|xzbPXPQjnNlfC\n15|IMrWaosNixyFWt\n16|JMxdS2\n17|fKlgImpfBINv\n18|Ann\n19|Ann\n20|Ann\n21|HTMBl3DCcpjLcWIjFtf\n22|Bt39Q6JclX\n23|BuPCX7z73G\n24|Ann\n25|QzJpOJC3NIDjQkFCzvYcTPL\n26|BwJ7k\n27|Ann\n28|Ann\n29|Ann\n30|CRQrqoF3u6l\n31|Ann\n32|Ann\n33|Ann\n34|Ann\n35|Ann\n36|Ann\n37|o9CeHeR9Bghjqjya6hn4HQIa8\n38|AlsEHDF\n39|\n40|Ann\n41|4CjWfo3GqfVZTtouxPsYURh0\n42|Ann\n43|lskkzWvP615GBYyhH5M\n44|x9IxzgzEkx\n45|g6xsto70Z7\n46|OK6GoQFFSz\n47|lHkwulSk\n48|Rh5DrSkOAdrT\n49|9pDyA8dBprBmTmc6sLKXvG\n50|Ann\n51|zl6JgZOvfDMQ0Mlc\n52|MfuvziqsGHJgmRbAq4UjQ2Ic\n53|Ann\n54|K9AOBlZX8Oex69058b\n55|XTKI5XB0OrUA4FF0bjUk1cg\n56|Ann\n57|Ann\n58|Ann\n59|0OE3Dv\n60|RK0Ob\n61|PsLPrPm377\n62|Ann\n63|3vBCA\n64|tFVk40uzYMUb4ZzANz1kmn\n65|5yCBxnZTf\n66|eGQOwMk9jfySoL\n67|YmOxQlf6gR3GIxT6\n68|\n69|CU1sBbHX1mr8Fa\n70|hhutADckqGuVe1\n71|Ann\n72|Ann\n73|Ann\n74|\n75|Ann\n76|youUFrEGKULY\n77|ye44TpqbsX\n78|Ann\n79|Ann\n80|Ann\n81|1dijCHqiLupDVDHfoyUn\n82|JnwgnGRbJA4pZF1QAC\n83|ML5NExxBTEdaIzmTfe\n84|uLhS\n85|Ann\n86|\n87|ygbiB\n88|Ann\n89|\n90|Ann\n91|vHk8bdx\n92|Ann\n93|za3yT1cwhq8GHnH7TEfcrg6\n94|Ann\n95|Ann\n96|Ann\n97|Ann\n98|Ann\n99|V0Ek3KAdIa18gWTuOuXT\n100|Ann\n101|omrxI8anjTp\n102|Ann\n103|Ann\n104|Ann\n105|y6SRg4vM7f\n106|Ann\n107|eF7PvbuCV\n108|uBJFTzRopn8SaUU3ljE\n109|jo7EGm2lCUV7vcNKO8FP6olA\n110|Ann\n111|PfRKyQk3WU\n112|byDSPyff4md\n113|XHgfS3QyJn9JsSEIu4jPNI\n114|LDeJYipc4P\n115|Ann\n116|Ann\n117|w4aALbhOam4qDsssipESbj2MF\n118|Ann\n119|cBXlLex5gwkvLCYJ6tdNtl\n120|EeiMJIyYggzw\n121|wq72kBt947BLXMU8AgyF\n122|Ann\n123|s6xskAHSnGC26\n124|Ann\n125|96cxDQPIa\n126|Ann\n127|Ann\n128|gazYtMmvLspphlIHHcI\n129|Ann\n130|Ann\n131|Ann\n132|Ann\n133|BXrNeOJMQUulOHLSqt4JgNNQD\n134|8kABTilr2lw\n135|Ann\n136|omgOVejhnSle3plnP2FlemsT\n137|Ann\n138|eNCL1o4Z6N9vmI0VV6\n139|dZneRp7U4VIf\n140|hzY4s\n141|ZlApMQYyaA0Tyl5S0czfuvt\n142|Ann\n143|en360F\n144|KVeYp6xJW1JUA\n145|Ann\n146|Ann\n147|hCRygZ\n148|OoPva0AV9Xdu0UH2V1\n149|hGpqT4Hee4H\n150|P1H5ubIrEhnYxyBml\n151|Ann\n152|Ann\n153|\n154|MEWcYJCb9SKrI\n155|hVjC6IjrtgmrFvWIgDknQ\n156|Ann\n157|Ann\n158|Em7ZKagAPtBZ7Sot\n159|Ann\n160|h14tRNOgWYLsHjLvEFJhnNXKB\n161|\n162|Ann\n163|sFrYexmAyX8\n164|Zk5L\n165|Ann\n166|Ann\n167|Ann\n168|Ann\n169|AtiLNJvaxLnWPE0\n170|JcGvkVu4COfDxH8U5AbF2V\n171|Ann\n172|Ann\n173|Ann\n174|OakL5K47s\n175|Ann\n176|Ann\n177|\n178|suDd04GlnHTxlhbB\n179|JKaUT70pfQoKu4nqG2axzGNH\n180|Sfbtnl\n181|IEEta1kYu8oaXP3qpb6Gy\n182|Ann\n183|Ann\n184|\n185|Ann\n186|WAQ3PKEuJpir2ornp\n187|Ann\n188|3S7Ue5Ln\n189|hChdENzWlJwDT5Qt36zLkDgcG\n190|Ann\n191|Ann\n192|Ann\n193|Ann\n194|apijK7ZK\n195|Ann\n196|Ann\n197|Rqv2\n198|Ann\n199|flBlG0mefe\n200|Ann\n201|Ann\n202|Ann\n203|ljkvJYhzCZ5A\n204|Ann\n205|y3TPQ3f4z5psU\n206|Ann\n207|Ann\n208|\n209|agxs38uNLFAisYTV6Z\n210|Ann\n211|6RhOj\n212|Ann\n213|Ann\n214|Ann\n215|Ann\n216|Ann\n217|0marh6BL\n218|\n219|Ann\n220|gFXVQ8oZOCZefmgDRetBPZ\n221|vw56Hse6I0aiAKI9IlTqUO\n222|Ann\n223|lPbQg8T\n224|v31P9uzVaF\n225|NNP2rBqYtHUrrxgcgHdXNhB\n226|zbfShqNb3B43u1gcK5sl\n227|Ann\n228|\n229|yacHlBJoI\n230|JdrR5mhALuOTY0\n231|Ann\n232|PRfK6wMfZTlFIm\n233|Ann\n234|Ann\n235|Ann\n236|Ann\n237|\n238|w7zFxp92\n239|Cz53ypSXnh2aAR\n240|UOR7ztN1OtWytBKC9\n241|QlXcMnLgjZ9Tyx6T4UaritYbO\n242|mpmH\n243|JfLZUplbB1ucsuke41nCq\n244|VajtXMBkmo5OYm\n245|Ann\n246|4glNZyGD0gh49dB\n247|AeI45mbY\n248|3lrAsqn1AExKTPus\n249|Ann\n250|CjhchHKBYXRq9nJz2QMIoqdW\n251|Ann\n252|Ann\n253|Ann\n254|RrdH5wNINIAen\n255|\n256|\n257|yFFpSRA\n258|Ann\n259|Ann\n260|f43hfTkFBVLKU77Owwub\n261|Ann\n262|rLKC3\n263|HbHx09Xa\n264|Ann\n265|QsHVUtkOoJgsQRJdTHp05h\n266|Ann\n267|AlwdoXXu\n268|Ann\n269|h9LNhhdYz9yKyK4JvQq\n270|Ann\n271|zJB93miWDZ\n272|Ann\n273|QDdBSqn01HtmSCRDJCWv2v3V\n274|Ann\n275|\n276|Ann\n277|bRHP3MuPmmgV\n278|Ann\n279|Ann\n280|\n281|Ann\n282|Ann\n283|oMu0FJ97I2T\n284|WRFBLuGDMhoH871n3k\n285|Ann\n286|bbG1Wc9xPPVDchBDkuqoFB\n287|Ann\n288|2ho4JWLtsiUcgkr8H1rg\n289|Ann\n290|oTwnzLRU\n291|EQiUSYobdJRdF\n292|Ann\n293|trqO8V6\n294|LPgCGKwcDAPia6UKc\n295|Ann\n296|P0XXAebO60\n297|G0DthFxr0BX343WpmMgXKkAz\n298|Ann\n299|Ann\n300|Ann\n"
+  },
+  "item": {
+   "rows": 7,
+   "sha256": "90311b8c0c751dac0058ef824659799c07f74eec1643eeb88e91acb19a21284d",
+   "bytes": 40,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      7
+     ],
+     "sha256": "90311b8c0c751dac0058ef824659799c07f74eec1643eeb88e91acb19a21284d"
+    }
+   ],
+   "csv": "1|ArGv\n2|k\n3|I\n4|KSmH\n5|HkQ\n6|ha\n7|MeGY\n"
+  },
+  "solo": {
+   "rows": 1,
+   "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+   "bytes": 2,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      1
+     ],
+     "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    }
+   ],
+   "csv": "1\n"
+  },
+  "pair": {
+   "rows": 20,
+   "sha256": "d63a3a2bbb10d5f0bc30a9091f018bb77323200912cf23e41fafe711e0dda163",
+   "bytes": 755,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      20
+     ],
+     "sha256": "d63a3a2bbb10d5f0bc30a9091f018bb77323200912cf23e41fafe711e0dda163"
+    }
+   ],
+   "csv": "1|1|x\n2|1|x\n3|1|hLgGGBRZgTKMOzIETJx6Cb6mmF4\n4|1|x\n5|1|kM2CYMLRDyTmdKi2wYFM3ldSyPPyM3YALbbKCsqpmQzYXVEWEov66RpM8MvdjyMZtnDyamWAcCYB5Pi57brzsaBuldBA\n6|1|2knUPn9OjqELX\n7|1|l0l8aaBNJqrgCm5zOIVEEqhvHb8UgNZml36uZwKvR3bw2Pg1O6fJCYOf5HoLoAq6WzUd1dqvkxuIah45fXqtpD3ehdgb97sk8tiZmKISPVavF\n8|1|x\n9|1|eyMqsfsZBb7zN69tqW3JE0ikULsTePRg3Gwx2B58U5t9YIKgalopr54xjxXQ8Gr0WIhuD6Jizy6bFnuUQduUjjfApd\n10|1|x\n11|1|x\n12|1|x\n13|1|dhacjlEgUZtrP0cNPn8FvNRI6lyLJK64cihPhHwxgVzGNHE\n14|1|JL9k6kruLSOQHDW68BNSXHwaJgPFrtL7UbCWnNqiVMDqY\n15|1|x\n16|1|x\n17|1|kDtsXf4svqod1Nt97UdkJAEza7t1VjlU1uhb0ZVXsIlYopcw0TXLVkN2McDxxQZKhC2BOSFkiH39O3QPCPCJ6Ze5Kl\n18|1|uIfg5xrya1aeOSoTEEozIJAZA0460PzzWs4q3NZpqfME1Md8zcsWUEcpIcBMMUKsYlJOTvOHn1DgQRxhgIoLOv32jL5hqYPfaAf9qDbB4Aah\n19|1|x\n20|1|ln6nWtfZgllFg\n"
+  },
+  "sale": {
+   "rows": 400,
+   "sha256": "24fedc5eec0b5164d49d4d12740e8fef3b2c267c19de285939399e6e6deef956",
+   "bytes": 8903,
+   "chunks": [
+    {
+     "rows": [
+      0,
+      130
+     ],
+     "sha256": "7290d8262c2a3a47bd5977b794f6d66944fc6ab6b2e57486cf3b538331672c83"
+    },
+    {
+     "rows": [
+      130,
+      260
+     ],
+     "sha256": "970b221397138b362789f393812661e39a8d040545982009d4e60d7f32718954"
+    },
+    {
+     "rows": [
+      260,
+      390
+     ],
+     "sha256": "6aa148797c2b35c6923b006908a206358f34eb348aae9cdf11bfb2a95f07ea2b"
+    },
+    {
+     "rows": [
+      390,
+      400
+     ],
+     "sha256": "cdfa41ba349f1acaeeb6894a8f2a7465978ac7dcb788d1940568cdd4f07a76fd"
+    }
+   ],
+   "csv": "1|228|4|1|17|1|813848\n2|31|4|1|9|1|854049\n3|39|5|1|18|1|608273\n4||5|1|8||518122\n5|155|7|1|8|1|365076\n6||7|1|8|1|295405\n7|283|4|1|6|1|342752\n8|152|4|1|11|1|464837\n9|152|5|1|8|1|302064\n10|220|1|1|13|1|887936\n11|224|4|1|2|1|952776\n12|134|5|1|8|1|720644\n13|82|4|1|8|1|\n14|122|4|1|11|1|970939\n15|140|4|1|12|1|53978\n16|131|7|1|11|1|191331\n17||4|1|19|1|\n18|21|1|1|8||249186\n19|172|5|1|8|1|266542\n20|258|1|1|8|1|990066\n21|21|4|1|8|1|290853\n22||5|1|17|1|279804\n23|120|5|1|8|1|840198\n24|152|4|1|8|1|279136\n25|206|4|1|14|1|682082\n26|131|5|1|19|1|954759\n27|288|5||17|1|309039\n28|21||1|8|1|598351\n29|291|4|1|3|1|887452\n30|190|1|1|8|1|111844\n31|148|5|1|17|1|621463\n32|57|1|1|14|1|449862\n33|283|5|1|13|1|834767\n34|34|5|1|17|1|854810\n35|283|1|1|17|1|994966\n36|138|4|1|17|1|271873\n37|243|5|1|8|1|325383\n38|152|4|1|8|1|314090\n39|262|1|1|17|1|976590\n40|10|1|1|17|1|219516\n41|169|5|1|8|1|616327\n42|10|5|1|17||154674\n43|152|5|1|3|1|195547\n44|283|7|1|13|1|791128\n45|283|4|1|2|1|194100\n46|126|4|1|8|1|535368\n47|21|7|1|5|1|837588\n48||1|1|8|1|250433\n49|152|4|1|13|1|562836\n50|236|4|1|1|1|385843\n51|127|1|1||1|769614\n52|252|4|1|11|1|520457\n53|62|4|1|3|1|191582\n54|119|4|1|8|1|716575\n55|81|4|1|17|1|191458\n56|69|7|1|8|1|997837\n57|283|5|1|18|1|232056\n58|72|5|1|20|1|896342\n59|203|4|1|8|1|307550\n60|220||1|15|1|906598\n61|89|7|1|8|1|696555\n62|215|7|1|8|1|635768\n63||5|1|15|1|521950\n64|275|5|1|8|1|645242\n65|283|1|1|17|1|839091\n66|203|1|1|16|1|564395\n67|151|7|1|4|1|175928\n68|185|1|1|8|1|65908\n69||1||13|1|646442\n70|29|1|1|11|1|693718\n71|131|4|1|16|1|177034\n72|52|4|1|4|1|134953\n73|93|4|1|8|1|679100\n74|299|4|1|17||819188\n75|210|5|1|16|1|815649\n76|283|1|1|8|1|251249\n77|156|5|1|10|1|548006\n78|52|1|1|8|1|858504\n79|21|4|1|17|1|820014\n80|279||1|14|1|84300\n81|156|7|1|17|1|260000\n82|152|7|1|10|1|573248\n83|76|1||12|1|429264\n84|89|5|1|19|1|223966\n85|211|5|1|3|1|318484\n86|283|4|1|15|1|276911\n87|274|4|1|7|1|375853\n88|140|4|1|18|1|733946\n89|89|5|1|13|1|163032\n90|165|5|1|8|1|93562\n91|173|4|1|20|1|559666\n92|220|1|1|17|1|580377\n93|17|5|1|14|1|625460\n94|152|4|1|12|1|23750\n95||4|1|17|1|\n96|208|7|1|8|1|111166\n97|143|7|1|3|1|329649\n98|152|4|1|8|1|171287\n99|72|4|1||1|414308\n100|196|4|1|17|1|720790\n101|213|1|1|17|1|570866\n102|114|7||14|1|596711\n103|165|7|1|20|1|771594\n104|||1|20||388479\n105|283|1|1|5|1|395414\n106|202|7|1|7|1|635576\n107|30|7|1|3|1|237566\n108|258|1|1|19|1|480445\n109|152|1|1|1|1|\n110|70|1|1|18|1|981649\n111|279|5|1|20|1|64562\n112|30|7|1|12|1|927210\n113|245|4|1|20|1|693463\n114|279|1|1|15|1|992910\n115|169|7|1|13|1|995167\n116|2|5|1|3|1|404832\n117|220|1|1|17|1|711416\n118|226|5|1|1|1|112152\n119|283|5|1|17|1|290878\n120|61|4|1|11|1|633923\n121|110|1|1|6||212616\n122||4|1|3|1|311126\n123|21||1|8|1|326929\n124|79|1|1|11|1|\n125|224|7|1|7|1|\n126|283|4|1|17|1|32437\n127|34|4|1|17|1|576915\n128|151|4|1|16|1|646724\n129|287|4|1|8|1|722337\n130|127|7|1|8|1|334791\n131|287|7|1|17|1|316743\n132|133|7|1|17|1|460546\n133|6|1|1|11|1|728216\n134|232|5|1|8||913018\n135||4|1|19|1|130185\n136|4|5|1|1|1|674596\n137|283|5|1|17|1|802554\n138|220|7|1|8|1|533330\n139|210|4|1|4|1|846677\n140|100|1|1|8|1|654888\n141|114|1|1|8|1|542242\n142|172||1|19|1|474346\n143|152|1||4|1|120929\n144|213|1||3|1|566404\n145|269|4||8|1|875549\n146|73|7|1|8|1|\n147|241|1||8|1|524906\n148|283|7|1|19|1|875272\n149|288|5|1|10|1|28836\n150|152|4|1|8|1|789131\n151|198|4|1|1|1|149130\n152|21|4|1|8|1|331658\n153|93|5|1||1|322501\n154|86|4|1|3|1|401628\n155|224|4|1|2|1|514027\n156|279|4|1|13|1|918673\n157|186|||17|1|40819\n158|127|7|1||1|702181\n159|114||1|13|1|787774\n160|256|5|1|4|1|352254\n161|44|5|1|8|1|251968\n162|169|1|1|17|1|261655\n163|258|7|1|8|1|275730\n164|245|7|1|1|1|628881\n165|89|5|1|18|1|425626\n166|157|5|1|17|1|858671\n167|8|5|1|12|1|896473\n168|220|7|1|2|1|242160\n169|152|1|1|8|1|867063\n170|131|7|1|10|1|777945\n171|224|7|1|17|1|830897\n172|170|7|1|17|1|686861\n173|294|4|1|20|1|510367\n174|241|7|1|12|1|75852\n175|21|5|1|12|1|895014\n176|32|4|1|3|1|\n177|296|7|1|8|1|18496\n178|188|5|1|17|1|286705\n179|121|7||19|1|608564\n180|61|4|1|17|1|697232\n181|76|7|1|12|1|479248\n182|115|7|1|20|1|252792\n183||7|1|4|1|151707\n184|215|5|1|17|1|822400\n185||5|1|17|1|140811\n186|127|7|1|15|1|758072\n187|296|1|1|7|1|409436\n188|186|4|1|8|1|959901\n189|21|5|1|17|1|18054\n190|283|5|1|10|1|238148\n191|131|7|1|8|1|2883\n192|287|1|1|9|1|738743\n193|207|1|1|8|1|854339\n194|176|7|1||1|964417\n195|71|7|1|10|1|72091\n196|258|7|1|8|1|913947\n197|298|7|1|14|1|364921\n198|191|5|1||1|360626\n199|6|7||17|1|394129\n200|152|5|1|8|1|22368\n201|17|7|1|11|1|678458\n202|207|7|1|13|1|42273\n203|279|7|1|8|1|334016\n204|117|7|1|11|1|155080\n205|281|1|1|17||\n206|239|5|1|5|1|435522\n207|227|5|1|5|1|859484\n208|89|5|1|9|1|308766\n209|98|1|1|8|1|738889\n210|21|4|1|8|1|374149\n211|21|4|1|8|1|297834\n212|53|4|1|15|1|292722\n213|156||1|8|1|355344\n214|152||1|8|1|726848\n215|157|1|1|17|1|803119\n216|67|5|1|14|1|962521\n217|152|1|1|11|1|59824\n218|21|1|1||1|897851\n219|137|5|1|15|1|658300\n220|152|7|1|17|1|848031\n221|69|4|1|13|1|526651\n222|241|5|1|5|1|133854\n223|289|1|1|17|1|49755\n224||5|1|19|1|240314\n225|262|7|1|8|1|204021\n226|290|7|1|17|1|726176\n227|51|7|1|17|1|271105\n228|77|5|1|17|1|309095\n229|131|4|1|16|1|972317\n230||4|1|8|1|245251\n231|72|7|1|13|1|816918\n232|122||1|5|1|41428\n233|224|4|1|10||363794\n234|53|7|1|8|1|892801\n235|220|1|1|17|1|520079\n236|133|4|1|10|1|626829\n237|245|7|1|8|1|2702\n238|296|1|1|8|1|903718\n239|114|5|1|18|1|986009\n240|283|7|1|8|1|51798\n241|283|4|1|17|1|477615\n242|23|4|1|8|1|417825\n243|127||1|17||438107\n244|106|4|1|17|1|383196\n245|72|5|1|17|1|\n246|152|7|1|17|1|\n247|6|5|1|8|1|120359\n248|6|5|1|4|1|264120\n249|172|1|1|13|1|256399\n250|262|5|1|4|1|628404\n251|289|4|1|18|1|781917\n252|208|4|1|18|1|762781\n253|203|4|1|8|1|365226\n254|17|1|1|11|1|198989\n255|170|1|1|8|1|456415\n256|34|5|1|14|1|103027\n257|9|5||8|1|28074\n258|117|4|1|8|1|\n259|251|4|1|8|1|183071\n260|104|4|1||1|70000\n261|195|7|1|17||424071\n262|135|1|1|4|1|63617\n263|135|1|1|10|1|881659\n264|21|5|1|17|1|832325\n265|294|4|1|8|1|138120\n266|55|5|1|9|1|340552\n267|132|5|1|19|1|834820\n268|246|7|1|8|1|576820\n269|275|7|1|8|1|536426\n270|207|4|1||1|846639\n271|34||1|4|1|427127\n272|108|1||17|1|151329\n273|240||1|8|1|677713\n274|283|1|1|17|1|393379\n275|283|4|1|13|1|869119\n276|28||1|12|1|360064\n277|178|7|1|13|1|259998\n278|152|1|1|17|1|330040\n279|277|7|1|19|1|547816\n280|152|7|1|16|1|52424\n281|78|5|1|8|1|\n282|186|7|1|18|1|\n283|202||1|17|1|363778\n284|172|4|1|8|1|211016\n285|292|1|1|8||343526\n286|151|1|1|8|1|477107\n287|89||1|8|1|220826\n288|127|5||17|1|775208\n289|146|4|1|8|1|409718\n290|127|1|1|17|1|889787\n291|260|1|1|17|1|243322\n292|186|7|1|8|1|144525\n293|21|7|1|8|1|767667\n294||5|1|16|1|303315\n295|152|7|1|8|1|78346\n296|141|1|1|8|1|334345\n297|119|1|1|17|1|431137\n298|152|4|1|2|1|116286\n299|114||1|17|1|592179\n300|246|4|1|17|1|435681\n301|203|5|1|12|1|326246\n302|21|5|1|17|1|17002\n303|173|7|1|10|1|220039\n304|152|7|1||1|860729\n305|152|1||14|1|991347\n306|106|5|1|16|1|329446\n307|207|1|1|2|1|82830\n308|207|1|1|8|1|121754\n309|141|1|1|7|1|636589\n310|220|7|1|16|1|256700\n311|262|1|1|17|1|872033\n312|102|4|1||1|511564\n313|114|4|1|6|1|165013\n314|50|4||1|1|388123\n315||5|1|17|1|993502\n316|72|1|1|19|1|327529\n317|150|1|1|20|1|847929\n318|262|4|1|9|1|383861\n319|283|5|1|4|1|30902\n320|40|1|1|15|1|849189\n321|17|4|1|14|1|612845\n322|131||1||1|435444\n323|||1|4|1|486887\n324|131|1|1|8|1|\n325|181|7||8|1|403266\n326|169|5|1|3|1|920091\n327|234|5|1|12||840708\n328|279|4|1|4|1|669966\n329|283|4|1|15|1|288633\n330|283|1|1|12|1|986745\n331|283|7|1|11|1|537924\n332|152|5|1|12|1|319415\n333|21|7|1|8|1|911564\n334|262|4|1|20|1|122731\n335|226|1|1|8|1|429873\n336|165|4|1|8|1|691768\n337|21|7|1|17|1|970001\n338|203|7|1||1|382271\n339|30|5|1|8|1|801316\n340|38|5|1|20|1|75866\n341|182|1|1|1|1|393802\n342|152|5|1|8|1|720557\n343|127|4||17|1|439764\n344|195||1|8|1|\n345|283|1|1|9|1|697442\n346|84|4|1|15|1|602017\n347|152|5|1|19|1|66307\n348|4|4|1||1|688165\n349|79|1|1|3|1|616105\n350|207|7|1|19|1|807369\n351|187|5|1|8|1|234850\n352|283||1|17|1|572639\n353|15|4|1|16|1|208438\n354|266|5|1|17|1|751460\n355|258|7|1|11|1|321686\n356|283|5|1|17|1|629204\n357|287|5|1||1|628487\n358|259||1|17|1|852045\n359|||1||1|147435\n360|89|7|1|8|1|548258\n361|125|4|1|2|1|125417\n362|90|4|1|9|1|410148\n363|55|1|1|17|1|808048\n364|296|5|1|4|1|723155\n365|245|5|1|14|1|447301\n366|235|7|1|4|1|535064\n367||7|1|8|1|754899\n368|127|7|1|8|1|417224\n369|296|7|1|8|1|15206\n370|38|7|1|17|1|716128\n371|162|7|1|15|1|223250\n372|76|4|1|18|1|331365\n373|21|5|1|17|1|551247\n374|21|1|1|17|1|393684\n375|80|7|1|2|1|832372\n376|152|4|1|10|1|258306\n377|111|7|1|17|1|513947\n378|5||1|8|1|871227\n379|17|7|1|9|1|1271\n380|236|7|1|11|1|524448\n381|203|1|1|17|1|912851\n382|34|7|1|1|1|966390\n383|102|1|1|7|1|29662\n384|137|7|1|8|1|504393\n385|216|1|1|4|1|107793\n386|229|7|1|19|1|340431\n387|283|7|1|18|1|357883\n388|8|1|1|17|1|688227\n389|241|5|1|19|1|813734\n390|283|5|1|8|1|722804\n391|105|7|1|8||307310\n392|241|7|1|15|1|744150\n393||1|1|19|1|854020\n394|197|5|1|6|1|536708\n395|283|1|1|7|1|779580\n396|292|7|1|20|1|675976\n397|53|5|1|1|1|630302\n398|203|4|1|13|1|\n399|166|4|1|8|1|\n400|203|7|1|8|1|467265\n"
+  }
+ }
+}

@@ -60,6 +60,7 @@ key(p1, ..., pn) = le64(SHA-256(enc("wdg-gen/1") ‖ enc(p1) ‖ ... ‖ enc(pn)
 | length of the i-th distinct string | `key(seed, table, column, "distinct_length")` |
 | characters of the i-th distinct string | `key(seed, table, column, "distinct_value")` |
 | parent row of a foreign key | `key(seed, table, relationship, "parent")` (`relationship` is the generator's relationship id) |
+| hot-rank permutation of a skewed foreign key | `key(seed, table, relationship, "hot")` |
 
 All columns of one relationship share its parent-row stream, so a multi-column foreign key
 references one parent row.
@@ -135,11 +136,40 @@ The value of column `c` of table `t` at row `r` is decided in this order:
 
 ### 4.2 Foreign keys
 
-**`foreign_key`** (`relationship`, `parent`, `parent_column`): the parent row is the witness row's
-`fk_rows[relationship]` if the row is a witness row that has it, else
-`bounded(parent rows, key(seed, t, relationship, "parent"), r, 0)`. The value is the final value of
-`parent_column` at that parent row. `distribution` is `uniform`; `orphan_rate` is 0 (other values
-are refused by the contract).
+**`foreign_key`** (`relationship`, `parent`, `parent_column`, `distribution`): the parent row is the
+witness row's `fk_rows[relationship]` if the row is a witness row that has it, else
+`parent_row(r)` below, with `K = key(seed, t, relationship, "parent")` and `n` the parent's rows.
+The value is the final value of `parent_column` at that parent row. `orphan_rate` is 0 (other
+values are refused by the contract). All columns of one relationship have the same
+`distribution`.
+
+- **`"uniform"`**: `parent_row(r) = bounded(n, K, r, 0)`.
+- **`{"kind": "tiers", "tiers": [{"parents": f_i, "share": s_i}, ...]}`** (plan format 1.4): the
+  parent rows are ranked by a seeded permutation and the ranks cut into tiers in order (the first
+  tier is the hottest). The fractions `f_i` (each above 0) and `s_i` (each at least 0) each sum
+  to 1. For `n <= 2^63`:
+
+  ```
+  F_i  = f_1 + ... + f_i                      # exact
+  B_0  = 0;  B_i = min(n, ceil(F_i * n));  B_k = n
+  live = the tiers i with B_i > B_(i-1) and s_i > 0, in order
+  if live is empty:  rank = bounded(n, K, r, 0)
+  else:
+      S = sum of s_i over live;  w_i = s_i / S          # exact
+      D = lcm of the denominators of the w_i
+      T_j = (w_1 + ... + w_j) * D over live, in order
+      u = bounded(D, K, r, 0);  i = the first live tier with u < T_j
+      rank = B_(i-1) + bounded(B_i - B_(i-1), K, r, 2)     # draw 2: D may use draws 0 and 1
+  parent_row(r) = (a * rank + b) mod n
+  ```
+
+  The permutation `rank -> row` is affine with constants fixed per relationship, so hot parents are
+  spread over the whole key range: with `H = key(seed, t, relationship, "hot")`, `b =
+  draw(H, 0, 1) mod n`, and `a` the first of `1 + (draw(H, 0, 0) mod (n - 1))`, then `a + 1`, ...
+  (after `n - 1` comes `1`) with `gcd(a, n) = 1` (`a = 1`, `b = 0` when `n = 1`). Products are
+  exact (`a * rank < 2^126`). A plan with skewed parents above `2^63` rows is refused. Tiers that
+  hold no parent at this size (a small parent table) or have share 0 take no children; a tier
+  with share 0 makes its parents childless (except witness pins).
 
 ### 4.3 Calendar
 
@@ -339,6 +369,9 @@ written once by `scripts/build_vectors.py`:
 - `nested_literals_plan.json` (plan format 1.3): mixtures inside nested values (value and pattern
   entries on struct fields of every scalar kind, list elements, map keys and values, fields of
   list elements), with its full CSV.
+- `fk_skew_plan.json` (plan format 1.4): skewed foreign keys (the planner's default tiers, a tier
+  with share 0, a two-column foreign key, a parent too small for its first tier, a one-row
+  parent, witness pins), with its full CSV.
 
 `scripts/build_vectors.py` writes only the files that do not exist yet (or the ones it is given):
 planners change, the plans in the vectors do not.

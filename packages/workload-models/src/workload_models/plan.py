@@ -37,8 +37,9 @@ from pydantic import (
 
 PLAN_FORMAT_NAME = "workload-data-generator.plan"
 PLAN_FORMAT_MAJOR = 1
-PLAN_FORMAT_MINOR = 3  # 1.1: nested generators (list, map, struct); 1.2: result-size targets;
-# 1.3: mixtures inside nested values (workload literals of filters on fields, elements, map entries)
+PLAN_FORMAT_MINOR = 4  # 1.1: nested generators (list, map, struct); 1.2: result-size targets;
+# 1.3: mixtures inside nested values (workload literals of filters on fields, elements, map entries);
+# 1.4: skewed foreign keys (foreign_key distribution "tiers"), relationships[].fan_out
 PLAN_FORMAT = f"{PLAN_FORMAT_NAME}/{PLAN_FORMAT_MAJOR}.{PLAN_FORMAT_MINOR}"
 
 JSON_INT_LIMIT = 2**53  # integers with a larger magnitude are written as strings
@@ -185,13 +186,43 @@ class CompositeKeyComponent(_Gen):
     domain_group: Int | None = None
 
 
+class FkTier(Model):
+    parents: Exact  # share of the parent rows in this tier (by hot rank)
+    share: Exact  # share of the child rows that pick a parent in this tier
+
+    @field_validator("parents", "share")
+    @classmethod
+    def _unit(cls, v: Fraction) -> Fraction:
+        if not 0 <= v <= 1:
+            raise ValueError("tier parents and share must be between 0 and 1")
+        return v
+
+
+class FkTiers(Model):
+    """Skewed parent choice (generator-semantics.md 4.2): parents ranked by a seeded permutation,
+    cut into tiers; a child picks a tier by its share, then a parent uniformly in the tier."""
+
+    kind: Literal["tiers"]
+    tiers: list[FkTier]
+
+    @model_validator(mode="after")
+    def _sums(self) -> FkTiers:
+        if not self.tiers:
+            raise ValueError("tiers must not be empty")
+        if sum(t.parents for t in self.tiers) != 1 or sum(t.share for t in self.tiers) != 1:
+            raise ValueError("tier parents and shares must each sum to 1")
+        if any(t.parents == 0 for t in self.tiers):
+            raise ValueError("a tier must hold some parents")
+        return self
+
+
 class ForeignKey(_Gen):
     kind: Literal["foreign_key"]
     relationship: str
     parent: str
     parent_column: str
     component: Int
-    distribution: Literal["uniform"]
+    distribution: Literal["uniform"] | FkTiers
     orphan_rate: Exact
     domain_group: Int | None = None
 
@@ -667,6 +698,12 @@ class Sizing(Model):
     chunk_target_bytes: Int
 
 
+class FanOut(Model):
+    distribution: Literal["uniform", "tiers"]
+    source: Literal["given", "column_stats", "history", "default", "uniform"]
+    reason: str
+
+
 class Relationship(Model):
     id: str
     child: str
@@ -677,6 +714,7 @@ class Relationship(Model):
     generator: StrictBool  # whether the foreign key columns are generated from the parent's rows
     queries: Int
     note: str | None = None
+    fan_out: FanOut | None = None  # generated foreign keys: where their parent distribution came from
 
 
 class DomainGroup(Model):

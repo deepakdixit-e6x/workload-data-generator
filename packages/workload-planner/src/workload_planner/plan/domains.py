@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -416,6 +416,99 @@ def _apply_column_stats(
     return gen
 
 
+# Default parent skew of a foreign key from a fact table to a dimension table (no statistics or
+# history say otherwise): the hottest 1% of parents get 1/5 of the child rows (20x the average),
+# the next 9% get 3/10 (about 3.3x), the other 90% get 1/2 (about 0.56x). Milder than the 80/20
+# rule (the top 10% hold half the rows), so result sizes move less than real data often would.
+DEFAULT_FK_TIERS: tuple[tuple[Fraction, Fraction], ...] = (
+    (Fraction(1, 100), Fraction(1, 5)),
+    (Fraction(9, 100), Fraction(3, 10)),
+    (Fraction(9, 10), Fraction(1, 2)),
+)
+FK_SKEW_MODES = ("default", "uniform")
+
+
+def _tiers_json(tiers) -> dict[str, Any] | str:
+    tiers = [(f, s) for f, s in tiers if f > 0]
+    if len(tiers) == 1:
+        return "uniform"
+    return {"kind": "tiers", "tiers": [{"parents": f, "share": s} for f, s in tiers]}
+
+
+def check_tiers(tiers, what: str) -> list[tuple[Fraction, Fraction]]:
+    """Validate (parents, share) pairs given by a caller: exact, each in [0, 1], each summing to 1."""
+    out = []
+    for t in tiers:
+        if not isinstance(t, (tuple, list)) or len(t) != 2:
+            raise ValueError(f"{what}: tiers are (parents, share) pairs")
+        f, s = (Fraction(x) if not isinstance(x, float) else None for x in t)
+        if f is None or s is None:
+            raise ValueError(f"{what}: tier fractions must be exact (int, Fraction or 'p/q'), not float")
+        if not (0 < f <= 1 and 0 <= s <= 1):
+            raise ValueError(f"{what}: tier parents must be in (0, 1] and shares in [0, 1]")
+        out.append((f, s))
+    if not out or sum(f for f, _ in out) != 1 or sum(s for _, s in out) != 1:
+        raise ValueError(f"{what}: tier parents and shares must each sum to 1")
+    return out
+
+
+def _stats_tiers(st, parent_rows: int | None, base, allow_values: bool) -> tuple[list, list[str]]:
+    """Fold a foreign key column's statistics into its tiers: the distinct count is the share of
+    parents referenced at all; with value-bearing statistics, the frequent values are the hottest
+    parents at their observed share."""
+    why: list[str] = []
+    if not st or not parent_rows:
+        return list(base), why
+    examined, ndv = _ratio(st.get("rows_examined")), _ratio(st.get("distinct_count"))
+    nulls = _ratio(st.get("null_count")) or Fraction(0)
+    referenced = Fraction(1)
+    if ndv is not None and 1 <= ndv < parent_rows:
+        referenced = Fraction(ndv) / parent_rows
+        why.append(f"{int(ndv)} of {parent_rows} parents referenced (column statistics)")
+    tiers = list(base)
+    if allow_values and examined and examined > nulls and st.get("top_values"):
+        try:
+            top = json.loads(st["top_values"])
+        except ValueError:
+            top = []
+        counts = [e["count"] for e in top if isinstance(e, dict) and isinstance(e.get("count"), int) and e["count"] > 0]
+        share = Fraction(sum(counts)) / (examined - nulls) if counts else Fraction(0)
+        hot = Fraction(len(counts)) / parent_rows / referenced
+        if counts and 0 < share <= 1 and hot < 1:
+            tiers = [(hot, share), (1 - hot, 1 - share)]
+            why.append(f"{len(counts)} most frequent parents hold {share} of the rows (column statistics)")
+    if referenced < 1:
+        tiers = [(f * referenced, s) for f, s in tiers] + [(1 - referenced, Fraction(0))]
+    return tiers, why
+
+
+def fk_distribution(
+    rel, classes, st: dict[str, str] | None, parent_rows: int | None, option, allow_values: bool
+) -> tuple[dict[str, Any] | str, dict[str, str]]:
+    """The parent distribution of a generated foreign key, and where it came from."""
+    child_cls, parent_cls = classes[rel.child].cls, classes[rel.parent].cls
+    given = option.get(rel.id) if isinstance(option, Mapping) else None
+    mode = option if isinstance(option, str) else "default"
+    if given is not None and not isinstance(given, str):
+        tiers = check_tiers(given, f"fk_skew[{rel.id!r}]")
+        return _tiers_json(tiers), {"source": "given", "reason": "tiers given to plan()"}
+    if given is not None:
+        mode = given
+    if mode == "uniform":
+        return "uniform", {"source": "uniform", "reason": "fk_skew 'uniform'"}
+    default = child_cls == "fact" and parent_cls == "dimension"
+    base = DEFAULT_FK_TIERS if default else ((Fraction(1), Fraction(1)),)
+    tiers, why = _stats_tiers(st if len(rel.child_cols) == 1 else None, parent_rows, base, allow_values)
+    if why:
+        return _tiers_json(tiers), {"source": "column_stats", "reason": "; ".join(why)}
+    if default:
+        return _tiers_json(tiers), {
+            "source": "default",
+            "reason": "fact to dimension: the hottest 1% of parents get 1/5 of the rows, the next 9% get 3/10",
+        }
+    return "uniform", {"source": "default", "reason": f"{child_cls} to {parent_cls}: uniform"}
+
+
 def build_column_plans(
     schema: Schema,
     rels: list[Relationship],
@@ -426,6 +519,8 @@ def build_column_plans(
     name_rules: bool,
     column_stats: dict[tuple[str, str], dict[str, str]] | None = None,
     stats_values: bool = False,
+    fk_skew: str | Mapping[str, Any] = "default",
+    customer_rows: dict[str, int] | None = None,
 ) -> tuple[dict[str, list[ColumnPlan]], dict[str, Any]]:
     """`column_stats`: metric -> value text per (table key, column), from the bundle. Value-bearing
     metrics (min, max, top_values) are used only with `stats_values`."""
@@ -435,10 +530,13 @@ def build_column_plans(
     for t, c, u in usage:
         use[(t, c)].add(u)
     fk_of: dict[tuple[str, str], tuple[Relationship, int]] = {}
+    fan_out: dict[str, tuple[dict[str, Any] | str, dict[str, str]]] = {}
     for r in rels:
         if r.generator:
             for i, c in enumerate(r.child_cols):
                 fk_of[(r.child, c)] = (r, i)
+            st = column_stats.get((r.child, r.child_cols[0]))
+            fan_out[r.id] = fk_distribution(r, classes, st, (customer_rows or {}).get(r.parent), fk_skew, stats_values)
     group_of: dict[tuple[str, str], int] = {}
     for gi, members in enumerate(shared_groups):
         for m in members:
@@ -484,7 +582,7 @@ def build_column_plans(
                     "parent": r.parent,
                     "parent_column": r.parent_cols[i],
                     "component": i,
-                    "distribution": "uniform",
+                    "distribution": fan_out[r.id][0],
                     "orphan_rate": Fraction(0),
                 }
             elif cal_date and col.name == cal_date:
@@ -526,6 +624,19 @@ def build_column_plans(
         plans[table.name] = out
     _unify_groups(plans, shared_groups)
     info = {"date_domain": {"min": gdom_lo, "max": gdom_hi, "source": gdom_reason}}
+    used = {
+        r.id
+        for r in rels
+        for c in r.child_cols
+        if r.generator
+        and (r.child, c) in fk_of
+        and any(p.name == c and p.generator["kind"] == "foreign_key" for p in plans[r.child])
+    }
+    info["fan_out"] = {
+        rid: {"distribution": "uniform" if d == "uniform" else "tiers", **src}
+        for rid, (d, src) in sorted(fan_out.items())
+        if rid in used
+    }
     return plans, info
 
 
