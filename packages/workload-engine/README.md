@@ -151,8 +151,12 @@ Iceberg's Java `JdbcCatalog` (what Spark's `type=jdbc` uses) reads it too; that 
 `iceberg_catalog=None` leaves it out. Fixed timestamps, seed-derived ids, the catalog schema and
 which readers are tested: `docs/design/table-formats.md`.
 `register_statements(out, engine, catalog=...)` returns the SQL that registers every generated
-Iceberg table in an existing Spark, Trino or Snowflake catalog (Delta: Spark and Trino), schemas
-first; identifiers are quoted per dialect with sqlglot and nothing is run. Customer page:
+Iceberg table in an existing Spark, Trino or Snowflake catalog (Delta: Spark, Trino and Databricks
+Unity Catalog), schemas first; identifiers are quoted per dialect with sqlglot and nothing is run.
+`register_requests(out, "glue" | "rest")` returns the matching API requests instead: AWS Glue
+`create_database`/`create_table` arguments for boto3 (Iceberg or Delta), or Iceberg REST catalog
+namespace and `register` requests (method, path, JSON body). Unity Catalog cannot register an
+existing Iceberg table (`register.UNITY_ICEBERG` says why). Customer page:
 `docs/ext/registering-tables.md`.
 
 `table_format="delta"` writes `<table>/_delta_log/00000000000000000000.json` instead (protocol,

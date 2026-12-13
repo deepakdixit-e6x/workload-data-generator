@@ -1,14 +1,18 @@
-"""SQL statements that register generated Iceberg or Delta tables in a catalog the customer already
-runs (Spark, Trino, Snowflake). They are returned as text for the user to run; nothing here
-connects to an engine. Identifiers are quoted per dialect and values are string literals, both
-rendered with sqlglot. Iceberg metadata holds absolute paths, so the statements name the location
-the tables were generated at; register them there (or generate into the final location)."""
+"""Statements and requests that register generated Iceberg or Delta tables in a catalog the customer
+already runs: SQL for Spark, Trino, Snowflake and Databricks (Unity Catalog), and API requests for
+the AWS Glue Data Catalog and Iceberg REST catalogs. They are returned for the user to review and
+run; nothing here connects to an engine or a catalog, and no credentials are involved. Identifiers
+are quoted per dialect and values are string literals, both rendered with sqlglot. Iceberg metadata
+holds absolute paths, so the statements name the location the tables were generated at; register
+them there (or generate into the final location)."""
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import quote
 
 from sqlglot import exp
 
@@ -16,8 +20,17 @@ from workload_models.manifest import GenerationManifest, load_manifest
 
 from . import tables
 
-ENGINES = {"iceberg": ("spark", "trino", "snowflake"), "delta": ("spark", "trino")}
-_DIALECT = {"spark": "spark", "trino": "trino", "snowflake": "snowflake"}
+ENGINES = {"iceberg": ("spark", "trino", "snowflake"), "delta": ("spark", "trino", "databricks")}
+_DIALECT = {"spark": "spark", "trino": "trino", "snowflake": "snowflake", "databricks": "databricks"}
+TARGETS = {"iceberg": ("glue", "rest"), "delta": ("glue",)}
+# Databricks documents no way to register an existing Iceberg metadata file in Unity Catalog: a
+# LOCATION on CREATE TABLE for a managed Iceberg table is ignored, and outside Iceberg tables are read
+# through catalog federation (Glue, Hive metastore, Snowflake), so register them there instead.
+UNITY_ICEBERG = (
+    "Unity Catalog cannot register an existing Iceberg table: register it in Glue, a Hive metastore or "
+    "Snowflake and read it from Databricks through catalog federation, or generate Delta tables"
+)
+_GLUE_NAME = re.compile(r"^[a-z0-9_]{1,252}$")  # Iceberg's GlueCatalog name rule (Glue lowercases names)
 
 
 def _ident(name: str, dialect: str) -> str:
@@ -62,7 +75,7 @@ def _schema(namespace: list[str], schema_map: Mapping[str, str] | None, engine: 
         target = schema_map[key].split(".")
     else:
         target = list(namespace)
-    most = {"spark": None, "trino": 1, "snowflake": 2}[engine]
+    most = {"spark": None, "trino": 1, "snowflake": 2, "databricks": 1, "glue": 1, "rest": None}[engine]
     if most is not None and len(target) > most:
         raise ValueError(
             f"namespace {key} has {len(target)} levels; {engine} takes at most {most}: map it with schema_map"
@@ -83,7 +96,10 @@ def register_statements(
     create_schemas: bool = True,
 ) -> list[str]:
     """Statements that register every table of generated Iceberg or Delta output in an existing
-    catalog of `engine` ("spark", "trino", or for Iceberg also "snowflake"), schemas first.
+    catalog of `engine`, schemas first: "spark" or "trino"; for Iceberg also "snowflake", for Delta
+    also "databricks" (Unity Catalog external tables: `catalog` is the Unity catalog, the output must
+    be on cloud storage covered by an external location). Iceberg cannot be registered in Unity
+    Catalog (see UNITY_ICEBERG); Glue and Iceberg REST catalogs take API requests: register_requests.
 
     `output`: the output folder or object-store URL (its manifest.json is read), or its manifest
     (then `location`, or the manifest's own, is the folder's URL). `catalog`: the engine's catalog
@@ -97,6 +113,12 @@ def register_statements(
     fmt = m.table_format
     if fmt is None:
         raise ValueError("the output holds no Iceberg or Delta tables")
+    if engine == "databricks" and fmt == "iceberg":
+        raise ValueError(UNITY_ICEBERG)
+    if engine in ("glue", "rest"):
+        raise ValueError(f"{engine} takes API requests, not SQL: use register_requests")
+    if engine == "databricks" and not re.match(r"^(s3a?|gs|abfss?|wasbs?)://", base):
+        raise ValueError(f"Unity Catalog external tables need a cloud storage location, not {base}")
     if engine not in ENGINES[fmt]:
         raise ValueError(f"{fmt} tables can be registered for {', '.join(ENGINES[fmt])}, not {engine!r}")
     d = _DIALECT[engine]
@@ -105,14 +127,7 @@ def register_statements(
     if catalog is None and not (engine == "spark" and fmt == "delta") and engine != "snowflake":
         raise ValueError(f"{engine} needs the catalog to register the tables in")
     prefix = [catalog] if catalog else []
-    entries = []
-    for t in m.tables:
-        if fmt == "iceberg":
-            ns, name, folder = list(t.iceberg.namespace), t.iceberg.name, t.iceberg.folder
-        else:
-            ns, name, folder = ["default"], t.name, t.files[0].path.split("/", 1)[0] if t.files else t.name
-        entries.append((_schema(ns, schema_map, engine), name, f"{base}/{folder}"))
-    entries.sort(key=lambda e: (e[0], e[1]))
+    entries = _entries(m, base, schema_map, engine)
     out = []
     if create_schemas:
         for schema in sorted({tuple(e[0]) for e in entries}):
@@ -143,9 +158,100 @@ def register_statements(
                 f"EXTERNAL_VOLUME = {_string(external_volume, d)} CATALOG = {_string(catalog_integration, d)} "
                 f"METADATA_FILE_PATH = {_string(meta[len(vol) :], d)}"
             )
-        else:  # Spark, Delta
+        else:  # Spark or Databricks, Delta
             out.append(
                 f"CREATE TABLE IF NOT EXISTS {_qualified([*prefix, *schema, name], d)} USING DELTA "
                 f"LOCATION {_string(root, d)}"
             )
+    return out
+
+
+def _entries(m: GenerationManifest, base: str, schema_map, engine: str) -> list[tuple[list[str], str, str]]:
+    """(target schema levels, table name, table root URL) per table, sorted."""
+    entries = []
+    for t in m.tables:
+        if m.table_format == "iceberg":
+            ns, name, folder = list(t.iceberg.namespace), t.iceberg.name, t.iceberg.folder
+        else:
+            ns, name, folder = ["default"], t.name, t.files[0].path.split("/", 1)[0] if t.files else t.name
+        entries.append((_schema(ns, schema_map, engine), name, f"{base}/{folder}"))
+    return sorted(entries, key=lambda e: (e[0], e[1]))
+
+
+def register_requests(
+    output: str | os.PathLike | GenerationManifest,
+    target: str,
+    *,
+    schema_map: Mapping[str, str] | None = None,
+    location: str | None = None,
+    prefix: str | None = None,
+    catalog_id: str | None = None,
+    create_namespaces: bool = True,
+) -> list[dict]:
+    """API requests that register every generated table in a catalog service, namespaces first.
+    Returned as plain dicts for the user to send; nothing is sent from here.
+
+    - "glue" (AWS Glue Data Catalog, Iceberg or Delta): {"operation": "create_database" |
+      "create_table", "request": {...}}, ready for `getattr(boto3.client("glue"), op)(**request)`.
+      Iceberg tables follow Iceberg's GlueCatalog (`table_type=ICEBERG`, `metadata_location`), Delta
+      tables Athena's native Delta tables (`table_type=DELTA`, columns read from the Delta log).
+      Glue takes one namespace level, and lowercase names of letters, digits and `_`. `catalog_id`
+      (the account id) is optional.
+    - "rest" (Iceberg REST catalog, Iceberg only): {"method": "POST", "path": ..., "body": {...}}
+      per the Iceberg REST OpenAPI spec: create namespace, then `.../namespaces/{ns}/register` with
+      the table's metadata location. Multi-level namespaces are joined with the unit separator
+      (%1F) in paths. `prefix` is the catalog's prefix from its /v1/config, if it has one.
+
+    `output`, `schema_map` and `location` are as for register_statements."""
+    m, base = _load(output, location)
+    fmt = m.table_format
+    if fmt is None:
+        raise ValueError("the output holds no Iceberg or Delta tables")
+    if target not in TARGETS[fmt]:
+        raise ValueError(f"{fmt} tables can be registered through {', '.join(TARGETS[fmt])}, not {target!r}")
+    entries = _entries(m, base, schema_map, target)
+    out: list[dict] = []
+    if target == "glue":
+        account = {"CatalogId": catalog_id} if catalog_id else {}
+        for schema, name, _ in entries:
+            for n in (schema[0], name):
+                if not _GLUE_NAME.match(n):
+                    raise ValueError(f"Glue names are lowercase letters, digits and _: {n!r} (map it with schema_map)")
+        if create_namespaces:
+            for db in sorted({e[0][0] for e in entries}):
+                out.append({"operation": "create_database", "request": {**account, "DatabaseInput": {"Name": db}}})
+        for schema, name, root in entries:
+            if fmt == "iceberg":
+                params = {"table_type": "ICEBERG", "metadata_location": f"{root}/{tables.ICEBERG_METADATA}"}
+            else:
+                params = {"table_type": "DELTA"}
+            table = {
+                "Name": name,
+                "TableType": "EXTERNAL_TABLE",
+                "Parameters": {"EXTERNAL": "TRUE", **params},
+                "StorageDescriptor": {"Location": root},
+            }
+            out.append(
+                {"operation": "create_table", "request": {**account, "DatabaseName": schema[0], "TableInput": table}}
+            )
+        return out
+    root_path = "/v1/" + (quote(prefix.strip("/"), safe="/") + "/" if prefix else "")
+    if create_namespaces:
+        for schema in sorted({tuple(e[0]) for e in entries}):
+            out.append(
+                {
+                    "method": "POST",
+                    "path": root_path + "namespaces",
+                    "body": {"namespace": list(schema), "properties": {}},
+                }
+            )
+    for schema, name, root in entries:
+        ns = "%1F".join(quote(level, safe="") for level in schema)
+        out.append(
+            {
+                "method": "POST",
+                "path": f"{root_path}namespaces/{ns}/register",
+                "body": {"name": name, "metadata-location": f"{root}/{tables.ICEBERG_METADATA}"},
+            }
+        )
     return out
