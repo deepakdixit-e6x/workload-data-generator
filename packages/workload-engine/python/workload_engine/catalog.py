@@ -1,10 +1,10 @@
 """Iceberg warehouse layout and its SQLite catalog (docs/design/table-formats.md).
 
-Each table of an Iceberg output is at <namespace levels>/<table>/ under the output folder (the
-warehouse): data files under data/, metadata under metadata/, as Iceberg's Hadoop and JDBC
-catalogs place them. The namespace comes from the table's location in the plan: its schema, with
-the catalog as a first level when the plan's tables come from more than one catalog; tables
-without a location go to the namespace "default".
+Each Iceberg table is the table's own folder of Parquet output (<table>/, its data files where
+generate wrote them) with its metadata under <table>/metadata/; the catalog maps the table's
+namespace and name to that metadata. The namespace comes from the table's location in the plan: its
+schema, with the catalog as a first level when the plan's tables come from more than one catalog;
+tables without a location go to the namespace "default".
 
 The catalog file is a SQLite database with the two tables Iceberg's JDBC catalog creates (schema
 V1: iceberg_tables with iceberg_type, iceberg_namespace_properties), which Java's JdbcCatalog and
@@ -55,18 +55,13 @@ def iceberg_tables(p: Plan) -> dict[str, IcebergTable]:
         else:
             levels = [x for x in ((loc.catalog if multi else None), loc.schema_name) if x] or [DEFAULT_NAMESPACE]
             name = loc.table
-        folder = "/".join(_engine.table_dir(x) for x in (*levels, name))
+        folder = _engine.table_dir(t.name)  # the table's Parquet folder
         key = tuple(x.lower() for x in (*levels, name))  # folders differing in case only would merge
         if key in seen:
             raise ValueError(f"tables {seen[key]} and {t.name} would be the same Iceberg table {'.'.join(key)}")
         seen[key] = t.name
         out[t.name] = IcebergTable(namespace=levels, name=name, folder=folder)
     return out
-
-
-def data_folders(refs: dict[str, IcebergTable]) -> dict[str, str]:
-    """The folder of each table's data files: <table folder>/data."""
-    return {t: f"{r.folder}/data" for t, r in sorted(refs.items())}
 
 
 def check_catalog(refs: dict[str, IcebergTable], catalog_name: str, file: str) -> None:

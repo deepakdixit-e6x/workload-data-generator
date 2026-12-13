@@ -1,5 +1,5 @@
-"""Iceberg warehouses read by Spark (in Docker, through the SQLite catalog with type=jdbc and through
-the folders with type=hadoop) and by DuckDB's iceberg extension. For every table: row count,
+"""Iceberg tables read by Spark (in Docker, through the SQLite catalog with type=jdbc) and by DuckDB's
+iceberg extension. For every table: row count,
 non-null count per column and sums of integer and decimal columns equal the Python reference.
 
 Opt-in, because they download software: WDG_TEST_SPARK_ICEBERG=docker (pulls the Spark image and,
@@ -107,7 +107,8 @@ def ivy(tmp_path_factory):
 
 @pytest.mark.engine
 @pytest.mark.skipif(not SPARK, reason="WDG_TEST_SPARK_ICEBERG=docker is not set")
-@pytest.mark.parametrize("catalog", ["jdbc", "hadoop"])
+# JDBC only: tables are in their Parquet folders, not at the Hadoop catalog's <namespace>/<table> paths
+@pytest.mark.parametrize("catalog", ["jdbc"])
 def test_spark_reads_the_warehouses(tmp_path, ivy, catalog):
     def quote(n: str) -> str:
         return "`" + n.replace("`", "``") + "`"

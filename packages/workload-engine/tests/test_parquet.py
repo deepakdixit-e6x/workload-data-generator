@@ -70,11 +70,13 @@ def _json(v, t: tuple) -> str:
         return "[" + ",".join(_json(e, t[1]) for e in v) + "]"
     if t[0] == "map":
         items = v.items() if isinstance(v, dict) else zip(v["key"], v["value"], strict=True)
-        return "{" + ",".join(json_string(text_of(k, col_type(t[1][1]))) + ":" + _json(x, t[2]) for k, x in items) + "}"
+        return (
+            "{" + ",".join(json_string(_leaf_text(k, col_type(t[1][1]))) + ":" + _json(x, t[2]) for k, x in items) + "}"
+        )
     if t[0] == "struct":
         return "{" + ",".join(json_string(n) + ":" + _json(v[n], ft) for n, ft in t[1]) + "}"
     ct = col_type(t[1])
-    text = text_of(v, ct)
+    text = _leaf_text(v, ct)
     return text if ct.kind in ("int", "decimal", "float", "bool") else json_string(text)
 
 
@@ -84,7 +86,12 @@ def _text(v, label: str) -> str | None:
     ct = col_type(label)
     if ct.kind == "complex":
         return _json(v, _label(label)[0])
-    return text_of(v, ct)
+    return _leaf_text(v, ct)
+
+
+def _leaf_text(v, ct) -> str:
+    """Canonical text of a leaf value read from Parquet: time and uuid are stored as that text."""
+    return v if ct.kind in ("time", "uuid") and isinstance(v, str) else text_of(v, ct)
 
 
 def _texts(con, path: Path, columns: list[dict]) -> list[list[str | None]]:
@@ -119,14 +126,19 @@ def test_types_in_the_file(tmp_path):
             f"SELECT name, type, logical_type, converted_type FROM parquet_schema('{f}') WHERE name <> 'arrow_schema'"
         ).fetchall()
     }
+    # the lake type mapping, one for plain Parquet, Iceberg and Delta readers (output-formats.md)
     assert schema["i_price"][0] == "INT32" and "precision=7" in schema["i_price"][1]
-    assert schema["i_guid"][0] == "FIXED_LEN_BYTE_ARRAY" and "UUID" in schema["i_guid"][1]
+    assert schema["i_guid"][0] == "BYTE_ARRAY" and schema["i_guid"][2] == "UTF8"  # uuid as its text
+    assert schema["i_t"][0] == "BYTE_ARRAY" and schema["i_t"][2] == "UTF8"  # time as its text
     assert schema["i_ts"][0] == "INT64" and "isAdjustedToUTC=0" in schema["i_ts"][1].replace("false", "0")
-    assert schema["i_ubig"][0] == "INT64" and "isSigned=0" in schema["i_ubig"][1].replace("false", "0")
-    assert schema["i_small"][0] == "INT32" and schema["i_small"][2] == "INT_16"
+    assert schema["i_ubig"][0] == "FIXED_LEN_BYTE_ARRAY" and "precision=20" in schema["i_ubig"][1]
+    assert schema["i_small"][0] == "INT32" and schema["i_small"][2] is None  # int16 widened to int32
     described = dict(con.execute(f"SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM '{f}')").fetchall())
-    assert described["i_guid"] == "UUID" and described["i_t"] == "TIME" and described["i_blob"] == "BLOB"
-    assert described["i_ratio"] == "FLOAT" and described["i_ubig"] == "UBIGINT"
+    assert described["i_guid"] == "VARCHAR" and described["i_t"] == "VARCHAR" and described["i_blob"] == "BLOB"
+    assert described["i_ratio"] == "FLOAT" and described["i_ubig"] == "DECIMAL(20,0)"
+    assert described["i_small"] == "INTEGER" and described["i_big"] == "BIGINT"
+    ids = con.execute(f"SELECT name, field_id FROM parquet_schema('{f}') WHERE num_children IS NULL").fetchall()
+    assert all(i is not None for n, i in ids if n != "list"), ids  # Iceberg field ids on every leaf
     meta = con.execute(f"SELECT created_by FROM parquet_file_metadata('{f}')").fetchone()
     assert meta[0].startswith("workload-data-generator wdg-core ")
 
@@ -243,11 +255,11 @@ def test_nested_columns_are_native(tmp_path):
         ).fetchall()
     )
     assert types["d_tags"] == "VARCHAR[]"
-    assert types["d_fixed"] == "SMALLINT[]"  # Parquet has no fixed-size list: a list of 3
+    assert types["d_fixed"] == "INTEGER[]"  # Parquet has no fixed-size list: a list of 3; int16 as int32
     assert types["d_attrs"] == "MAP(VARCHAR, INTEGER)"
     assert types["d_codes"] == "MAP(INTEGER, DOUBLE[])"
-    assert types["d_when"].startswith("STRUCT(d DATE, ts TIMESTAMP, t TIME, id UUID, raw BLOB")
-    assert types["d_nums"] == ('STRUCT(i BIGINT, u UBIGINT, "dec" DECIMAL(9,3), f FLOAT, g DOUBLE, b BOOLEAN)[]')
+    assert types["d_when"].startswith("STRUCT(d DATE, ts TIMESTAMP, t VARCHAR, id VARCHAR, raw BLOB")
+    assert types["d_nums"] == ('STRUCT(i BIGINT, u DECIMAL(20,0), "dec" DECIMAL(9,3), f FLOAT, g DOUBLE, b BOOLEAN)[]')
     sizes = con.execute(
         f"SELECT DISTINCT len(d_fixed) FROM '{tmp_path}/doc/*.parquet' WHERE d_fixed IS NOT NULL"
     ).fetchall()

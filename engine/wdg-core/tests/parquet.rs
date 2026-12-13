@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_reader::{ArrowReaderOptions, ParquetRecordBatchReaderBuilder};
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde_json::Value as J;
-use wdg_core::columnar::{batch, schema, ColumnBuilder};
+use wdg_core::columnar::{batch_as, lake_type, schema_as, with_field_ids, ColumnBuilder};
 use wdg_core::render::Value;
 use wdg_core::types::DType;
 use wdg_core::{generate_chunks, Compression, Format, ParquetOptions, Plan};
@@ -74,7 +74,6 @@ fn read_back(name: &str) {
     let plan = vector_plan(name);
     let d = TempDir::new(name.trim_end_matches(".json"));
     let o = ParquetOptions {
-        flavor: Default::default(),
         row_group_rows: 7,
         ..Default::default()
     };
@@ -82,17 +81,31 @@ fn read_back(name: &str) {
     for (t, tab) in plan.tables.iter().enumerate() {
         let cols: Vec<usize> = (0..tab.columns.len()).collect();
         let cs: Vec<_> = tab.columns.iter().collect();
-        let sch = schema(&cs);
+        // the files hold the lake type mapping (one for plain Parquet, Iceberg and Delta)
+        let types: Vec<DType> = cs.iter().map(|c| lake_type(&c.dtype)).collect();
+        let sch = schema_as(&cs, &types);
+        let ids = with_field_ids(&tab.columns, &cols, &sch);
         for k in 0..tab.chunk_count {
             let (start, end) = tab.chunk_range(k);
             let rows: Vec<u64> = (start..end).collect();
-            let want = batch(&plan, t, &rows, &cols, &sch).unwrap();
+            let want = batch_as(&plan, t, &rows, &cols, &types, &sch).unwrap();
             let path = d.0.join(wdg_core::write::chunk_file_as(
                 &tab.name,
                 k,
                 Format::Parquet(o),
             ));
-            let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap())
+            let file = File::open(&path).unwrap();
+            // the file's schema carries the Iceberg field ids; values are read without them
+            let found =
+                ParquetRecordBatchReaderBuilder::try_new(file.try_clone().unwrap()).unwrap();
+            assert_eq!(
+                found.schema().fields(),
+                ids.fields(),
+                "{} field ids",
+                tab.name
+            );
+            let options = ArrowReaderOptions::new().with_schema(sch.clone());
+            let reader = ParquetRecordBatchReaderBuilder::try_new_with_options(file, options)
                 .unwrap()
                 .build()
                 .unwrap();
@@ -156,7 +169,6 @@ fn compression_and_metadata() {
     ] {
         let d = TempDir::new(&format!("{c:?}").replace(['(', ')'], ""));
         let o = ParquetOptions {
-            flavor: Default::default(),
             compression: c,
             ..Default::default()
         };

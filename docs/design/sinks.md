@@ -67,8 +67,10 @@ unchanged, so the copy's Iceberg metadata and catalog still point at the URL; `v
 the copy through the manifest and does not need them. To read the copy with an Iceberg reader,
 call `relocate_tables(plan, local_dir)`: it writes the table metadata and catalog for the local
 folder (what generating there would write) and updates its manifest; data files are not touched.
-Delta logs hold relative paths and come out unchanged. A manifest with a table format but no
-`metadata_files` (written before manifest format 1.10) is refused by `download`. (Reading in place through DuckDB's httpfs/azure extensions was not
+Delta logs hold relative paths and come out unchanged. A manifest with table formats but no
+`metadata_files` (written before manifest format 1.10) is refused by `download`. Table metadata
+can be added to output already in an object store with `add_table_metadata` (table-formats.md):
+only metadata objects and `manifest.json` are written. (Reading in place through DuckDB's httpfs/azure extensions was not
 chosen: the azure extension is not available offline, and emulator endpoints need per-store
 settings.)
 

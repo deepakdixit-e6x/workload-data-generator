@@ -52,13 +52,17 @@ def test_values_equal_the_reference(tmp_path, name):
     plan = _plan(name)
     layout = TPCH_LAYOUT if name == "tpch_2mb.json" else None
     m = generate(plan, tmp_path, format="parquet", table_format="iceberg", layout=layout, row_group_rows=7)
-    assert m.table_format == "iceberg" and all(f.rows is not None for t in m.tables for f in t.files)
+    assert m.formats() == ["iceberg"] and all(f.rows is not None for t in m.tables for f in t.files)
     for t in plan["tables"]:
         want = _want(plan, t)
-        # the data files hold every value (partition columns included)
+        out = next(o for o in m.tables if o.name == t["name"])
+        part = set(out.partition_by or [])
+        # the data files hold every value but the partition columns' (in folder names; Hive convention)
         files = sorted(glob.glob(f"{tmp_path}/{_folder(m, t['name'])}/**/*.parquet", recursive=True))
         raw = pa.concat_tables([pq.read_table(f, partitioning=None) for f in files])
-        assert _rows(raw, t["columns"]) == want, t["name"]
+        keep = [i for i, c in enumerate(t["columns"]) if c["name"] not in part]
+        assert raw.column_names == [t["columns"][i]["name"] for i in keep]
+        assert _rows(raw, [t["columns"][i] for i in keep]) == sorted(([r[i] for i in keep] for r in want), key=str)
         cols = t["columns"]
         if name == "nested_plan.json":  # pyiceberg reads null lists and maps inside nested values as empty
             cols = [c for c in cols if "<" not in c["type"]]
@@ -70,9 +74,9 @@ def test_values_equal_the_reference(tmp_path, name):
 def test_metadata(tmp_path):
     plan = _plan("tpch_2mb.json")
     m = generate(plan, tmp_path, format="parquet", table_format="iceberg", layout=TPCH_LAYOUT)
-    meta = json.loads((tmp_path / "default/nation/metadata/v1.metadata.json").read_text())
-    assert (tmp_path / "default/nation/metadata/version-hint.text").read_text() == "1"
-    assert meta["format-version"] == 2 and meta["location"] == (tmp_path / "default/nation").resolve().as_uri()
+    meta = json.loads((tmp_path / "nation/metadata/v1.metadata.json").read_text())
+    assert (tmp_path / "nation/metadata/version-hint.text").read_text() == "1"
+    assert meta["format-version"] == 2 and meta["location"] == (tmp_path / "nation").resolve().as_uri()
     spec = meta["partition-specs"][0]["fields"]
     assert [(f["name"], f["transform"], f["source-id"]) for f in spec] == [
         ("n_regionkey", "identity", 3),
@@ -83,17 +87,18 @@ def test_metadata(tmp_path):
     assert snap["summary"]["total-records"] == "25"
     # the same plan gives the same ids and metadata; the paths follow the folder
     m2 = generate(plan, tmp_path / "again", format="parquet", table_format="iceberg", layout=TPCH_LAYOUT)
-    again = json.loads((tmp_path / "again/default/nation/metadata/v1.metadata.json").read_text())
+    again = json.loads((tmp_path / "again/nation/metadata/v1.metadata.json").read_text())
     assert (again["current-snapshot-id"], again["table-uuid"]) == (meta["current-snapshot-id"], meta["table-uuid"])
     # Iceberg metadata holds absolute paths: the same files, but their hashes follow the folder
     assert [f.path for f in m2.metadata_files] == [f.path for f in m.metadata_files]
     assert m2.model_copy(update={"metadata_files": None}) == m.model_copy(update={"metadata_files": None})
     # field ids in the data files are the schema's
-    schema = pq.read_schema(next((tmp_path / "default/customer").rglob("*.parquet")))
-    cust = json.loads((tmp_path / "default/customer/metadata/v1.metadata.json").read_text())["schemas"][0]["fields"]
-    ids = {f["name"]: f["id"] for f in cust}
+    schema = pq.read_schema(next((tmp_path / "customer").rglob("*.parquet")))
+    cust = json.loads((tmp_path / "customer/metadata/v1.metadata.json").read_text())["schemas"][0]["fields"]
+    ids = {f["name"]: f["id"] for f in cust if f["name"] != "c_nationkey"}  # the partition column is not in files
     assert {f.name: int(f.metadata[b"PARQUET:field_id"]) for f in schema} == ids
-    with (tmp_path / "default/nation/metadata").glob("snap-*.avro").__next__().open("rb") as f:
+    assert not next(f for f in cust if f["name"] == "c_nationkey")["required"]  # read from partition values
+    with (tmp_path / "nation/metadata").glob("snap-*.avro").__next__().open("rb") as f:
         r = fastavro.reader(f)
         (entry,) = list(r)
         assert entry["added_rows_count"] == 25 and r.metadata["format-version"] == "2"
@@ -101,7 +106,7 @@ def test_metadata(tmp_path):
 
 def test_nested_field_ids(tmp_path):
     m = generate(_plan("nested_plan.json"), tmp_path, format="parquet", table_format="iceberg")
-    meta = json.loads((tmp_path / "default/doc/metadata/v1.metadata.json").read_text())
+    meta = json.loads((tmp_path / "doc/metadata/v1.metadata.json").read_text())
     schema = pq.read_schema(tmp_path / m.tables[0].files[0].path)
 
     def ice_ids(t, out):
@@ -138,14 +143,14 @@ def test_shards_and_resume(tmp_path):
     one = generate(plan, tmp_path / "one", format="parquet", table_format="iceberg")
     for k in range(2):
         generate(plan, tmp_path / "sh", format="parquet", table_format="iceberg", shard=(k, 2))
-    assert not (tmp_path / "sh/default/nation/metadata").exists()  # written by merge_shards
+    assert not (tmp_path / "sh/nation/metadata").exists()  # written by merge_shards
     merged = merge_shards(plan, tmp_path / "sh", 2)  # metadata hashes follow the folder (absolute paths)
     assert merged.model_copy(update={"metadata_files": None}) == one.model_copy(update={"metadata_files": None})
     assert [f.path for f in merged.metadata_files] == [f.path for f in one.metadata_files]
-    assert (tmp_path / "sh/default/nation/metadata/v1.metadata.json").is_file()
+    assert (tmp_path / "sh/nation/metadata/v1.metadata.json").is_file()
     assert generate(plan, tmp_path / "one", format="parquet", table_format="iceberg", resume=True) == one
-    plain = generate(plan, tmp_path / "one", format="parquet", resume=True)  # other options: all written again
-    assert plain.table_format is None
+    plain = generate(plan, tmp_path / "one", format="parquet", resume=True)  # the same data files: all kept
+    assert plain.formats() == [] and plain.tables == [t.model_copy(update={"iceberg": None}) for t in one.tables]
 
 
 @pytest.mark.parametrize(

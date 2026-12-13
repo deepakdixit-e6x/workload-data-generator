@@ -68,32 +68,11 @@ pub fn field(name: &str, t: &DType, nullable: bool) -> Field {
     }
 }
 
-/// A column's type in Parquet files for a table format.
-pub fn flavor_type(flavor: crate::write::Flavor, t: &DType) -> DType {
-    use crate::write::Flavor;
-    if flavor == Flavor::Plain {
-        return t.clone();
-    }
-    if flavor == Flavor::Delta {
-        match t {
-            DType::Int { bits, signed } if !signed => {
-                return if *bits == 64 {
-                    DType::Decimal {
-                        precision: 20,
-                        scale: 0,
-                    }
-                } else {
-                    DType::Int {
-                        bits: bits * 2,
-                        signed: true,
-                    }
-                };
-            }
-            DType::Int { .. } => return t.clone(),
-            DType::Time | DType::Uuid => return DType::Str,
-            _ => {}
-        }
-    }
+/// The lake type mapping of Parquet output: types every reader of the same file can take as plain
+/// Parquet, Iceberg and Delta (docs/design/output-formats.md). Integers become int32 (int8, int16,
+/// int32, uint8, uint16) or int64 (int64, uint32); uint64 becomes decimal(20,0); time and uuid
+/// become their canonical text (Delta has neither type); nested types map their children.
+pub fn lake_type(t: &DType) -> DType {
     match t {
         DType::Int { bits, signed } => match (bits, signed) {
             (64, false) => DType::Decimal {
@@ -109,17 +88,18 @@ pub fn flavor_type(flavor: crate::write::Flavor, t: &DType) -> DType {
                 signed: true,
             },
         },
+        DType::Time | DType::Uuid => DType::Str,
         DType::List { element, size } => DType::List {
-            element: Box::new(flavor_type(flavor, element)),
+            element: Box::new(lake_type(element)),
             size: *size,
         },
         DType::Map { key, value } => DType::Map {
-            key: Box::new(flavor_type(flavor, key)),
-            value: Box::new(flavor_type(flavor, value)),
+            key: Box::new(lake_type(key)),
+            value: Box::new(lake_type(value)),
         },
         DType::Struct(fs) => DType::Struct(
             fs.iter()
-                .map(|(n, ft)| (n.clone(), flavor_type(flavor, ft)))
+                .map(|(n, ft)| (n.clone(), lake_type(ft)))
                 .collect(),
         ),
         other => other.clone(),

@@ -128,15 +128,24 @@ the URL without credentials as `location`. Credentials come from the environment
 `resume=True` skips objects whose size and recorded SHA-256 match; shards and `merge_shards` work
 across processes. `download(url, local_dir)` copies the output back (checking hashes), table
 metadata and catalog file included, for `verify_data`; `relocate_tables(plan, local_dir)` then
-points a copied Iceberg warehouse at its new folder for Iceberg readers. Details: `docs/design/sinks.md`.
+points a copied output's Iceberg tables at its new folder for Iceberg readers. Details: `docs/design/sinks.md`.
 
 ## Table formats
 
-`generate(plan, out, format="parquet", table_format="iceberg")` makes `out` an Iceberg warehouse:
-each table is an Iceberg v2 table at `<namespace>/<table>/` (data files under `data/`,
-`metadata/v1.metadata.json`, `version-hint.text`, Avro manifests; identity partition spec from the
-layout), its namespace the table's schema in the plan. It also writes `catalog.db`, a SQLite file
-with the tables of Iceberg's JDBC catalog, which pyiceberg reads:
+Parquet output is written once; Iceberg and Delta metadata are added over the same files, without
+rewriting them (local folder or object-store URL):
+
+```python
+m = generate(plan, out, format="parquet")
+add_table_metadata(plan, out, "iceberg")  # <table>/metadata/ + catalog.db
+add_table_metadata(plan, out, "delta")  # <table>/_delta_log/
+```
+
+`generate(..., format="parquet", table_format="iceberg" | "delta")` does both steps. Each Iceberg
+table is an Iceberg v2 table in its Parquet folder `<table>/` (`metadata/v1.metadata.json`,
+`version-hint.text`, Avro manifests; identity partition spec from the layout), its namespace the
+table's schema in the plan. `catalog.db` is a SQLite file with the tables of Iceberg's JDBC
+catalog, which pyiceberg reads:
 
 ```python
 from pyiceberg.catalog.sql import SqlCatalog
@@ -159,5 +168,6 @@ namespace and `register` requests (method, path, JSON body). Unity Catalog canno
 existing Iceberg table (`register.UNITY_ICEBERG` says why). Customer page:
 `docs/ext/registering-tables.md`.
 
-`table_format="delta"` writes `<table>/_delta_log/00000000000000000000.json` instead (protocol,
-metaData, add actions with numRecords, nullCount and min/max statistics).
+Delta adds `<table>/_delta_log/00000000000000000000.json` (protocol, metaData, add actions with
+numRecords, nullCount and min/max statistics). With both formats, `register_statements` and
+`register_requests` take `table_format=` to choose one.
