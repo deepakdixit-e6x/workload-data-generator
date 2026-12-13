@@ -123,16 +123,21 @@ for `shop.sales`), and `loadNamespaceMetadata()` reports the namespace's `locati
   (field ids 1000+). Unlike plain Parquet output, the data files keep their partition columns;
   readers need every required field. Partition columns must be integers, decimals, strings,
   booleans, dates or timestamps.
-- **Manifests:** each data file's record count and size, and metrics for every non-nested column
-  (field id → value), as Iceberg's own writers record them from the Parquet footer:
+- **Manifests:** each data file's record count and size, and metrics keyed by the field id of
+  each primitive leaf, as Iceberg's own Java writer records them from the Parquet footer
+  (`ParquetMetrics` in Iceberg 1.10): every leaf, nested ones included, gets `column_sizes`; leaves
+  reached through structs only (top-level columns and struct fields, at any depth) also get the
+  counts and bounds below; leaves under a list or map get no counts or bounds (Iceberg's metrics
+  visitor returns none for list and map children). A struct field's null count includes rows
+  where an enclosing struct is null, as in the Parquet footer. The metrics:
   `column_sizes` (compressed bytes), `value_counts` (values, nulls included), `null_value_counts`,
   `nan_value_counts` (float and double columns; counted while writing, since Parquet statistics
   leave NaN out), and `lower_bounds` / `upper_bounds` in Iceberg's single-value serialization
   (spec Appendix D). Strings keep at most 16 characters and binary 16 bytes (metrics mode
   `truncate(16)`, Iceberg's default); a truncated upper bound has its last kept character
   (byte) incremented, and is left out if none can be. Bounds exclude NaN and nulls; a column with
-  only nulls in a file has none. Nested columns have no metrics yet. Readers use the bounds to
-  skip files (tested with pyiceberg's scan planning).
+  only nulls in a file has none. Readers use the bounds to skip files (tested with pyiceberg's scan
+  planning, on a top-level column and on a struct field).
   Manifest Avro files are written by `workload_engine.tables.avro_file`: codec null, with a sync
   marker derived from the seed.
 
@@ -152,9 +157,10 @@ One commit, `<table>/_delta_log/00000000000000000000.json`, with these lines:
 - One `add` per data file, holding its path (relative, URI-encoded), `partitionValues` (canonical
   text; null for the default partition), size, `modificationTime` `TIMESTAMP_MS`, and `stats`:
   - `numRecords`;
-  - `nullCount` for every non-nested column;
+  - `nullCount` for every non-nested column and every struct field;
   - `minValues` / `maxValues` for integer, float, double, decimal, date, timestamp and string
-    columns, read from the Parquet footer. Floats are JSON numbers (shortest text that reads back
+    columns and struct fields, read from the Parquet footer. Struct fields nest as objects
+    (`{"s": {"n": 1}}`), as the Delta protocol describes; lists and maps have no statistics. Floats are JSON numbers (shortest text that reads back
     as the same value; NaN and infinities leave the column out), decimals are JSON numbers with
     every digit, timestamps are milliseconds (`yyyy-MM-ddTHH:mm:ss.SSSZ`, no `Z` for `timestamp`
     without time zone) with the minimum rounded down and the maximum rounded up, so the bounds

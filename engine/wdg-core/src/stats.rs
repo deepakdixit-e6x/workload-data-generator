@@ -166,6 +166,44 @@ pub fn leaves(t: &DType) -> usize {
     }
 }
 
+/// A primitive leaf of a column type, in Parquet leaf order (depth first: a list's element, a map's
+/// key then value, a struct's fields in order).
+pub struct Leaf {
+    pub dtype: DType,
+    /// field names from the column down to the leaf; only meaningful when not `repeated`
+    pub path: Vec<String>,
+    /// under a list or map: Iceberg's writers record no counts or bounds for these
+    pub repeated: bool,
+}
+
+/// The primitive leaves of column `name` of type `t`.
+pub fn leaf_list(name: &str, t: &DType) -> Vec<Leaf> {
+    fn walk(t: &DType, path: &mut Vec<String>, repeated: bool, out: &mut Vec<Leaf>) {
+        match t {
+            DType::List { element, .. } => walk(element, path, true, out),
+            DType::Map { key, value } => {
+                walk(key, path, true, out);
+                walk(value, path, true, out);
+            }
+            DType::Struct(fs) => {
+                for (n, ft) in fs {
+                    path.push(n.clone());
+                    walk(ft, path, repeated, out);
+                    path.pop();
+                }
+            }
+            _ => out.push(Leaf {
+                dtype: t.clone(),
+                path: path.clone(),
+                repeated,
+            }),
+        }
+    }
+    let mut out = Vec::new();
+    walk(t, &mut vec![name.to_string()], false, &mut out);
+    out
+}
+
 fn decimal_text(unscaled: i128, scale: i8) -> String {
     let neg = unscaled < 0;
     let digits = unscaled.unsigned_abs().to_string();
@@ -229,36 +267,73 @@ fn delta_json(v: &Val, t: &DType, upper: bool) -> Option<String> {
     })
 }
 
-/// Delta add-action statistics of a written Parquet file (cs / types: the file's columns and their
-/// types in the file): numRecords; nullCount of every flat column; minValues / maxValues of
-/// integer, float, decimal, date, timestamp and string columns (strings only when the Parquet
-/// statistics hold them exactly). The JSON is built as text so decimals keep every digit.
-pub fn delta_stats(meta: &ParquetMetaData, cs: &[&Column], types: &[DType]) -> String {
-    let rows: i64 = meta.row_groups().iter().map(|g| g.num_rows()).sum();
-    let (mut nulls, mut mins, mut maxs) = (Vec::new(), Vec::new(), Vec::new());
-    let mut leaf = 0usize;
-    for (c, t) in cs.iter().zip(types) {
-        if t.is_nested() {
-            leaf += leaves(t);
-            continue;
+/// One level of Delta stats objects: `(nullCount, minValues, maxValues)` member texts.
+#[derive(Default)]
+struct DeltaLevel {
+    nulls: Vec<String>,
+    mins: Vec<String>,
+    maxs: Vec<String>,
+}
+
+/// Delta statistics of column `name` of type `t`, whose first Parquet leaf is `*leaf`: flat columns
+/// and struct fields (nested as objects, as Delta readers expect); lists and maps are left out.
+fn delta_column(
+    meta: &ParquetMetaData,
+    name: &str,
+    t: &DType,
+    leaf: &mut usize,
+    out: &mut DeltaLevel,
+) {
+    let key = serde_json::to_string(name).expect("a string serializes");
+    match t {
+        DType::Struct(fs) => {
+            let mut inner = DeltaLevel::default();
+            for (n, ft) in fs {
+                delta_column(meta, n, ft, leaf, &mut inner);
+            }
+            for (dst, src) in [
+                (&mut out.nulls, inner.nulls),
+                (&mut out.mins, inner.mins),
+                (&mut out.maxs, inner.maxs),
+            ] {
+                if !src.is_empty() {
+                    dst.push(format!("{key}:{{{}}}", src.join(",")));
+                }
+            }
         }
-        let st = column(meta, leaf, t, false);
-        leaf += 1;
-        let key = serde_json::to_string(&c.name).expect("a string serializes");
-        let Some(n) = st.nulls else { continue };
-        nulls.push(format!("{key}:{n}"));
-        if let Some((lo, hi)) = &st.bounds {
-            if let (Some(a), Some(b)) = (delta_json(lo, t, false), delta_json(hi, t, true)) {
-                mins.push(format!("{key}:{a}"));
-                maxs.push(format!("{key}:{b}"));
+        _ if t.is_nested() => *leaf += leaves(t),
+        _ => {
+            let st = column(meta, *leaf, t, false);
+            *leaf += 1;
+            let Some(n) = st.nulls else { return };
+            out.nulls.push(format!("{key}:{n}"));
+            if let Some((lo, hi)) = &st.bounds {
+                if let (Some(a), Some(b)) = (delta_json(lo, t, false), delta_json(hi, t, true)) {
+                    out.mins.push(format!("{key}:{a}"));
+                    out.maxs.push(format!("{key}:{b}"));
+                }
             }
         }
     }
+}
+
+/// Delta add-action statistics of a written Parquet file (cs / types: the file's columns and their
+/// types in the file): numRecords; nullCount of every flat column and struct field; minValues /
+/// maxValues of integer, float, decimal, date, timestamp and string columns and struct fields
+/// (strings only when the Parquet statistics hold them exactly). Struct fields nest as objects;
+/// lists and maps have no statistics. The JSON is built as text so decimals keep every digit.
+pub fn delta_stats(meta: &ParquetMetaData, cs: &[&Column], types: &[DType]) -> String {
+    let rows: i64 = meta.row_groups().iter().map(|g| g.num_rows()).sum();
+    let mut level = DeltaLevel::default();
+    let mut leaf = 0usize;
+    for (c, t) in cs.iter().zip(types) {
+        delta_column(meta, &c.name, t, &mut leaf, &mut level);
+    }
     format!(
         "{{\"numRecords\":{rows},\"minValues\":{{{}}},\"maxValues\":{{{}}},\"nullCount\":{{{}}}}}",
-        mins.join(","),
-        maxs.join(","),
-        nulls.join(",")
+        level.mins.join(","),
+        level.maxs.join(","),
+        level.nulls.join(",")
     )
 }
 
@@ -329,41 +404,52 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Iceberg metrics of a written Parquet file for its manifest entry, as JSON keyed by field id
-/// (ids: each column's field id; nans: NaN count of float columns, counted while writing): for every
-/// flat column "size" (compressed bytes), "values" (values including nulls), "nulls", "nans" (float
-/// columns), and "lower"/"upper" (hex of the single-value serialization).
+/// Iceberg metrics of a written Parquet file for its manifest entry, as JSON keyed by the field id
+/// of each primitive leaf (taken from the Parquet schema), as Iceberg's Java writer records them
+/// (ParquetMetrics, Iceberg 1.10): "size" (compressed bytes) for every leaf; for leaves reached
+/// through structs only (top-level columns and struct fields, not under a list or map) also
+/// "values" (values including nulls), "nulls", "nans" (float leaves; `nans` holds one entry per
+/// leaf, counted while writing) and "lower"/"upper" (hex of the single-value serialization).
 pub fn iceberg_stats(
     meta: &ParquetMetaData,
+    cs: &[&Column],
     types: &[DType],
-    ids: &[i32],
     nans: &[Option<u64>],
 ) -> String {
+    let leaves: Vec<Leaf> = cs
+        .iter()
+        .zip(types)
+        .flat_map(|(c, t)| leaf_list(&c.name, t))
+        .collect();
+    let descr = meta.file_metadata().schema_descr();
     let mut out = serde_json::Map::new();
-    let mut leaf = 0usize;
-    for ((t, id), nan) in types.iter().zip(ids).zip(nans) {
-        if t.is_nested() {
-            leaf += leaves(t);
-            continue;
+    for (i, (lf, nan)) in leaves.iter().zip(nans).enumerate() {
+        let info = descr.column(i).self_type().get_basic_info().clone();
+        if !info.has_id() {
+            continue; // not an Iceberg file schema
         }
-        let st = column(meta, leaf, t, true);
-        leaf += 1;
+        let st = column(meta, i, &lf.dtype, true);
         let mut m = serde_json::Map::new();
         m.insert("size".into(), st.size.into());
-        m.insert("values".into(), st.values.into());
-        if let Some(n) = st.nulls {
-            m.insert("nulls".into(), n.into());
-        }
-        if let Some(n) = nan {
-            m.insert("nans".into(), (*n).into());
-        }
-        if let Some((lo, hi)) = &st.bounds {
-            if let (Some(a), Some(b)) = (iceberg_bytes(lo, t, false), iceberg_bytes(hi, t, true)) {
-                m.insert("lower".into(), hex(&a).into());
-                m.insert("upper".into(), hex(&b).into());
+        if !lf.repeated {
+            m.insert("values".into(), st.values.into());
+            if let Some(n) = st.nulls {
+                m.insert("nulls".into(), n.into());
+            }
+            if let Some(n) = nan {
+                m.insert("nans".into(), (*n).into());
+            }
+            if let Some((lo, hi)) = &st.bounds {
+                if let (Some(a), Some(b)) = (
+                    iceberg_bytes(lo, &lf.dtype, false),
+                    iceberg_bytes(hi, &lf.dtype, true),
+                ) {
+                    m.insert("lower".into(), hex(&a).into());
+                    m.insert("upper".into(), hex(&b).into());
+                }
             }
         }
-        out.insert(id.to_string(), m.into());
+        out.insert(info.id().to_string(), m.into());
     }
     serde_json::Value::Object(out).to_string()
 }
@@ -391,6 +477,48 @@ mod tests {
             delta_json(&Val::I(-1), &ntz, false).unwrap(),
             "\"1969-12-31T23:59:59.999\""
         );
+    }
+
+    #[test]
+    fn leaves_in_parquet_order() {
+        let int = DType::Int {
+            bits: 32,
+            signed: true,
+        };
+        let t = DType::Struct(vec![
+            ("a".into(), int.clone()),
+            (
+                "l".into(),
+                DType::List {
+                    element: Box::new(DType::Struct(vec![("x".into(), DType::Str)])),
+                    size: None,
+                },
+            ),
+            (
+                "m".into(),
+                DType::Map {
+                    key: Box::new(DType::Str),
+                    value: Box::new(int.clone()),
+                },
+            ),
+            ("s".into(), DType::Struct(vec![("d".into(), DType::Date)])),
+        ]);
+        let got: Vec<(Vec<String>, bool)> = leaf_list("c", &t)
+            .into_iter()
+            .map(|l| (l.path, l.repeated))
+            .collect();
+        let p = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            vec![
+                (p(&["c", "a"]), false),
+                (p(&["c", "l", "x"]), true),
+                (p(&["c", "m"]), true),
+                (p(&["c", "m"]), true),
+                (p(&["c", "s", "d"]), false),
+            ]
+        );
+        assert_eq!(leaf_list("c", &t).len(), leaves(&t));
     }
 
     #[test]
