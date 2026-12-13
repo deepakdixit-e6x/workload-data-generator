@@ -144,6 +144,8 @@ cat = SqlCatalog("wdg", uri="sqlite:///out/catalog.db", warehouse="file:///abs/p
 cat.load_table(("default", "lineitem")).scan().to_arrow()
 ```
 
+Iceberg's Java `JdbcCatalog` (what Spark's `type=jdbc` uses) reads it too; that check is opt-in
+(`WDG_TEST_JAVA_ICEBERG=1`, needs `java` and `mvn`).
 `catalog_name` (default `"wdg"`) and `catalog_file` (default `"catalog.db"`) change it;
 `iceberg_catalog=None` leaves it out. Fixed timestamps, seed-derived ids, the catalog schema and
 which readers are tested: `docs/design/table-formats.md`.

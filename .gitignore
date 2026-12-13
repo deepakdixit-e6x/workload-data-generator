@@ -17,3 +17,5 @@ cases/
 # built extension modules (maturin editable installs)
 *.so
 *.pyd
+# Maven build output of the Java Iceberg test reader
+packages/workload-engine/tests/java_iceberg/target/

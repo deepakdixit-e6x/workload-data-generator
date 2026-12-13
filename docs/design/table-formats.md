@@ -75,14 +75,26 @@ Readers:
 | Reader | How | Tested |
 |---|---|---|
 | pyiceberg | `SqlCatalog("wdg", uri="sqlite:///<warehouse>/catalog.db", warehouse="file:///<warehouse>")` (extra `pyiceberg[sql-sqlite]`) | yes |
-| Spark | `spark.sql.catalog.wdg=org.apache.iceberg.spark.SparkCatalog`, `.type=jdbc`, `.uri=jdbc:sqlite:<warehouse>/catalog.db`, `.warehouse=<warehouse>`, `.jdbc.schema-version=V1`, sqlite-jdbc on the classpath | no (draft) |
+| Spark | `spark.sql.catalog.wdg=org.apache.iceberg.spark.SparkCatalog`, `.type=jdbc`, `.uri=jdbc:sqlite:<warehouse>/catalog.db`, `.warehouse=<warehouse>`, `.jdbc.schema-version=V1`, sqlite-jdbc on the classpath | not run; uses the same `JdbcCatalog` as the Java row (draft) |
 | Spark / Flink, Hadoop catalog | `.type=hadoop`, `.warehouse=<warehouse>` (reads the version hints; ignores catalog.db) | no (draft) |
-| Java `JdbcCatalog` | properties `uri=jdbc:sqlite:...`, `warehouse`, `jdbc.schema-version=V1` | no (draft) |
+| Java `JdbcCatalog` | properties `uri=jdbc:sqlite:...`, `warehouse`, `jdbc.schema-version=V1` | yes: Iceberg 1.10.0, sqlite-jdbc 3.50.3.0 (opt-in test below) |
 | DuckDB | `iceberg_scan('<warehouse>/<namespace>/<table>')` per table (no SQLite catalog support) | no |
 | Trino | its JDBC catalog supports PostgreSQL, MySQL and Oracle, not SQLite; register tables in another catalog with `register_table` | no |
 
 The schema was checked against Iceberg's `JdbcUtil` source and pyiceberg's `SqlCatalog` models.
-Java JdbcCatalog has not been run against a generated warehouse yet.
+
+Java `JdbcCatalog` is tested by `packages/workload-engine/tests/test_iceberg_java.py`, which builds
+the small Maven project in `tests/java_iceberg/` and runs it on generated warehouses: the vector
+plans (every flat and nested type, TPC-H with identity partitions) and a plan with two catalogs and
+several schemas (multi-level namespaces such as `shop.sales`). For every table, the row count, the
+non-null count per column, the sums of integer and decimal columns, the partition spec and the
+snapshot id must equal the Python reference and the written metadata; a non-default
+`catalog_name`/`catalog_file` is read too. Maven downloads Iceberg, Hadoop and sqlite-jdbc on first
+use, so the test is opt-in: `WDG_TEST_JAVA_ICEBERG=1` with `java` (21+) and `mvn` on PATH.
+
+Two things Java shows that pyiceberg does not: `listNamespaces()` returns one level (walk children
+for `shop.sales`), and `loadNamespaceMetadata()` reports the namespace's `location`
+(`<warehouse>/<levels>`) instead of the stored `exists` row.
 
 ### Table metadata
 
