@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 from test_verify_data import LAYOUT, _tpch
 
-from workload_engine import _engine, download, generate, is_object_url, merge_shards
+from workload_engine import _engine, catalog_rows, download, generate, is_object_url, merge_shards
 from workload_planner import verify_data
 
 VECTORS = Path(__file__).resolve().parents[2] / "workload-planner" / "tests" / "vectors"
@@ -268,16 +268,21 @@ def test_errors_carry_no_secrets(emulators, monkeypatch):
 @pytest.mark.engine
 @live
 @pytest.mark.parametrize("kind", STORES)
-def test_iceberg_tables_in_object_stores(emulators, kind):
+def test_iceberg_tables_in_object_stores(emulators, tmp_path, kind):
     plan = _plan("tpch_2mb.json")
     url = _url(emulators, kind, "ice")
     m = generate(plan, url, format="parquet", table_format="iceberg")
     store = _engine.ObjectStore(url)
-    meta = json.loads(store.get("nation/metadata/v1.metadata.json"))
-    assert meta["location"] == f"{url}/nation" and store.get("nation/metadata/version-hint.text") == b"1"
+    meta = json.loads(store.get("default/nation/metadata/v1.metadata.json"))
+    assert meta["location"] == f"{url}/default/nation"
+    assert store.get("default/nation/metadata/version-hint.text") == b"1"
     snap = meta["snapshots"][0]["manifest-list"]
-    assert snap.startswith(f"{url}/nation/metadata/") and store.head(snap[len(url) + 1 :]) is not None
+    assert snap.startswith(f"{url}/default/nation/metadata/") and store.head(snap[len(url) + 1 :]) is not None
     assert m.table_format == "iceberg"
+    # the catalog file is in the warehouse too, pointing at the metadata by URL
+    (tmp_path / "catalog.db").write_bytes(store.get("catalog.db"))
+    rows = catalog_rows(tmp_path / "catalog.db")["iceberg_tables"]
+    assert ("wdg", "default", "nation", f"{url}/default/nation/metadata/v1.metadata.json", None, "TABLE") in rows
 
 
 @pytest.mark.engine

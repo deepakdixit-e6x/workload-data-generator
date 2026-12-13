@@ -19,7 +19,9 @@ dev = [
     # test-only readers that check Arrow IPC and Avro output independently of the engine's writers
     "pyarrow>=18",
     "fastavro>=1.9",
-    "pyiceberg>=0.9",  # test-only: reads the Iceberg tables (DuckDB's iceberg extension is not available offline)
+    # test-only: reads the Iceberg tables (DuckDB's iceberg extension is not available offline), and through
+    # sql-sqlite (SQLAlchemy) the SQLite catalog file as SqlCatalog
+    "pyiceberg[sql-sqlite]>=0.9",
 ]
 
 [tool.pytest.ini_options]

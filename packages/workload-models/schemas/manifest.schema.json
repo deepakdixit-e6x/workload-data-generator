@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.8",
+ "$comment": "workload-data-generator.manifest/1.9",
  "$defs": {
   "BatchOutput": {
    "additionalProperties": false,
@@ -168,6 +168,60 @@
    "title": "ChunkFile",
    "type": "object"
   },
+  "IcebergCatalog": {
+   "additionalProperties": false,
+   "description": "An Iceberg catalog written with the tables: a SQLite file with the tables of Iceberg's JDBC\ncatalog (schema V1), which pyiceberg's SqlCatalog also reads.",
+   "properties": {
+    "file": {
+     "title": "File",
+     "type": "string"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "type": {
+     "const": "sqlite",
+     "title": "Type",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "file",
+    "name"
+   ],
+   "title": "IcebergCatalog",
+   "type": "object"
+  },
+  "IcebergTable": {
+   "additionalProperties": false,
+   "description": "Where an Iceberg table is: its namespace and name in the catalog, and its folder (relative to\nthe output folder; data files under <folder>/data/, metadata under <folder>/metadata/).",
+   "properties": {
+    "folder": {
+     "title": "Folder",
+     "type": "string"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "namespace": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Namespace",
+     "type": "array"
+    }
+   },
+   "required": [
+    "namespace",
+    "name",
+    "folder"
+   ],
+   "title": "IcebergTable",
+   "type": "object"
+  },
   "ParquetOutput": {
    "additionalProperties": false,
    "description": "How Parquet files were written (data_format \"parquet\").",
@@ -289,6 +343,17 @@
      "title": "Files",
      "type": "array"
     },
+    "iceberg": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/IcebergTable"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "name": {
      "title": "Name",
      "type": "string"
@@ -403,6 +468,17 @@
   "engine_version": {
    "title": "Engine Version",
    "type": "string"
+  },
+  "iceberg_catalog": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/IcebergCatalog"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
   },
   "location": {
    "anyOf": [

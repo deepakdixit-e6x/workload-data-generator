@@ -131,9 +131,21 @@ across processes. `download(url, local_dir)` copies the output back (checking ha
 
 ## Table formats
 
-`generate(plan, out, format="parquet", table_format="iceberg")` also writes each table as an
-Iceberg v2 table (catalog-less: `<table>/metadata/v1.metadata.json`, `version-hint.text`, Avro
-manifests; identity partition spec from the layout). Fixed timestamps and seed-derived ids:
-`docs/design/table-formats.md`.
+`generate(plan, out, format="parquet", table_format="iceberg")` makes `out` an Iceberg warehouse:
+each table is an Iceberg v2 table at `<namespace>/<table>/` (data files under `data/`,
+`metadata/v1.metadata.json`, `version-hint.text`, Avro manifests; identity partition spec from the
+layout), its namespace the table's schema in the plan. It also writes `catalog.db`, a SQLite file
+with the tables of Iceberg's JDBC catalog, which pyiceberg reads:
+
+```python
+from pyiceberg.catalog.sql import SqlCatalog
+
+cat = SqlCatalog("wdg", uri="sqlite:///out/catalog.db", warehouse="file:///abs/path/out")
+cat.load_table(("default", "lineitem")).scan().to_arrow()
+```
+
+`catalog_name` (default `"wdg"`) and `catalog_file` (default `"catalog.db"`) change it;
+`iceberg_catalog=None` leaves it out. Fixed timestamps, seed-derived ids, the catalog schema and
+which readers are tested: `docs/design/table-formats.md`.
 `table_format="delta"` writes `<table>/_delta_log/00000000000000000000.json` instead (protocol,
 metaData, add actions with numRecords, nullCount and min/max statistics).

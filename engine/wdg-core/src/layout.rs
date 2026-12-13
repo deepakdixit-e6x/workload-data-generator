@@ -5,11 +5,13 @@ use std::cmp::Ordering;
 
 use crate::render::{push_text, rescale, ColType, Value};
 
-/// Columns (indices) a table's files are partitioned and sorted by.
+/// Columns (indices) a table's files are partitioned and sorted by, and the folder (relative to
+/// the output folder) its files go to when not the default `table_dir(name)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Layout {
     pub partition: Vec<usize>,
     pub sort: Vec<usize>,
+    pub folder: Option<String>,
 }
 
 /// Folder name of a null partition value, as Hive writes it. Empty strings go there too.
