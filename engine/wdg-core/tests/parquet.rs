@@ -61,8 +61,17 @@ fn write(plan: &Plan, out: &Path, threads: usize, o: ParquetOptions) -> Vec<(Str
 
 #[test]
 fn files_read_back_to_the_plan_values() {
-    let plan = vector_plan("small_plan.json");
-    let d = TempDir::new("values");
+    read_back("small_plan.json");
+}
+
+#[test]
+fn nested_columns_read_back_to_the_plan_values() {
+    read_back("nested_plan.json");
+}
+
+fn read_back(name: &str) {
+    let plan = vector_plan(name);
+    let d = TempDir::new(name.trim_end_matches(".json"));
     let o = ParquetOptions {
         row_group_rows: 7,
         ..Default::default()

@@ -15,6 +15,7 @@ use arrow_buffer::i256;
 use arrow_schema::extension::Uuid as UuidExt;
 use arrow_schema::{DataType, Field, Schema, SchemaRef, TimeUnit};
 
+use crate::nested_out::{nested_arrow_type, parse_json, NestedBuilder};
 use crate::plan::{Column, Plan};
 use crate::render::{parse_decimal, push_text, rescale, Value};
 use crate::types::DType;
@@ -24,7 +25,7 @@ pub const UTC: &str = "UTC";
 
 const MICROS: i64 = 1_000_000;
 
-/// Arrow type of a canonical type. Nested types are their canonical JSON text for now.
+/// Arrow type of a canonical type.
 pub fn arrow_type(t: &DType) -> DataType {
     match t {
         DType::Int { bits, signed } => match (bits, signed) {
@@ -53,7 +54,7 @@ pub fn arrow_type(t: &DType) -> DataType {
         DType::Uuid => DataType::FixedSizeBinary(16),
         DType::Binary => DataType::Binary,
         DType::Str => DataType::Utf8,
-        DType::List { .. } | DType::Map { .. } | DType::Struct(_) => DataType::Utf8,
+        DType::List { .. } | DType::Map { .. } | DType::Struct(_) => nested_arrow_type(t),
     }
 }
 
@@ -96,6 +97,7 @@ enum B {
     Uuid(FixedSizeBinaryBuilder),
     Bin(BinaryBuilder),
     Str(StringBuilder),
+    Nested(Box<NestedBuilder>, DType),
 }
 
 /// Builds one column's array, value by value.
@@ -146,8 +148,9 @@ impl ColumnBuilder {
             }
             DType::Uuid => B::Uuid(FixedSizeBinaryBuilder::with_capacity(cap, 16)),
             DType::Binary => B::Bin(BinaryBuilder::with_capacity(cap, cap * 16)),
-            DType::Str | DType::List { .. } | DType::Map { .. } | DType::Struct(_) => {
-                B::Str(StringBuilder::with_capacity(cap, cap * 16))
+            DType::Str => B::Str(StringBuilder::with_capacity(cap, cap * 16)),
+            DType::List { .. } | DType::Map { .. } | DType::Struct(_) => {
+                B::Nested(Box::new(NestedBuilder::new(t, nullable, cap)), t.clone())
             }
         };
         ColumnBuilder {
@@ -165,6 +168,13 @@ impl ColumnBuilder {
             }
             self.append_null();
             return Ok(());
+        }
+        if let B::Nested(b, t) = &mut self.b {
+            // a nested value is its canonical JSON text
+            return match v {
+                Value::Str(text) => b.push_json(t, &parse_json(text)?),
+                _ => Err(format!("value {v:?} is not a nested value")),
+            };
         }
         let bad = || format!("value {v:?} does not fit the column type");
         macro_rules! int {
@@ -239,6 +249,7 @@ impl ColumnBuilder {
                     b.append_value(std::str::from_utf8(&self.scratch).map_err(|_| bad())?)
                 }
             },
+            B::Nested(..) => unreachable!("handled above"),
         }
         Ok(())
     }
@@ -264,11 +275,12 @@ impl ColumnBuilder {
             B::Uuid(b) => b.append_null(),
             B::Bin(b) => b.append_null(),
             B::Str(b) => b.append_null(),
+            B::Nested(b, _) => b.push_null().expect("a nested null always fits"),
         }
     }
 
-    pub fn finish(&mut self) -> ArrayRef {
-        match &mut self.b {
+    pub fn finish(&mut self) -> Result<ArrayRef, String> {
+        Ok(match &mut self.b {
             B::I8(b) => Arc::new(b.finish()),
             B::I16(b) => Arc::new(b.finish()),
             B::I32(b) => Arc::new(b.finish()),
@@ -288,7 +300,8 @@ impl ColumnBuilder {
             B::Uuid(b) => Arc::new(b.finish()),
             B::Bin(b) => Arc::new(b.finish()),
             B::Str(b) => Arc::new(b.finish()),
-        }
+            B::Nested(b, _) => b.finish()?,
+        })
     }
 }
 
@@ -332,6 +345,10 @@ pub fn batch(
                 .map_err(|e| format!("{}.{} row {r}: {e}", tab.name, tab.columns[c].name))?;
         }
     }
-    let arrays: Vec<ArrayRef> = builders.iter_mut().map(|b| b.finish()).collect();
+    let arrays: Vec<ArrayRef> = builders
+        .iter_mut()
+        .map(|b| b.finish())
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("{}: {e}", tab.name))?;
     RecordBatch::try_new(schema.clone(), arrays).map_err(|e| format!("{}: {e}", tab.name))
 }

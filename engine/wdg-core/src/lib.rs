@@ -6,6 +6,7 @@ pub mod columnar;
 pub mod gen;
 pub mod keys;
 pub mod layout;
+pub mod nested_out;
 pub mod plan;
 pub mod prng;
 pub mod render;
