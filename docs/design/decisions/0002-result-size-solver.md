@@ -33,8 +33,8 @@ exact numbers in `plan.json`.
   adds the actual rows and |ln((actual + 1) / (target + 1))| per template and their median.
 - **L2.** Rows scanned are reported, not solved: generated files have no pruning layout, so a
   scan reads every row.
-- **Acceptance.** The threshold of acceptance criterion 10 is still open in spec-v2. The error is
-  reported and does not change `ok` of `verify_data`.
+- **Acceptance.** The error is reported and does not change `ok` of `verify_data` (threshold: see
+  the amendment below).
 
 ## Consequences
 
@@ -42,6 +42,39 @@ exact numbers in `plan.json`.
 - Observed result rows are part of the configuration fingerprint when they drive the solver.
 - Literal weights can become small (down to 2^-32): literals of witnessed queries still exist
   through their witness rows; literals of less-run variants may not appear in small data.
-- Not modeled yet: OR, NOT, LIKE without a pattern entry, key and foreign-key literals, range
-  predicates on strings, joins that are not generated foreign keys, several YEAR() values, and
-  jointly constrained ranges (the Hydra-style region LP of spec-v2).
+- Not modeled yet: LIKE without a pattern entry, key and foreign-key literals, joins that are not
+  generated foreign keys, several YEAR() values, and jointly constrained ranges (the Hydra-style
+  region LP of spec-v2). OR, NOT and string ranges: see the amendment.
+
+## Amendment (2026-12): OR, NOT, string ranges, acceptance threshold
+
+- **OR.** The analyzer keeps each OR's branches (the first branch's predicates still give the
+  witness rows). An OR factor is 1 - product over branches of (1 - the branch's selectivity),
+  branches independent. An OR whose branches are each one literal filter on the same column is
+  one literal factor over the union of their mixture entries (exact; entries are disjoint). To
+  solve, an OR shares its correction among its branches so that each keeps the same factor r of
+  its miss chance (1 - want = r^k times the product of the branches' miss chances, r on the 2^-32
+  root grid); a branch shares its own correction among its free factors like a constraint. An OR
+  with a branch that is more than filters on single columns (a join, a column comparison, an OR
+  inside it) is not modeled.
+- **NOT.** `<>`, NOT IN and NOT LIKE give a factor for the rows that avoid the values:
+  (1 - null fraction) * (1 - the matching entries' weights - the background's chance of hitting a
+  value). The background's chance is exact for uniform values, strings and booleans and 0 where it
+  is not modeled (distinct, float, binary, LIKE over the background). The matching entries' weights
+  are its variables: they are solved down (or up) toward the rest. NOT LIKE literals have no
+  mixture entry, so such a factor is estimated, not solved.
+- **IN lists** were already one literal factor over their entries.
+- **String ranges.** A range on a string column (no distinct, no LIKE pattern entries) is counted
+  exactly: the value entries inside the range, and the share of background strings (length uniform
+  in its bounds, characters uniform in ALNUM) inside it, compared byte by byte like DuckDB's
+  VARCHAR. It is not a variable: other factors of the query take the correction. Engines with
+  other collations may count differently.
+- **Join fan-out** is unchanged: one parent per child row. Skewing foreign keys toward parents
+  that match a filter would need a non-uniform foreign-key distribution in generator-semantics.md
+  and both generators; not done.
+- **Acceptance threshold.** A template passes when |ln((actual + 1) / (target + 1))| <= ln 2
+  (actual within a factor of two of the target); a run passes when the median over its targeted
+  templates does. `verify_data` reports `acceptance` (pass / warn) per template and for the run,
+  with `threshold_abs_log_ratio`; it never changes `ok`. ln 2 is a conservative default: the
+  synthetic tests are far inside it (median 0.004); it can be tightened once customer history has
+  been measured.
