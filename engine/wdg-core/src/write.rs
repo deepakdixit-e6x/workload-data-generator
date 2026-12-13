@@ -1,4 +1,5 @@
-//! Canonical CSV chunk files on local disk: <out>/<table>/part-<chunk:05>.csv.
+//! Chunk files on local disk: <out>/<table>/part-<chunk:05>.<csv|parquet>, in canonical CSV or
+//! Parquet (docs/design/output-formats.md).
 //!
 //! Each file is written as <file>.tmp and renamed into place once complete, so a chunk file that
 //! exists under its final name is always whole. A journal (optional) gets one JSON line per
@@ -6,18 +7,123 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
+use parquet::arrow::ArrowWriter;
+use parquet::basic::{Compression as PqCompression, ZstdLevel};
+use parquet::file::properties::{EnabledStatistics, WriterProperties, WriterVersion};
+
+use crate::columnar;
 use crate::layout::{partition_dir, partition_text, sort_key, Layout, SortKey};
 use crate::plan::Plan;
 use crate::render::push_csv;
 
 const FLUSH_BYTES: usize = 1 << 20;
+
+/// Compression of Parquet pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compression {
+    /// zstd at a level (1..=22)
+    Zstd(i32),
+    Snappy,
+    None,
+}
+
+/// Options of Parquet files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParquetOptions {
+    pub compression: Compression,
+    /// rows per row group (a chunk with more rows gets several row groups)
+    pub row_group_rows: usize,
+}
+
+pub const DEFAULT_ZSTD_LEVEL: i32 = 3;
+pub const DEFAULT_ROW_GROUP_ROWS: usize = 1 << 20;
+
+impl Default for ParquetOptions {
+    fn default() -> Self {
+        ParquetOptions {
+            compression: Compression::Zstd(DEFAULT_ZSTD_LEVEL),
+            row_group_rows: DEFAULT_ROW_GROUP_ROWS,
+        }
+    }
+}
+
+/// The file format of the chunk files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Format {
+    #[default]
+    Csv,
+    Parquet(ParquetOptions),
+}
+
+impl Format {
+    pub fn extension(&self) -> &'static str {
+        match self {
+            Format::Csv => "csv",
+            Format::Parquet(_) => "parquet",
+        }
+    }
+}
+
+/// `created_by` of every Parquet file: the engine and its version, nothing that varies by run.
+pub fn created_by() -> String {
+    format!(
+        "workload-data-generator wdg-core {}",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Writer properties: every setting fixed here, so files do not change with library defaults
+/// within one engine version, and nothing in them depends on time, host or thread.
+fn parquet_properties(o: &ParquetOptions) -> Result<WriterProperties, String> {
+    let compression = match o.compression {
+        Compression::Zstd(l) => {
+            PqCompression::ZSTD(ZstdLevel::try_new(l).map_err(|e| e.to_string())?)
+        }
+        Compression::Snappy => PqCompression::SNAPPY,
+        Compression::None => PqCompression::UNCOMPRESSED,
+    };
+    Ok(WriterProperties::builder()
+        .set_writer_version(WriterVersion::PARQUET_1_0)
+        .set_created_by(created_by())
+        .set_compression(compression)
+        .set_dictionary_enabled(true)
+        .set_statistics_enabled(EnabledStatistics::Chunk)
+        .set_max_row_group_row_count(Some(o.row_group_rows.max(1)))
+        .set_max_row_group_bytes(None)
+        .set_data_page_size_limit(1 << 20)
+        .set_dictionary_page_size_limit(1 << 20)
+        .set_write_batch_size(1024)
+        .set_bloom_filter_enabled(false)
+        .set_key_value_metadata(None)
+        .build())
+}
+
+/// Bytes written to a file, with their count and SHA-256.
+pub struct HashWriter {
+    w: BufWriter<File>,
+    h: Sha256,
+    n: u64,
+}
+
+impl Write for HashWriter {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let k = self.w.write(b)?;
+        self.h.update(&b[..k]);
+        self.n += k as u64;
+        Ok(k)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.w.flush()
+    }
+}
 
 /// One written chunk file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +157,12 @@ pub fn table_dir(name: &str) -> String {
 }
 
 pub fn chunk_file(name: &str, k: u64) -> String {
-    format!("{}/part-{k:05}.csv", table_dir(name))
+    chunk_file_as(name, k, Format::Csv)
+}
+
+/// Relative path of chunk k of a table in a format: <table>/part-<k:05>.<extension>.
+pub fn chunk_file_as(name: &str, k: u64, f: Format) -> String {
+    format!("{}/part-{k:05}.{}", table_dir(name), f.extension())
 }
 
 /// Appends rows [start, end) of table t as canonical CSV, calling `flush` whenever the buffer
@@ -110,27 +221,26 @@ pub fn temp_file(rel: &str) -> String {
     format!("{rel}.tmp")
 }
 
-/// Writes `fill`'s bytes to <rel>.tmp under `out`, then renames it to <rel>; returns (bytes, sha256).
+/// Writes what `fill` writes to <rel>.tmp under `out`, then renames it to <rel>; returns
+/// (bytes, sha256).
 fn write_file<F>(out: &Path, rel: &str, fill: F) -> Result<(u64, String), String>
 where
-    F: FnOnce(&mut dyn FnMut(&[u8]) -> std::io::Result<()>) -> std::io::Result<()>,
+    F: FnOnce(&mut HashWriter) -> Result<(), String>,
 {
     let path: PathBuf = out.join(rel);
     let tmp: PathBuf = out.join(temp_file(rel));
     let written = (|| -> Result<(u64, String), String> {
-        let mut f = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let mut h = Sha256::new();
-        let mut bytes = 0u64;
-        fill(&mut |b: &[u8]| {
-            h.update(b);
-            bytes += b.len() as u64;
-            f.write_all(b)
-        })
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
-        f.flush().map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let f = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let mut hw = HashWriter {
+            w: BufWriter::with_capacity(1 << 16, f),
+            h: Sha256::new(),
+            n: 0,
+        };
+        fill(&mut hw).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        hw.flush().map_err(|e| format!("{}: {e}", tmp.display()))?;
         Ok((
-            bytes,
-            h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+            hw.n,
+            hw.h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
         ))
     })();
     let written = match written {
@@ -147,12 +257,36 @@ where
     Ok(written)
 }
 
+/// Writes rows (in this order) and columns of table t as one Parquet file to `w`.
+fn write_parquet<W: Write + Send>(
+    plan: &Plan,
+    t: usize,
+    rows: &[u64],
+    cols: &[usize],
+    o: &ParquetOptions,
+    w: W,
+) -> Result<(), String> {
+    let tab = &plan.tables[t];
+    let cs: Vec<_> = cols.iter().map(|&c| &tab.columns[c]).collect();
+    let schema = columnar::schema(&cs);
+    let mut pw = ArrowWriter::try_new(w, schema.clone(), Some(parquet_properties(o)?))
+        .map_err(|e| e.to_string())?;
+    for part in rows.chunks(o.row_group_rows.max(1)) {
+        let b = columnar::batch(plan, t, part, cols, &schema)?;
+        pw.write(&b).map_err(|e| e.to_string())?;
+        pw.flush().map_err(|e| e.to_string())?;
+    }
+    pw.close().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn write_chunk(
     plan: &Plan,
     out: &Path,
     t: usize,
     k: u64,
     layout: Option<&Layout>,
+    fmt: Format,
 ) -> Result<Vec<FileResult>, String> {
     let tab = &plan.tables[t];
     let (start, end) = tab.chunk_range(k);
@@ -170,11 +304,21 @@ fn write_chunk(
     let layout = match layout {
         Some(l) if !(l.partition.is_empty() && l.sort.is_empty()) => l,
         _ => {
-            let rel = chunk_file(&tab.name, k);
-            let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
-            let w = write_file(out, &rel, |sink| {
-                write_rows(plan, t, start, end, &mut buf, sink)
-            })?;
+            let rel = chunk_file_as(&tab.name, k, fmt);
+            let w = match fmt {
+                Format::Csv => {
+                    let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
+                    write_file(out, &rel, |hw| {
+                        write_rows(plan, t, start, end, &mut buf, |b| hw.write_all(b))
+                            .map_err(|e| e.to_string())
+                    })?
+                }
+                Format::Parquet(o) => {
+                    let rows: Vec<u64> = (start..end.min(tab.rows)).collect();
+                    let cols: Vec<usize> = (0..tab.columns.len()).collect();
+                    write_file(out, &rel, |hw| write_parquet(plan, t, &rows, &cols, &o, hw))?
+                }
+            };
             return Ok(vec![file(rel, Vec::new(), w)]);
         }
     };
@@ -235,40 +379,45 @@ fn write_chunk(
             j += 1;
         }
         let rel = if dir.is_empty() {
-            chunk_file(&tab.name, k)
+            chunk_file_as(&tab.name, k, fmt)
         } else {
             let d = format!("{}/{dir}", table_dir(&tab.name));
             fs::create_dir_all(out.join(&d)).map_err(|e| format!("{d}: {e}"))?;
-            format!("{d}/part-{k:05}.csv")
+            format!("{d}/part-{k:05}.{}", fmt.extension())
         };
         let group = &rows[i..j];
-        let w = write_file(out, &rel, |sink| {
-            let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
-            let mut scratch = Vec::new();
-            for (_, _, r, _) in group {
-                let wit = tab.witness.get(r);
-                for (n, &c) in cols.iter().enumerate() {
-                    if n > 0 {
-                        buf.push(b'|');
+        let w = if let Format::Parquet(o) = fmt {
+            let rs: Vec<u64> = group.iter().map(|g| g.2).collect();
+            write_file(out, &rel, |hw| write_parquet(plan, t, &rs, &cols, &o, hw))?
+        } else {
+            write_file(out, &rel, |sink| {
+                let mut buf = Vec::with_capacity(FLUSH_BYTES + (1 << 16));
+                let mut scratch = Vec::new();
+                for (_, _, r, _) in group {
+                    let wit = tab.witness.get(r);
+                    for (n, &c) in cols.iter().enumerate() {
+                        if n > 0 {
+                            buf.push(b'|');
+                        }
+                        push_csv(
+                            &mut buf,
+                            &plan.value_in(t, *r, c, wit),
+                            tab.columns[c].ty,
+                            &mut scratch,
+                        );
                     }
-                    push_csv(
-                        &mut buf,
-                        &plan.value_in(t, *r, c, wit),
-                        tab.columns[c].ty,
-                        &mut scratch,
-                    );
+                    buf.push(b'\n');
+                    if buf.len() >= FLUSH_BYTES {
+                        sink.write_all(&buf).map_err(|e| e.to_string())?;
+                        buf.clear();
+                    }
                 }
-                buf.push(b'\n');
-                if buf.len() >= FLUSH_BYTES {
-                    sink(&buf)?;
-                    buf.clear();
+                if !buf.is_empty() {
+                    sink.write_all(&buf).map_err(|e| e.to_string())?;
                 }
-            }
-            if !buf.is_empty() {
-                sink(&buf)?;
-            }
-            Ok(())
-        })?;
+                Ok(())
+            })?
+        };
         let part = names
             .iter()
             .map(|n| n.to_string())
@@ -312,6 +461,7 @@ pub fn generate_chunks(
     work: &[(String, u64)],
     layouts: &HashMap<usize, Layout>,
     journal: Option<&Path>,
+    fmt: Format,
 ) -> Result<Vec<FileResult>, String> {
     let mut idx = Vec::with_capacity(work.len());
     for (name, k) in work {
@@ -351,7 +501,7 @@ pub fn generate_chunks(
     let results: Vec<Result<Vec<FileResult>, String>> = pool.install(|| {
         idx.par_iter()
             .map(|&(t, k)| {
-                let files = write_chunk(plan, out, t, k, layouts.get(&t))?;
+                let files = write_chunk(plan, out, t, k, layouts.get(&t), fmt)?;
                 if let Some(j) = &journal {
                     let (start, end) = plan.tables[t].chunk_range(k);
                     let line = journal_line(&files, &plan.tables[t].name, k, start, end);
@@ -397,5 +547,13 @@ pub fn generate(
             (0..plan.tables[t].chunk_count).map(move |k| (plan.tables[t].name.clone(), k))
         })
         .collect();
-    generate_chunks(plan, out, threads, &work, &HashMap::new(), None)
+    generate_chunks(
+        plan,
+        out,
+        threads,
+        &work,
+        &HashMap::new(),
+        None,
+        Format::Csv,
+    )
 }

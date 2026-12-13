@@ -1,9 +1,10 @@
-"""Generate the data of a plan: canonical CSV chunk files on local disk.
+"""Generate the data of a plan: chunk files on local disk, in canonical CSV or Parquet.
 
     from workload_engine import generate
 
     m = generate(plan_result, "out/data", threads=8)   # GenerationManifest, also written as manifest.json
     m.tables[0].files[0].path                         # "lineitem/part-00000.csv"
+    generate(plan_result, "out/pq", format="parquet")  # lineitem/part-00000.parquet, zstd
 
 Values follow docs/design/generator-semantics.md, byte for byte the same as the Python reference
 (workload_planner.generate.ReferenceGenerator), for any thread count.
@@ -22,6 +23,7 @@ from workload_models.manifest import (
     MANIFEST_FORMAT,
     ChunkFile,
     GenerationManifest,
+    ParquetOutput,
     Shard,
     TableOutput,
     dump_manifest,
@@ -32,6 +34,7 @@ from workload_models.plan import Plan, dump_plan, load_plan
 from . import _engine
 
 __all__ = [
+    "FORMATS",
     "ENGINE_VERSION",
     "__version__",
     "GenerationManifest",
@@ -47,6 +50,7 @@ __all__ = [
 ENGINE_VERSION = _engine.VERSION  # the Rust crates' version, recorded in every manifest
 __version__ = ENGINE_VERSION  # the package and the engine share one version (checked by the tests)
 MANIFEST_FILE = "manifest.json"
+FORMATS = ("csv", "parquet")
 
 
 def load_plan_text(plan: Any) -> tuple[Plan, str]:
@@ -167,7 +171,7 @@ def _journal_entry(table: str, files: list[ChunkFile]) -> str:
 
 
 def _done_files(
-    out: Path, plan_sha: str, layouts: Layouts, shard: tuple[int, int] | None
+    out: Path, plan_sha: str, layouts: Layouts, shard: tuple[int, int] | None, pq: ParquetOutput | None = None
 ) -> dict[tuple[str, int], list[ChunkFile]]:
     """Chunks an earlier run of the same plan and layout finished, from its manifest and its
     journal; a chunk counts only if all its files are there with the recorded sizes."""
@@ -178,7 +182,7 @@ def _done_files(
             m = load_manifest(mpath.read_text())
         except (ValueError, OSError):
             m = None  # unreadable: those chunks are written again
-        if m is not None and m.plan_sha256 == plan_sha:
+        if m is not None and m.plan_sha256 == plan_sha and _format_of(m.parquet) == _format_of(pq):
             for t in m.tables:
                 if (t.partition_by or [], t.sort_by or []) != tuple(layouts.get(t.name, ([], []))):
                     continue
@@ -191,7 +195,7 @@ def _done_files(
             header = json.loads(lines[0]) if lines else {}
         except json.JSONDecodeError:
             header = {}
-        if header == _journal_header(plan_sha, layouts):
+        if header == _journal_header(plan_sha, layouts, pq):
             for line in lines[1:]:
                 try:
                     d = json.loads(line)
@@ -217,12 +221,56 @@ def _check_folder_case(files: dict[tuple[str, int], list[ChunkFile]]) -> None:
                 raise ValueError(f"partition folders {other} and {folder} differ only in letter case")
 
 
-def _journal_header(plan_sha: str, layouts: Layouts) -> dict[str, Any]:
-    return {"plan_sha256": plan_sha, "layout": {t: [p, s] for t, (p, s) in sorted(layouts.items())}}
+def _output(
+    format: str, compression: str | None, compression_level: int | None, row_group_rows: int | None
+) -> ParquetOutput | None:
+    """The Parquet options of a run (None for CSV), checked and with defaults filled in."""
+    if format not in FORMATS:
+        raise ValueError(f"format must be one of {', '.join(FORMATS)}, not {format!r}")
+    if format == "csv":
+        if (compression, compression_level, row_group_rows) != (None, None, None):
+            raise ValueError("compression and row_group_rows apply to Parquet only")
+        return None
+    compression = "zstd" if compression is None else compression
+    if compression not in ("zstd", "snappy", "none"):
+        raise ValueError(f"compression must be zstd, snappy or none, not {compression!r}")
+    for name, v in (("compression_level", compression_level), ("row_group_rows", row_group_rows)):
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+            raise ValueError(f"{name} must be an integer")
+    if compression == "zstd":
+        level = _engine.DEFAULT_ZSTD_LEVEL if compression_level is None else compression_level
+        if not 1 <= level <= 22:
+            raise ValueError("zstd compression_level must be 1..22")
+    elif compression_level is not None:
+        raise ValueError(f"{compression} takes no compression_level")
+    else:
+        level = None
+    rows = _engine.DEFAULT_ROW_GROUP_ROWS if row_group_rows is None else row_group_rows
+    if rows < 1:
+        raise ValueError("row_group_rows must be positive")
+    return ParquetOutput(
+        compression=compression, compression_level=level, row_group_rows=rows, created_by=_engine.CREATED_BY
+    )
+
+
+def _format_of(pq: ParquetOutput | None) -> dict[str, Any]:
+    return {"data_format": "csv"} if pq is None else {"data_format": "parquet", "parquet": pq.model_dump(mode="json")}
+
+
+def _journal_header(plan_sha: str, layouts: Layouts, pq: ParquetOutput | None = None) -> dict[str, Any]:
+    h = {"plan_sha256": plan_sha, "layout": {t: [p, s] for t, (p, s) in sorted(layouts.items())}}
+    if pq is not None:
+        h["output"] = _format_of(pq)
+    return h
 
 
 def _manifest(
-    p: Plan, text: str, files: dict[tuple[str, int], list[ChunkFile]], layouts: Layouts, shard
+    p: Plan,
+    text: str,
+    files: dict[tuple[str, int], list[ChunkFile]],
+    layouts: Layouts,
+    shard,
+    pq: ParquetOutput | None = None,
 ) -> GenerationManifest:
     by_table: dict[str, list[ChunkFile]] = {}
     for (table, _), fs in sorted(files.items(), key=lambda kv: kv[0][1]):
@@ -249,10 +297,11 @@ def _manifest(
         plan_format=p.plan_format,
         config_fingerprint=p.config_fingerprint,
         seed=p.seed,
-        data_format="csv",
+        data_format="csv" if pq is None else "parquet",
         tables=outputs,
         plan_sha256=hashlib.sha256(text.encode()).hexdigest(),
         **({"shard": Shard(index=shard[0], count=shard[1])} if shard is not None else {}),
+        **({"parquet": pq} if pq is not None else {}),
     )
 
 
@@ -265,10 +314,20 @@ def generate(
     shard: tuple[int, int] | None = None,
     resume: bool = False,
     layout: Mapping[str, Mapping[str, Any]] | None = None,
+    format: str = "csv",
+    compression: str | None = None,
+    compression_level: int | None = None,
+    row_group_rows: int | None = None,
 ) -> GenerationManifest:
-    """Write every chunk of the plan's tables (or of `tables`) as canonical CSV under out_dir:
-    <table>/part-<chunk:05>.csv, plus manifest.json. Returns the manifest (rows, bytes and SHA-256
-    per file). `threads`: worker threads (default: all cores); the output does not depend on it.
+    """Write every chunk of the plan's tables (or of `tables`) under out_dir:
+    <table>/part-<chunk:05>.<csv|parquet>, plus manifest.json. Returns the manifest (rows, bytes and
+    SHA-256 per file). `threads`: worker threads (default: all cores); the output does not depend on it.
+
+    `format`: "csv" (canonical CSV, the default) or "parquet" (the same values, typed; see
+    docs/design/output-formats.md). Parquet options: `compression` "zstd" (default, at
+    `compression_level`, default 3), "snappy" or "none"; `row_group_rows` rows per row group
+    (default 1 048 576). The planned sizes stay in canonical CSV bytes for every format: a table's
+    rows do not depend on the format, and the manifest records both planned (CSV) and written bytes.
 
     `shard=(k, n)`: write only shard k of n (see shard_chunks), for n processes or machines sharing
     the work; the manifest is manifest.shard-<k>-of-<n>.json, and merge_shards joins the n of them
@@ -286,6 +345,7 @@ def generate(
     changes values."""
     p, text = load_plan_text(plan)
     sh = _shard(shard)
+    pq = _output(format, compression, compression_level, row_group_rows)
     layouts = _layouts(p, layout)
     names = list(tables) if tables is not None else None
     if names is not None:
@@ -297,15 +357,23 @@ def generate(
     out.mkdir(parents=True, exist_ok=True)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
     wanted = set(work)
-    done = {w: fs for w, fs in (_done_files(out, plan_sha, layouts, sh) if resume else {}).items() if w in wanted}
+    done = {w: fs for w, fs in (_done_files(out, plan_sha, layouts, sh, pq) if resume else {}).items() if w in wanted}
     todo = [w for w in work if w not in done]
     journal = out / _journal_name(sh)
     with journal.open("w") as j:  # what this run keeps from the earlier one, for a later resume
-        j.write(json.dumps(_journal_header(plan_sha, layouts)) + "\n")
+        j.write(json.dumps(_journal_header(plan_sha, layouts, pq)) + "\n")
         for (table, _), fs in sorted(done.items()):
             j.write(_journal_entry(table, fs) + "\n")
     engine = _engine.Engine(text)
-    written = engine.generate_chunks(str(out), todo, _threads(threads), layouts, str(journal))
+    opts: dict[str, Any] = {}
+    if pq is not None:
+        opts = {
+            "format": "parquet",
+            "compression": pq.compression,
+            "compression_level": pq.compression_level,
+            "row_group_rows": pq.row_group_rows,
+        }
+    written = engine.generate_chunks(str(out), todo, _threads(threads), layouts, str(journal), **opts)
     files = dict(done)
     for w in todo:
         files[w] = []
@@ -323,7 +391,7 @@ def generate(
         )
     files = {w: fs for w, fs in files.items() if fs}  # a partitioned chunk always has rows; kept safe
     _check_folder_case(files)
-    manifest = _manifest(p, text, files, layouts, sh)
+    manifest = _manifest(p, text, files, layouts, sh, pq)
     (out / manifest_name(sh)).write_text(dump_manifest(manifest))
     journal.unlink()
     return manifest
@@ -341,6 +409,7 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
     files: dict[tuple[str, int], list[ChunkFile]] = {}
     layouts: Layouts = {}
     seen: dict[str, tuple[list[str], list[str]]] = {}
+    output: list[GenerationManifest] = []
     for k in range(count):
         path = out / manifest_name((k, count))
         if not path.is_file():
@@ -348,6 +417,9 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
         m = load_manifest(path.read_text())
         if m.plan_sha256 != plan_sha or m.shard != Shard(index=k, count=count):
             raise ValueError(f"{path.name} is not shard {k} of {count} of this plan")
+        if output and _format_of(m.parquet) != _format_of(output[0].parquet):
+            raise ValueError("shards wrote different formats or format options")
+        output.append(m)
         for t in m.tables:
             lay = (t.partition_by or [], t.sort_by or [])
             if seen.setdefault(t.name, lay) != lay:
@@ -360,7 +432,7 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
     if missing:
         t, k = missing[0]
         raise ValueError(f"{len(missing)} chunks are missing, e.g. chunk {k} of {t}")
-    manifest = _manifest(p, text, files, layouts, None)
+    manifest = _manifest(p, text, files, layouts, None, output[0].parquet if output else None)
     (out / MANIFEST_FILE).write_text(dump_manifest(manifest))
     return manifest
 
@@ -373,6 +445,7 @@ def csv_rows(plan: Any, table: str, start: int, end: int) -> bytes:
     return _engine.Engine(text).csv_rows(table, start, end)
 
 
-def chunk_path(table: str, chunk: int) -> str:
-    """Relative path of a chunk file: <table>/part-<chunk:05>.csv (table name %-encoded)."""
-    return _engine.chunk_file(table, chunk)
+def chunk_path(table: str, chunk: int, format: str = "csv") -> str:
+    """Relative path of a chunk file: <table>/part-<chunk:05>.<csv|parquet> (table name %-encoded)."""
+    _output(format, None, None, None)
+    return _engine.chunk_file(table, chunk, format)

@@ -1,0 +1,70 @@
+# Output formats
+
+How the engine writes a plan's data in each output format. Values come from
+[generator-semantics.md](generator-semantics.md) and are the same in every format: canonical CSV
+(section 6 there) is the reference rendering, and a typed format stores each value as its type's
+native value instead of its text. Reading a typed file and writing each value as canonical text
+gives the CSV file, byte for byte (the tests check this against the Python reference).
+
+The size target is in canonical CSV bytes for every format. Row counts do not depend on the
+format; the manifest records each table's planned (CSV) bytes and the bytes actually written.
+
+## Files
+
+Chunk `k` of a table is `<table>/part-<k:05>.<extension>` (`csv`, `parquet`), with the same
+table-name escaping and the same layout (partition folders, sort order) as CSV. A layout never
+changes values. Sharding and resume work the same way for every format; a resumed run reuses only
+files written with the same format and options.
+
+## Parquet
+
+`generate(plan, out, format="parquet", compression="zstd", compression_level=3,
+row_group_rows=1_048_576)`.
+
+**One file per chunk** (and partition value), row groups of at most `row_group_rows` rows, in row
+order (or `sort_by` order).
+
+**Determinism.** The same plan, seed and options give the same bytes, for any thread count and on
+any machine, within one engine version:
+
+- `created_by` is `workload-data-generator wdg-core <engine version>`; no time, host, user or path
+  is written anywhere.
+- The only key-value metadata is `ARROW:schema` (the Arrow schema, so Arrow readers get the
+  time zone and the UUID extension back).
+- Every writer setting is fixed in the engine (`wdg-core/src/write.rs`, `parquet_properties`):
+  format version 1.0 pages, dictionary encoding on, column-chunk statistics, 1 MiB data and
+  dictionary page limits, no bloom filters. A change to any of them is a change of output, made
+  with an engine version bump.
+
+**Compression**: `zstd` (default; level 1..22, default 3), `snappy` or `none`.
+
+**Types** (plan `columns[].type` → Parquet):
+
+| Plan type | Parquet physical | Parquet logical type | Value |
+|---|---|---|---|
+| `int8`, `int16`, `int32` | INT32 | INT(8/16/32, signed) | the integer |
+| `int64` | INT64 | INT(64, signed) | |
+| `uint8`, `uint16`, `uint32` | INT32 | INT(8/16/32, unsigned) | |
+| `uint64` | INT64 | INT(64, unsigned) | |
+| `float32` / `float64` | FLOAT / DOUBLE | | the binary32 / binary64 value |
+| `bool` | BOOLEAN | | |
+| `decimal(p,s)`, p ≤ 9 / ≤ 18 / ≤ 38 | INT32 / INT64 / FIXED_LEN_BYTE_ARRAY | DECIMAL(p, s) | unscaled integer at scale `s`, rounded as canonical text rounds |
+| `decimal(p,s)`, 38 < p ≤ 76 | FIXED_LEN_BYTE_ARRAY | DECIMAL(p, s) | |
+| `date` | INT32 | DATE | days since 1970-01-01 |
+| `time` | INT64 | TIME(MICROS, not adjusted to UTC) | microseconds since midnight |
+| `timestamp` | INT64 | TIMESTAMP(MICROS, isAdjustedToUTC=false) | microseconds since 1970-01-01 00:00:00 |
+| `timestamptz` | INT64 | TIMESTAMP(MICROS, isAdjustedToUTC=true) | the UTC instant (the canonical text is that instant in UTC) |
+| `uuid` | FIXED_LEN_BYTE_ARRAY(16) | UUID | the 16 bytes, big-endian (the text's hex digits in order) |
+| `binary`, `binary(n)` | BYTE_ARRAY | | the bytes |
+| `string`, `char(n)`, `varchar(n)` | BYTE_ARRAY | STRING | the text |
+| `list<..>`, `map<..>`, `struct<..>` | BYTE_ARRAY | STRING | for now: the canonical JSON text (section 6.1); native nested columns are next |
+
+UUIDs are stored as 16 bytes with the UUID logical type (not as text) because that is what Parquet
+defines for them and what engines read back as UUID (DuckDB, Spark, Trino).
+
+**Nullability.** A column the plan marks `nullable: false` is a REQUIRED field; a null in it is an
+error, never written. Others are OPTIONAL.
+
+**Errors.** A value that does not fit the column type (an integer beyond its width, a decimal
+beyond its precision) stops the run with the table, column and row; nothing is written for that
+chunk.

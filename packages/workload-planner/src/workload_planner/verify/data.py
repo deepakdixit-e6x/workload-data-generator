@@ -72,6 +72,8 @@ def verify_data(
     import duckdb
 
     manifest = load_manifest((data_dir / "manifest.json").read_text())
+    if manifest.data_format != "csv":
+        raise DataError(f"{data_dir} holds {manifest.data_format} files; verify_data reads CSV output only")
     plan_sha = hashlib.sha256(dump_plan(Plan.model_validate(plan)).encode()).hexdigest()
     if manifest.plan_sha256 is not None and manifest.plan_sha256 != plan_sha:
         raise DataError(f"{data_dir} was generated from another plan (plan SHA-256 differs)")

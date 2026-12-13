@@ -10,6 +10,7 @@ use serde_json::Value as J;
 use crate::keys::{IntKey, Size};
 use crate::prng::stream_key;
 use crate::render::{parse_date, parse_decimal, parse_time, parse_timestamp, ColType, Value};
+use crate::types::DType;
 
 pub const PLAN_FORMAT_NAME: &str = "workload-data-generator.plan";
 pub const PLAN_FORMAT_MAJOR: u32 = 1;
@@ -192,6 +193,9 @@ pub struct Witness {
 pub struct Column {
     pub name: String,
     pub ty: ColType,
+    /// the full type (typed output formats need widths, precision, nested structure)
+    pub dtype: DType,
+    pub nullable: bool,
     pub null: Option<(u128, u128)>,
     pub gen: Gen,
     pub k_null: u64,
@@ -684,6 +688,9 @@ impl Plan {
             for c in get(t, "columns")?.as_array().ok_or("columns")? {
                 let cname = s(c, "name")?.to_string();
                 let ty = ColType::parse(s(c, "type")?);
+                let dtype =
+                    DType::parse(s(c, "type")?).map_err(|e| format!("{name}.{cname}: {e}"))?;
+                let nullable = c.get("nullable").and_then(|v| v.as_bool()).unwrap_or(true);
                 let (np, nq) = prob(get(c, "null_fraction")?)?;
                 let null = if np > 0 { Some((np, nq)) } else { None };
                 let g = get(c, "generator")?;
@@ -796,6 +803,8 @@ impl Plan {
                 let k = |purpose: &str| stream_key(&[&seed, &name, &cname, purpose]);
                 columns.push(Column {
                     ty,
+                    dtype,
+                    nullable,
                     null,
                     gen,
                     k_null: k("null"),

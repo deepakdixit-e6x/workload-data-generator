@@ -8,8 +8,8 @@ reproducible data at a requested size or scale factor, on which the workload ret
 |---|---|
 | [`packages/workload-extractor`](packages/workload-extractor) | Extracts DDL, query history and stats. DuckDB, Snowflake, Databricks, Starburst Galaxy, Trino, Spark and ClickHouse implemented (Snowflake, Databricks and Galaxy not yet checked on a live account) |
 | [`packages/workload-planner`](packages/workload-planner) | DDL + workload → `plan.json`, plus witness verification in DuckDB. Prototype |
-| [`packages/workload-models`](packages/workload-models) | Shared Pydantic contracts. Bundle records only so far |
-| [`engine`](engine) | Rust generator reading `plan.json`. Not started |
+| [`packages/workload-models`](packages/workload-models) | Shared Pydantic contracts: bundle, plan, generation manifest |
+| [`engine`](engine), [`packages/workload-engine`](packages/workload-engine) | Rust generator reading `plan.json`, with a Python API: canonical CSV or Parquet on local disk, sharding, resume, partition layout |
 
 ## Layout
 
