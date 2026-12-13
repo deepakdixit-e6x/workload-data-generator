@@ -1,8 +1,9 @@
 # Using the generated tables in your own catalog
 
-**Draft: Spark checked (Spark 4.1 with Iceberg 1.12 runtime, Iceberg tables) and Iceberg REST
-requests checked (Iceberg's REST catalog fixture 1.10); Trino, Snowflake, Databricks and AWS Glue
-are not yet checked against a live service; Delta statements were not run.**
+**Draft: checked with Spark 4.1 (Iceberg 1.12 runtime, Iceberg tables), Trino 484 (Iceberg tables in
+a REST catalog, Delta tables in a file metastore) and Iceberg REST requests (Iceberg's REST catalog
+fixture 1.10). Snowflake, Databricks and AWS Glue are not yet checked against a live service; Spark
+Delta statements were not run.**
 
 When we generate your data as Iceberg or Delta tables, you can query them from the engines you
 already use. You do not need a new catalog: you register each table in your existing one. We give
