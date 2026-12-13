@@ -12,3 +12,4 @@ No table data is ever collected.
 - [Supported query engines](query-engines/index.md): how to extract each item, by hand or with `workload-extractor`
 - [Privacy](privacy.md): what is collected and how literal values can be redacted
 - [Bundle format](bundle-format.md): what the extractor produces
+- [Using the generated tables](registering-tables.md): register generated Iceberg or Delta tables in your own catalog (draft)

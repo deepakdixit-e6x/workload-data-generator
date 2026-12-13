@@ -1,0 +1,151 @@
+"""SQL statements that register generated Iceberg or Delta tables in a catalog the customer already
+runs (Spark, Trino, Snowflake). They are returned as text for the user to run; nothing here
+connects to an engine. Identifiers are quoted per dialect and values are string literals, both
+rendered with sqlglot. Iceberg metadata holds absolute paths, so the statements name the location
+the tables were generated at; register them there (or generate into the final location)."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+from sqlglot import exp
+
+from workload_models.manifest import GenerationManifest, load_manifest
+
+from . import tables
+
+ENGINES = {"iceberg": ("spark", "trino", "snowflake"), "delta": ("spark", "trino")}
+_DIALECT = {"spark": "spark", "trino": "trino", "snowflake": "snowflake"}
+
+
+def _ident(name: str, dialect: str) -> str:
+    return exp.to_identifier(name, quoted=True).sql(dialect=dialect)
+
+
+def _string(value: str, dialect: str) -> str:
+    return exp.Literal.string(value).sql(dialect=dialect)
+
+
+def _qualified(parts: list[str], dialect: str) -> str:
+    return ".".join(_ident(p, dialect) for p in parts)
+
+
+def _load(output, location: str | None) -> tuple[GenerationManifest, str]:
+    """The manifest and the base URI of the output folder."""
+    if isinstance(output, GenerationManifest):
+        base = location or output.location
+        if base is None:
+            raise ValueError("a manifest of local output has no location: pass the output folder or location=")
+        return output, base.rstrip("/")
+    from . import _folder, is_object_url
+
+    text = _folder(output).read_text("manifest.json")
+    if text is None:
+        raise ValueError(f"{output} has no manifest.json")
+    m = load_manifest(text)
+    if location is not None:
+        base = location
+    elif m.location is not None:
+        base = m.location
+    elif is_object_url(output):
+        base = str(output)
+    else:
+        base = Path(output).resolve().as_uri()
+    return m, base.rstrip("/")
+
+
+def _schema(namespace: list[str], schema_map: Mapping[str, str] | None, engine: str) -> list[str]:
+    key = ".".join(namespace)
+    if schema_map and key in schema_map:
+        target = schema_map[key].split(".")
+    else:
+        target = list(namespace)
+    most = {"spark": None, "trino": 1, "snowflake": 2}[engine]
+    if most is not None and len(target) > most:
+        raise ValueError(
+            f"namespace {key} has {len(target)} levels; {engine} takes at most {most}: map it with schema_map"
+        )
+    return target
+
+
+def register_statements(
+    output: str | os.PathLike | GenerationManifest,
+    engine: str,
+    *,
+    catalog: str | None = None,
+    schema_map: Mapping[str, str] | None = None,
+    location: str | None = None,
+    external_volume: str | None = None,
+    catalog_integration: str | None = None,
+    volume_location: str | None = None,
+    create_schemas: bool = True,
+) -> list[str]:
+    """Statements that register every table of generated Iceberg or Delta output in an existing
+    catalog of `engine` ("spark", "trino", or for Iceberg also "snowflake"), schemas first.
+
+    `output`: the output folder or object-store URL (its manifest.json is read), or its manifest
+    (then `location`, or the manifest's own, is the folder's URL). `catalog`: the engine's catalog
+    to register in (needed for Spark and Trino Iceberg and Trino Delta; optional for Spark Delta).
+    `schema_map`: target schema per namespace ("shop.sales" -> "analytics"); by default the
+    namespace itself (Trino takes one level, Snowflake two: database.schema). Snowflake needs
+    `external_volume` and `catalog_integration` (an object-store catalog integration), and
+    `volume_location`, the external volume's base URL (default: the output folder), which every
+    metadata file must be under. `create_schemas=False` leaves out CREATE SCHEMA statements."""
+    m, base = _load(output, location)
+    fmt = m.table_format
+    if fmt is None:
+        raise ValueError("the output holds no Iceberg or Delta tables")
+    if engine not in ENGINES[fmt]:
+        raise ValueError(f"{fmt} tables can be registered for {', '.join(ENGINES[fmt])}, not {engine!r}")
+    d = _DIALECT[engine]
+    if engine == "snowflake" and not (external_volume and catalog_integration):
+        raise ValueError("snowflake needs external_volume and catalog_integration")
+    if catalog is None and not (engine == "spark" and fmt == "delta") and engine != "snowflake":
+        raise ValueError(f"{engine} needs the catalog to register the tables in")
+    prefix = [catalog] if catalog else []
+    entries = []
+    for t in m.tables:
+        if fmt == "iceberg":
+            ns, name, folder = list(t.iceberg.namespace), t.iceberg.name, t.iceberg.folder
+        else:
+            ns, name, folder = ["default"], t.name, t.files[0].path.split("/", 1)[0] if t.files else t.name
+        entries.append((_schema(ns, schema_map, engine), name, f"{base}/{folder}"))
+    entries.sort(key=lambda e: (e[0], e[1]))
+    out = []
+    if create_schemas:
+        for schema in sorted({tuple(e[0]) for e in entries}):
+            kind = "NAMESPACE" if engine == "spark" else "SCHEMA"
+            out.append(f"CREATE {kind} IF NOT EXISTS {_qualified([*prefix, *schema], d)}")
+    for schema, name, root in entries:
+        meta = f"{root}/{tables.ICEBERG_METADATA}"
+        if fmt == "iceberg" and engine == "spark":
+            target = _qualified([*schema, name], d)
+            out.append(
+                f"CALL {_ident(catalog, d)}.system.register_table(table => {_string(target, d)}, "
+                f"metadata_file => {_string(meta, d)})"
+            )
+        elif engine == "trino":
+            if len(schema) != 1:
+                raise ValueError(f"trino takes one schema level, not {'.'.join(schema)}")
+            args = [f"schema_name => {_string(schema[0], d)}", f"table_name => {_string(name, d)}"]
+            args.append(f"table_location => {_string(root, d)}")
+            if fmt == "iceberg":
+                args.append(f"metadata_file_name => {_string(tables.ICEBERG_METADATA.split('/')[-1], d)}")
+            out.append(f"CALL {_ident(catalog, d)}.system.register_table({', '.join(args)})")
+        elif engine == "snowflake":
+            vol = (volume_location or base).rstrip("/") + "/"
+            if not meta.startswith(vol):
+                raise ValueError(f"{meta} is not under the external volume location {vol}")
+            out.append(
+                f"CREATE ICEBERG TABLE {_qualified([*schema, name], d)} "
+                f"EXTERNAL_VOLUME = {_string(external_volume, d)} CATALOG = {_string(catalog_integration, d)} "
+                f"METADATA_FILE_PATH = {_string(meta[len(vol) :], d)}"
+            )
+        else:  # Spark, Delta
+            out.append(
+                f"CREATE TABLE IF NOT EXISTS {_qualified([*prefix, *schema, name], d)} USING DELTA "
+                f"LOCATION {_string(root, d)}"
+            )
+    return out

@@ -1822,11 +1822,15 @@ name = "workload-engine"
 version = "0.1.0"
 source = { editable = "packages/workload-engine" }
 dependencies = [
+    { name = "sqlglot" },
     { name = "workload-models" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "workload-models", editable = "packages/workload-models" }]
+requires-dist = [
+    { name = "sqlglot", specifier = "==30.40.0" },
+    { name = "workload-models", editable = "packages/workload-models" },
+]
 
 [[package]]
 name = "workload-extractor"

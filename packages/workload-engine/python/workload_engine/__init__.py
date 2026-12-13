@@ -41,6 +41,7 @@ from workload_models.manifest import (
 from workload_models.plan import Plan, dump_plan, load_plan
 
 from . import _engine, catalog, tables
+from .register import register_statements
 
 __all__ = [
     "FORMATS",
@@ -55,6 +56,7 @@ __all__ = [
     "load_plan_text",
     "manifest_name",
     "merge_shards",
+    "register_statements",
     "relocate_tables",
     "shard_chunks",
 ]
