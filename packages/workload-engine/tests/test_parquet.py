@@ -13,7 +13,7 @@ import pytest
 from workload_engine import chunk_path, generate, merge_shards
 from workload_models.manifest import load_manifest
 from workload_planner.generate import ReferenceGenerator
-from workload_planner.generate.reference import col_type, text_of
+from workload_planner.generate.reference import col_type, json_string, text_of
 
 VECTORS = Path(__file__).resolve().parents[2] / "workload-planner" / "tests" / "vectors"
 
@@ -29,11 +29,68 @@ def _con() -> duckdb.DuckDBPyConnection:
     return con
 
 
+def _label(s: str, i: int = 0) -> tuple[tuple, int]:
+    """A type label as a tree: ("list", element) / ("map", key, value) / ("struct", [(name, t)]) /
+    ("leaf", label)."""
+    for kind in ("list<", "map<", "struct<"):
+        if s.startswith(kind, i):
+            i += len(kind)
+            if kind == "list<":
+                e, i = _label(s, i)
+                i += 1  # >
+                if i < len(s) and s[i] == "[":
+                    i = s.index("]", i) + 1
+                return ("list", e), i
+            if kind == "map<":
+                k, i = _label(s, i)
+                v, i = _label(s, i + 1)
+                return ("map", k, v), i + 1
+            fields = []
+            while True:
+                j = s.index(":", i)  # a field name runs to the first ':'
+                t, k = _label(s, j + 1)
+                fields.append((s[i:j], t))
+                i = k + 1
+                if s[k] == ">":
+                    return ("struct", fields), i
+    j = i
+    depth = 0
+    while j < len(s) and (depth or s[j] not in ",>"):
+        depth += s[j] == "("
+        depth -= s[j] == ")"
+        j += 1
+    return ("leaf", s[i:j]), j
+
+
+def _json(v, t: tuple) -> str:
+    """Canonical JSON text (generator-semantics.md 6.1) of a nested value DuckDB read."""
+    if v is None:
+        return "null"
+    if t[0] == "list":
+        return "[" + ",".join(_json(e, t[1]) for e in v) + "]"
+    if t[0] == "map":
+        items = v.items() if isinstance(v, dict) else zip(v["key"], v["value"], strict=True)
+        return "{" + ",".join(json_string(text_of(k, col_type(t[1][1]))) + ":" + _json(x, t[2]) for k, x in items) + "}"
+    if t[0] == "struct":
+        return "{" + ",".join(json_string(n) + ":" + _json(v[n], ft) for n, ft in t[1]) + "}"
+    ct = col_type(t[1])
+    text = text_of(v, ct)
+    return text if ct.kind in ("int", "decimal", "float", "bool") else json_string(text)
+
+
+def _text(v, label: str) -> str | None:
+    if v is None:
+        return None
+    ct = col_type(label)
+    if ct.kind == "complex":
+        return _json(v, _label(label)[0])
+    return text_of(v, ct)
+
+
 def _texts(con, path: Path, columns: list[dict]) -> list[list[str | None]]:
     """Each row of a Parquet file as canonical texts (None for null)."""
     rows = con.execute(f"SELECT * FROM read_parquet('{path}')").fetchall()
-    types = [col_type(c["type"]) for c in columns]
-    return [[None if v is None else text_of(v, t) for v, t in zip(r, types, strict=True)] for r in rows]
+    return [[_text(v, c["type"]) for v, c in zip(r, columns, strict=True)] for r in rows]
 
 
 @pytest.mark.parametrize("name", ["small_plan.json", "nested_plan.json", "tpch_2mb.json"])
@@ -184,3 +241,23 @@ def test_verify_data_refuses_parquet_for_now(tmp_path):
     generate(plan, tmp_path, format="parquet")
     with pytest.raises(DataError, match="parquet"):
         verify_data(plan, [], "duckdb", tmp_path)
+
+
+def test_nested_columns_are_native(tmp_path):
+    generate(_plan("nested_plan.json"), tmp_path, format="parquet")
+    con = _con()
+    types = dict(
+        con.execute(
+            f"SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM '{tmp_path}/doc/*.parquet')"
+        ).fetchall()
+    )
+    assert types["d_tags"] == "VARCHAR[]"
+    assert types["d_fixed"] == "SMALLINT[]"  # Parquet has no fixed-size list: a list of 3
+    assert types["d_attrs"] == "MAP(VARCHAR, INTEGER)"
+    assert types["d_codes"] == "MAP(INTEGER, DOUBLE[])"
+    assert types["d_when"].startswith("STRUCT(d DATE, ts TIMESTAMP, t TIME, id UUID, raw BLOB")
+    assert types["d_nums"] == ('STRUCT(i BIGINT, u UBIGINT, "dec" DECIMAL(9,3), f FLOAT, g DOUBLE, b BOOLEAN)[]')
+    sizes = con.execute(
+        f"SELECT DISTINCT len(d_fixed) FROM '{tmp_path}/doc/*.parquet' WHERE d_fixed IS NOT NULL"
+    ).fetchall()
+    assert sizes == [(3,)]

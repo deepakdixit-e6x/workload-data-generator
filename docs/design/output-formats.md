@@ -57,10 +57,26 @@ any machine, within one engine version:
 | `uuid` | FIXED_LEN_BYTE_ARRAY(16) | UUID | the 16 bytes, big-endian (the text's hex digits in order) |
 | `binary`, `binary(n)` | BYTE_ARRAY | | the bytes |
 | `string`, `char(n)`, `varchar(n)` | BYTE_ARRAY | STRING | the text |
-| `list<..>`, `map<..>`, `struct<..>` | BYTE_ARRAY | STRING | for now: the canonical JSON text (section 6.1); native nested columns are next |
+| `list<..>`, `list<..>[n]`, `map<..>`, `struct<..>` | nested group | LIST, MAP, or a group | see "Nested columns" |
 
 UUIDs are stored as 16 bytes with the UUID logical type (not as text) because that is what Parquet
 defines for them and what engines read back as UUID (DuckDB, Spark, Trino).
+
+**Nested columns** are native Parquet nested columns (written by arrow-rs with the standard
+definition and repetition levels):
+
+- `list<T>` is a LIST (three-level: `<column>.list.element`), the element OPTIONAL.
+- `list<T>[n]` is a LIST too (Parquet has no fixed-size list); every non-null value has exactly `n`
+  elements, and a null list stores no elements.
+- `map<K,V>` is a MAP (`<column>.key_value.key`, `.value`); keys REQUIRED, values OPTIONAL.
+  Entries keep the order of the canonical JSON (generator-semantics.md 4.7); keys are typed (an
+  `int32` key is an INT32, not text).
+- `struct<..>` is a group with one OPTIONAL field per struct field, in declaration order.
+- Leaves map as the flat types above (a `uuid` field is FLBA(16) with the UUID type, and so on).
+
+Nulls are kept at every level: a null list, map or struct, a null element, map value or field.
+The engine builds a nested cell from its canonical JSON text (generated, pinned by a witness, or
+the empty default), so a typed nested value and its CSV text are always the same value.
 
 **Nullability.** A column the plan marks `nullable: false` is a REQUIRED field; a null in it is an
 error, never written. Others are OPTIONAL.

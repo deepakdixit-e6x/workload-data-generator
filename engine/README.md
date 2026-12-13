@@ -8,7 +8,7 @@ chunk independently and in parallel (rayon). Python calls it through `packages/w
 
 | Crate | What |
 |---|---|
-| `wdg-core` | plan loading (`plan.rs`), draws (`prng.rs`), key constructions (`keys.rs`), cell values (`gen.rs`), canonical text (`render.rs`), plan types (`types.rs`), Arrow columns (`columnar.rs`), chunk files in CSV and Parquet (`write.rs`) |
+| `wdg-core` | plan loading (`plan.rs`), draws (`prng.rs`), key constructions (`keys.rs`), cell values (`gen.rs`), canonical text (`render.rs`), plan types (`types.rs`), Arrow columns (`columnar.rs`, nested ones `nested_out.rs`), chunk files in CSV and Parquet (`write.rs`) |
 | `wdg-py` | PyO3 module `workload_engine._engine` (built by maturin through `uv sync`) |
 
 Output: `<out>/<table>/part-<chunk:05>.csv` (or `.parquet`), byte-identical to the Python
@@ -19,8 +19,8 @@ byte-identical for any thread count. Tests: `cargo test --release` (unit tests a
 Packaging: one `abi3` wheel per platform (macOS arm64 and x86_64, manylinux x86_64 and aarch64),
 built with maturin; see `packages/workload-engine/README.md`, "Wheels".
 
-Nested columns (lists, maps, structs) are written as canonical JSON text (generator-semantics.md
-4.7 and 6.1), in Parquet too for now. Planned: native nested Parquet columns, Avro/Arrow, object
+Nested columns (lists, maps, structs) are canonical JSON text in CSV (generator-semantics.md 4.7
+and 6.1) and native nested columns in Parquet (`nested_out.rs`). Planned: Avro/Arrow, object
 stores and Iceberg/Delta.
 
 Dependencies: `arrow-array`, `arrow-buffer`, `arrow-schema` and `parquet` (arrow-rs) for Parquet,

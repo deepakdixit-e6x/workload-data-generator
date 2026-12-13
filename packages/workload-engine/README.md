@@ -45,8 +45,8 @@ generate(p, "out/tpch_1gb_pq", format="parquet")  # same values, typed; zstd lev
   compression `zstd` (levels 1..22), `snappy` or `none`). Files are byte-identical for any thread
   count. Types, determinism and what each plan type becomes: `docs/design/output-formats.md`.
   The manifest records the format and options (`data_format`, `parquet`); `planned_bytes` stay in
-  canonical CSV bytes (the size target), `bytes` are what was written. Nested columns are their
-  canonical JSON text for now.
+  canonical CSV bytes (the size target), `bytes` are what was written. Lists, maps and structs
+  are native nested Parquet columns.
 - `plan` is a `PlanResult`, a `workload_models.plan.Plan`, plan.json as a dict, or a plan.json path.
   Plans of another major format are refused.
 - Values are defined by `docs/design/generator-semantics.md` and are byte-identical to the Python
