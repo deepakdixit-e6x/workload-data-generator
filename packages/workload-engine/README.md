@@ -128,3 +128,10 @@ the URL without credentials as `location`. Credentials come from the environment
 `resume=True` skips objects whose size and recorded SHA-256 match; shards and `merge_shards` work
 across processes. `download(url, local_dir)` copies the output back (checking hashes) for
 `verify_data`. Details: `docs/design/sinks.md`.
+
+## Table formats
+
+`generate(plan, out, format="parquet", table_format="iceberg")` also writes each table as an
+Iceberg v2 table (catalog-less: `<table>/metadata/v1.metadata.json`, `version-hint.text`, Avro
+manifests; identity partition spec from the layout). Fixed timestamps and seed-derived ids:
+`docs/design/table-formats.md`.

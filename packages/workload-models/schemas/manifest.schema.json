@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.6",
+ "$comment": "workload-data-generator.manifest/1.7",
  "$defs": {
   "BatchOutput": {
    "additionalProperties": false,
@@ -104,6 +104,27 @@
     "path": {
      "title": "Path",
      "type": "string"
+    },
+    "rows": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Rows"
     },
     "sha256": {
      "pattern": "^[0-9a-f]{64}$",
@@ -429,6 +450,22 @@
     }
    ],
    "default": null
+  },
+  "table_format": {
+   "anyOf": [
+    {
+     "enum": [
+      "iceberg",
+      "delta"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Table Format"
   },
   "tables": {
    "items": {

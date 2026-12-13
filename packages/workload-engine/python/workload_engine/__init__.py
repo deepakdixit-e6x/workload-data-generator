@@ -37,7 +37,7 @@ from workload_models.manifest import (
 )
 from workload_models.plan import Plan, dump_plan, load_plan
 
-from . import _engine
+from . import _engine, tables
 
 __all__ = [
     "FORMATS",
@@ -95,6 +95,10 @@ class _Local:
     def write_text(self, name: str, text: str) -> None:
         (self.root / name).write_text(text)
 
+    def write_bytes(self, name: str, data: bytes) -> None:
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / name).write_bytes(data)
+
     def has(self, f: ChunkFile) -> bool:
         p = self.root / f.path
         return p.is_file() and p.stat().st_size == f.bytes
@@ -119,6 +123,9 @@ class _Remote:
 
     def write_text(self, name: str, text: str) -> None:
         self.store.put(name, text.encode())
+
+    def write_bytes(self, name: str, data: bytes) -> None:
+        self.store.put(name, data)
 
     def has(self, f: ChunkFile) -> bool:
         h = self.store.head(f.path)  # size, and the SHA-256 recorded at upload
@@ -242,7 +249,7 @@ def _layouts(p: Plan, layout: Mapping[str, Mapping[str, Any]] | None) -> Layouts
     return out
 
 
-def _chunk_file(d: Mapping[str, Any], f: Mapping[str, Any]) -> ChunkFile:
+def _chunk_file(d: Mapping[str, Any], f: Mapping[str, Any], rows: bool = False) -> ChunkFile:
     part = f.get("partition")
     return ChunkFile(
         chunk=d["chunk"],
@@ -252,6 +259,7 @@ def _chunk_file(d: Mapping[str, Any], f: Mapping[str, Any]) -> ChunkFile:
         bytes=f["bytes"],
         sha256=f["sha256"],
         **({"partition": {n: v for n, v in part}} if part else {}),
+        **({"rows": f["rows"]} if rows else {}),
     )
 
 
@@ -260,6 +268,8 @@ def _journal_entry(table: str, files: list[ChunkFile]) -> str:
     fs = []
     for f in files:
         e: dict[str, Any] = {"path": f.path, "bytes": f.bytes, "sha256": f.sha256}
+        if f.rows is not None:
+            e["rows"] = f.rows
         if f.partition is not None:
             e["partition"] = [[n, v] for n, v in f.partition.items()]
         fs.append(e)
@@ -267,7 +277,12 @@ def _journal_entry(table: str, files: list[ChunkFile]) -> str:
 
 
 def _done_files(
-    out: _Local | _Remote, plan_sha: str, layouts: Layouts, shard: tuple[int, int] | None, pq: Output = None
+    out: _Local | _Remote,
+    plan_sha: str,
+    layouts: Layouts,
+    shard: tuple[int, int] | None,
+    pq: Output = None,
+    tf: str | None = None,
 ) -> dict[tuple[str, int], list[ChunkFile]]:
     """Chunks an earlier run of the same plan and layout finished, from its manifest and its
     journal; a chunk counts only if all its files are there with the recorded sizes (and, in an
@@ -279,7 +294,11 @@ def _done_files(
             m = load_manifest(text)
         except ValueError:
             m = None  # unreadable: those chunks are written again
-        if m is not None and m.plan_sha256 == plan_sha and _format_of(_manifest_output(m)) == _format_of(pq):
+        if (
+            m is not None
+            and m.plan_sha256 == plan_sha
+            and _format_of(_manifest_output(m), m.table_format) == _format_of(pq, tf)
+        ):
             for t in m.tables:
                 if (t.partition_by or [], t.sort_by or []) != tuple(layouts.get(t.name, ([], []))):
                     continue
@@ -291,13 +310,13 @@ def _done_files(
             header = json.loads(lines[0]) if lines else {}
         except json.JSONDecodeError:
             header = {}
-        if header == _journal_header(plan_sha, layouts, pq):
+        if header == _journal_header(plan_sha, layouts, pq, tf):
             for line in lines[1:]:
                 try:
                     d = json.loads(line)
                 except json.JSONDecodeError:
                     continue  # a line cut short by a crash: that chunk is written again
-                found[(d["table"], d["chunk"])] = [_chunk_file(d, f) for f in d["files"]]
+                found[(d["table"], d["chunk"])] = [_chunk_file(d, f, tf is not None) for f in d["files"]]
     return {w: fs for w, fs in found.items() if all(out.has(f) for f in fs)}
 
 
@@ -365,8 +384,10 @@ def _output(
     )
 
 
-def _format_of(o: Output) -> dict[str, Any]:
+def _format_of(o: Output, tf: str | None = None) -> dict[str, Any]:
     """The format and options of a run as the manifest records them."""
+    if tf is not None:
+        return {**_format_of(o), "table_format": tf}
     if o is None:
         return {"data_format": "csv"}
     if isinstance(o, ParquetOutput):
@@ -395,10 +416,10 @@ def _engine_options(o: Output) -> dict[str, Any]:
     return {"format": o[0], "compression": o[1].compression, "row_group_rows": o[1].batch_rows}
 
 
-def _journal_header(plan_sha: str, layouts: Layouts, pq: Output = None) -> dict[str, Any]:
+def _journal_header(plan_sha: str, layouts: Layouts, pq: Output = None, tf: str | None = None) -> dict[str, Any]:
     h = {"plan_sha256": plan_sha, "layout": {t: [p, s] for t, (p, s) in sorted(layouts.items())}}
     if pq is not None:
-        h["output"] = _format_of(pq)
+        h["output"] = _format_of(pq, tf)
     return h
 
 
@@ -410,6 +431,7 @@ def _manifest(
     shard,
     pq: Output = None,
     location: str | None = None,
+    tf: str | None = None,
 ) -> GenerationManifest:
     by_table: dict[str, list[ChunkFile]] = {}
     for (table, _), fs in sorted(files.items(), key=lambda kv: kv[0][1]):
@@ -439,7 +461,7 @@ def _manifest(
         tables=outputs,
         plan_sha256=hashlib.sha256(text.encode()).hexdigest(),
         **({"shard": Shard(index=shard[0], count=shard[1])} if shard is not None else {}),
-        **_format_of(pq),
+        **_format_of(pq, tf),
         **({"location": location} if location is not None else {}),
     )
 
@@ -459,6 +481,7 @@ def generate(
     row_group_rows: int | None = None,
     batch_rows: int | None = None,
     part_size: int | None = None,
+    table_format: str | None = None,
 ) -> GenerationManifest:
     """Write every chunk of the plan's tables (or of `tables`) under out_dir:
     <table>/part-<chunk:05>.<csv|parquet|arrow|avro>, plus manifest.json. Returns the manifest (rows,
@@ -480,6 +503,12 @@ def generate(
     `part_size` bytes, default 16 MiB) and removed; the manifest is written last and records the URL
     (without credentials) as `location`. Resume skips objects whose size and recorded SHA-256 match.
 
+    `table_format="iceberg"` (with format="parquet"): each table is also an Iceberg v2 table (catalog-
+    less: <table>/metadata/v1.metadata.json and version-hint.text, manifests in Avro), its partition
+    spec the layout's partition_by (identity); the Parquet files use Iceberg's types and field ids.
+    Table metadata is written with the manifest (by merge_shards for sharded runs); see
+    docs/design/table-formats.md.
+
     `shard=(k, n)`: write only shard k of n (see shard_chunks), for n processes or machines sharing
     the work; the manifest is manifest.shard-<k>-of-<n>.json, and merge_shards joins the n of them
     into manifest.json. Files do not depend on sharding.
@@ -498,6 +527,7 @@ def generate(
     sh = _shard(shard)
     pq = _output(format, compression, compression_level, row_group_rows, batch_rows)
     layouts = _layouts(p, layout)
+    tf = _table_format(table_format, format, p, layouts)
     names = list(tables) if tables is not None else None
     if names is not None:
         unknown = sorted(set(names) - {t.name for t in p.tables})
@@ -509,11 +539,14 @@ def generate(
     out = _folder(out_dir, part_size)
     plan_sha = hashlib.sha256(text.encode()).hexdigest()
     wanted = set(work)
-    done = {w: fs for w, fs in (_done_files(out, plan_sha, layouts, sh, pq) if resume else {}).items() if w in wanted}
+    found = _done_files(out, plan_sha, layouts, sh, pq, tf) if resume else {}
+    done = {w: fs for w, fs in found.items() if w in wanted}
     todo = [w for w in work if w not in done]
-    header = json.dumps(_journal_header(plan_sha, layouts, pq))
+    header = json.dumps(_journal_header(plan_sha, layouts, pq, tf))
     engine = _engine.Engine(text)
     opts = _engine_options(pq)
+    if tf is not None:
+        opts["table_format"] = tf
     if isinstance(out, _Remote):
         out.clear_journal(sh)  # what this run keeps from the earlier one, for a later resume
         out.write_text(f"{_journal_prefix(sh)}/header.json", header)
@@ -537,7 +570,7 @@ def generate(
     files = dict(done)
     for w in todo:
         files[w] = []
-    for table, chunk, start, end, path, size, sha, part in written:
+    for table, chunk, start, end, path, size, sha, part, rows in written:
         files[(table, chunk)].append(
             ChunkFile(
                 chunk=chunk,
@@ -547,11 +580,14 @@ def generate(
                 bytes=size,
                 sha256=sha,
                 **({"partition": {n: v for n, v in part}} if part else {}),
+                **({"rows": rows} if tf is not None else {}),
             )
         )
     files = {w: fs for w, fs in files.items() if fs}  # a partitioned chunk always has rows; kept safe
     _check_folder_case(files)
-    manifest = _manifest(p, text, files, layouts, sh, pq, out.location)
+    manifest = _manifest(p, text, files, layouts, sh, pq, out.location, tf)
+    if tf is not None and sh is None:
+        _write_table_metadata(out, p, manifest)
     out.write_text(manifest_name(sh), dump_manifest(manifest))  # the run is done once this is written
     if isinstance(out, _Remote):
         out.clear_journal(sh)
@@ -581,7 +617,9 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
         m = load_manifest(mtext)
         if m.plan_sha256 != plan_sha or m.shard != Shard(index=k, count=count):
             raise ValueError(f"{name} is not shard {k} of {count} of this plan")
-        if output and _format_of(_manifest_output(m)) != _format_of(_manifest_output(output[0])):
+        if output and _format_of(_manifest_output(m), m.table_format) != _format_of(
+            _manifest_output(output[0]), output[0].table_format
+        ):
             raise ValueError("shards wrote different formats or format options")
         output.append(m)
         for t in m.tables:
@@ -596,9 +634,32 @@ def merge_shards(plan: Any, out_dir: str | os.PathLike, count: int) -> Generatio
     if missing:
         t, k = missing[0]
         raise ValueError(f"{len(missing)} chunks are missing, e.g. chunk {k} of {t}")
-    manifest = _manifest(p, text, files, layouts, None, _manifest_output(output[0]), out.location)
+    tf = output[0].table_format
+    manifest = _manifest(p, text, files, layouts, None, _manifest_output(output[0]), out.location, tf)
+    if tf is not None:
+        _write_table_metadata(out, p, manifest)
     out.write_text(MANIFEST_FILE, dump_manifest(manifest))
     return manifest
+
+
+def _table_format(tf: str | None, format: str, p: Plan, layouts: Layouts) -> str | None:
+    if tf is None:
+        return None
+    if tf not in tables.TABLE_FORMATS:
+        raise ValueError(f"table_format must be one of {', '.join(tables.TABLE_FORMATS)}, not {tf!r}")
+    if format != "parquet":
+        raise ValueError(f"table_format={tf!r} needs format='parquet'")
+    for t in p.tables:
+        tables.check_partition_columns(tf, t.name, t.columns, layouts.get(t.name, ([], []))[0])
+        if tf == "iceberg":
+            tables.iceberg_schema(t.columns)  # refuses what Iceberg cannot hold
+    return tf
+
+
+def _write_table_metadata(out: _Local | _Remote, p: Plan, m: GenerationManifest) -> None:
+    base = out.location if out.location is not None else out.root.resolve().as_uri()
+    for name, data in tables.table_files(m.table_format, p, m, base, ENGINE_VERSION).items():
+        out.write_bytes(name, data)
 
 
 def download(url: str, local_dir: str | os.PathLike, threads: int = 8) -> GenerationManifest:

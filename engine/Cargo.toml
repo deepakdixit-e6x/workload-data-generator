@@ -16,6 +16,7 @@ itoa = "1"
 # Parquet output (D1): arrow arrays and the Parquet writer, without the CLI, async or the codecs we do not write
 arrow-array = "60"
 arrow-buffer = "60"
+arrow-data = "60"
 arrow-schema = { version = "60", features = ["canonical_extension_types"] }
 # Arrow IPC files and Avro object container files (D4)
 arrow-ipc = { version = "60", features = ["zstd", "lz4"] }

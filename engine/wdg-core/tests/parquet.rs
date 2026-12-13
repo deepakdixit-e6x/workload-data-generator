@@ -74,6 +74,7 @@ fn read_back(name: &str) {
     let plan = vector_plan(name);
     let d = TempDir::new(name.trim_end_matches(".json"));
     let o = ParquetOptions {
+        flavor: Default::default(),
         row_group_rows: 7,
         ..Default::default()
     };
@@ -155,6 +156,7 @@ fn compression_and_metadata() {
     ] {
         let d = TempDir::new(&format!("{c:?}").replace(['(', ')'], ""));
         let o = ParquetOptions {
+            flavor: Default::default(),
             compression: c,
             ..Default::default()
         };
