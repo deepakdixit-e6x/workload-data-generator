@@ -38,6 +38,15 @@ uploading at about 1.1 MB/s: with 14 threads, up to 56 parts of 16 MiB were in f
 minutes, and every one hit the 30 s limit. Raise `upload_requests` on a fast link (a cloud machine
 in the bucket's region), lower it on a slow one.
 
+Error messages: object-store errors pass through one redaction step before they reach Python. It
+drops URL query strings (signed URLs), blanks the error-body elements that echo the request's
+credentials (S3's `AWSAccessKeyId`, `CanonicalRequest` with its `x-amz-security-token` header,
+`StringToSign`, `SignatureProvided`; Azure's `AuthenticationErrorDetail`), and replaces any value of
+a credential variable in the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_SESSION_TOKEN`, Azure keys and SAS tokens, ...) with `[redacted]`. Found on a live S3 run: a
+wrong secret made S3 answer `SignatureDoesNotMatch` with the canonical request, and the message
+carried the live session token.
+
 An abort can fail too (the link that failed the upload may fail the abort): the incomplete upload
 then stays in the bucket until removed. Set a lifecycle rule on the bucket
 (`AbortIncompleteMultipartUpload` after a day) or abort them (`aws s3api list-multipart-uploads`).

@@ -105,6 +105,37 @@ pub fn public_location(url: &str) -> Result<String, String> {
 
 /// Removes the query part of every http(s) URL in an error message.
 pub fn redact(msg: &str) -> String {
+    redact_values(&redact_xml(&redact_urls(msg)))
+}
+
+/// Error-body elements that echo the request's credentials or signature back (S3's
+/// SignatureDoesNotMatch carries the canonical request, whose signed headers include the session
+/// token; InvalidAccessKeyId and others carry the access key id; Azure's 403 carries the string to
+/// sign). Their content is replaced.
+const ECHOED: &[&str] = &[
+    "AWSAccessKeyId",
+    "CanonicalRequest",
+    "CanonicalRequestBytes",
+    "StringToSign",
+    "StringToSignBytes",
+    "SignatureProvided",
+    "AuthenticationErrorDetail",
+];
+
+/// Credential variables whose values must never appear in a message, whatever echoes them.
+const SECRET_VARS: &[&str] = &[
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AZURE_STORAGE_ACCOUNT_KEY",
+    "AZURE_STORAGE_ACCESS_KEY",
+    "AZURE_STORAGE_SAS_TOKEN",
+    "AZURE_STORAGE_SAS_KEY",
+    "AZURE_CLIENT_SECRET",
+    "GOOGLE_SERVICE_ACCOUNT_KEY",
+];
+
+fn redact_urls(msg: &str) -> String {
     let mut out = String::with_capacity(msg.len());
     let mut rest = msg;
     while let Some(i) = rest.find("http") {
@@ -123,6 +154,35 @@ pub fn redact(msg: &str) -> String {
         rest = &tail[end..];
     }
     out.push_str(rest);
+    out
+}
+
+fn redact_xml(msg: &str) -> String {
+    let mut out = msg.to_string();
+    for tag in ECHOED {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        let mut from = 0;
+        while let Some(i) = out[from..].find(&open) {
+            let body = from + i + open.len();
+            // up to the closing tag, or to the end of a message cut short inside the element
+            let end = out[body..].find(&close).map_or(out.len(), |j| body + j);
+            out.replace_range(body..end, "[redacted]");
+            from = body + "[redacted]".len();
+        }
+    }
+    out
+}
+
+fn redact_values(msg: &str) -> String {
+    let mut out = msg.to_string();
+    for var in SECRET_VARS {
+        if let Ok(v) = std::env::var(var) {
+            let v = v.trim();
+            if v.len() >= 8 {
+                out = out.replace(v, "[redacted]");
+            }
+        }
+    }
     out
 }
 
@@ -477,6 +537,44 @@ mod tests {
             "PUT https://h/c/o failed (http://x/y)"
         );
         assert_eq!(redact("no url, httpish text"), "no url, httpish text");
+    }
+
+    #[test]
+    fn signature_errors_do_not_echo_credentials() {
+        // the body S3 returns for a wrong secret: the canonical request carries the token header
+        let body = "Server returned non-2xx status code: 403 Forbidden: <?xml version=\"1.0\"?>\
+            <Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated \
+            does not match</Message><AWSAccessKeyId>ASIAEXAMPLEKEY12345</AWSAccessKeyId>\
+            <StringToSign>AWS4-HMAC-SHA256 abc</StringToSign><SignatureProvided>deadbeef\
+            </SignatureProvided><StringToSignBytes>41 57</StringToSignBytes><CanonicalRequest>GET\n/\n\
+            x-amz-security-token:IQoJb3JpZ2luX2VjEXAMPLETOKEN</CanonicalRequest>\
+            <CanonicalRequestBytes>47 45</CanonicalRequestBytes><RequestId>R1</RequestId></Error>";
+        let r = redact(body);
+        for leak in [
+            "ASIAEXAMPLEKEY12345",
+            "IQoJb3JpZ2lu",
+            "deadbeef",
+            "AWS4-HMAC-SHA256 abc",
+            "47 45",
+        ] {
+            assert!(!r.contains(leak), "{leak} left in {r}");
+        }
+        assert!(r.contains("<Code>SignatureDoesNotMatch</Code>"));
+        assert!(r.contains("<RequestId>R1</RequestId>"));
+        // a message cut inside an element loses the rest of it
+        assert_eq!(
+            redact("x <CanonicalRequest>GET / x-amz-security-token:TOK"),
+            "x <CanonicalRequest>[redacted]"
+        );
+    }
+
+    #[test]
+    fn credential_values_from_the_environment_are_scrubbed() {
+        // a variable no other test reads, so setting it does not race them
+        std::env::set_var("AZURE_STORAGE_SAS_KEY", "sv=2024&sig=wdgSecretSasValue");
+        let r = redact("failed with key sv=2024&sig=wdgSecretSasValue in the body");
+        std::env::remove_var("AZURE_STORAGE_SAS_KEY");
+        assert_eq!(r, "failed with key [redacted] in the body");
     }
 
     #[test]
