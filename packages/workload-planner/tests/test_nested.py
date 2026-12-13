@@ -112,9 +112,12 @@ def test_witness_verification_runs_queries_on_nested_fields(dialect):
     v = verify(r, w)
     assert v.ok, v.guaranteed_failures
     assert all(s["errors"] == 0 for s in v.summary.values()), [x for x in v.results if x.get("error")]
-    # predicates on struct fields and list elements are not witnessed (a documented limit)
+    # predicates on struct fields and list elements are witnessed; LATERAL VIEW explode is not
     status = {q["id"]: q["l0"] for q in json.loads(r.to_json())["queries"]["items"]}
-    assert status["q0"] == "guaranteed" and status["q4"] == "approximate"
+    want = dict.fromkeys(status, "guaranteed")
+    if dialect == "databricks":
+        want["q5"] = "approximate"
+    assert status == want
 
 
 def _vector_rows() -> tuple[dict, list[dict]]:

@@ -14,13 +14,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import sqlglot
-
 from workload_models.manifest import load_manifest
 from workload_models.plan import Plan, dump_plan, json_exact
 
 from ..errors import DataError
-from .run import _create_views, _places, _q, _use, column_type, duck_type, is_nested
+from .run import _create_views, _places, _q, _use, column_type, duck_type, duckdb_sql, is_nested
 
 
 def _sha256(path: Path) -> str:
@@ -184,7 +182,7 @@ def verify_data(
         try:
             if located:
                 _use(con, (sessions or {}).get(source, (None, None)), located)
-            duck_sql = sqlglot.transpile(stmt.sql(dialect), read=dialect, write="duckdb")[0]
+            duck_sql = duckdb_sql(stmt, dialect, plan)
             results.append({"id": qid, "l0": status.get(qid), "rows": _count(con, duck_sql)})
         except Exception as e:  # report any engine error per query
             results.append({"id": qid, "l0": status.get(qid), "rows": None, "error": str(e).splitlines()[0][:200]})

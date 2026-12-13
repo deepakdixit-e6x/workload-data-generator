@@ -262,6 +262,8 @@ class Model:
         if qa.col_cmps:
             raise NotModeled("comparison between columns")
         groups: dict[tuple[int, str], list] = {}
+        if any(p.path or p.op == "size" for p in qa.preds):
+            raise NotModeled("predicate inside a nested value")
         for p in qa.preds:
             groups.setdefault((p.cell.inst, p.cell.col), []).append(p)
         out = []
