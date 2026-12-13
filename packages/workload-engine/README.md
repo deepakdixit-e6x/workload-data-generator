@@ -1,7 +1,7 @@
 # workload-engine
 
-Generates the data of a `plan.json` (from workload-planner): canonical CSV chunk files on local
-disk. The generator is Rust (`engine/`), exposed to Python through PyO3; there is no command line.
+Generates the data of a `plan.json` (from workload-planner): chunk files on local disk, in
+canonical CSV or Parquet. The generator is Rust (`engine/`), exposed to Python through PyO3; there is no command line.
 
 ```python
 from workload_planner import Workload, plan
@@ -13,6 +13,7 @@ m.tables[0].files[
     0
 ]  # ChunkFile(chunk=0, start_row=0, end_row=..., path="nation/part-00000.csv", bytes=..., sha256=...)
 csv_rows(p, "lineitem", 1_000_000, 1_000_010)  # any row range, without the rows before it
+generate(p, "out/tpch_1gb_pq", format="parquet")  # same values, typed; zstd level 3
 ```
 
 - `generate(plan, out_dir, *, threads=None, tables=None)` writes `<table>/part-<chunk:05>.csv` for
@@ -39,6 +40,13 @@ csv_rows(p, "lineitem", 1_000_000, 1_000_010)  # any row range, without the rows
   columns (`PARTITIONED BY`), if any; give `{"partition_by": []}` to turn that off. Partition
   values that differ only in letter case are refused (one folder on macOS and Windows). Layout
   never changes values; `verify_data` loads laid-out folders.
+- `generate(..., format="parquet", compression="zstd", compression_level=3,
+  row_group_rows=1_048_576)` writes the same values as Parquet (`<table>/part-<chunk:05>.parquet`;
+  compression `zstd` (levels 1..22), `snappy` or `none`). Files are byte-identical for any thread
+  count. Types, determinism and what each plan type becomes: `docs/design/output-formats.md`.
+  The manifest records the format and options (`data_format`, `parquet`); `planned_bytes` stay in
+  canonical CSV bytes (the size target), `bytes` are what was written. Nested columns are their
+  canonical JSON text for now.
 - `plan` is a `PlanResult`, a `workload_models.plan.Plan`, plan.json as a dict, or a plan.json path.
   Plans of another major format are refused.
 - Values are defined by `docs/design/generator-semantics.md` and are byte-identical to the Python

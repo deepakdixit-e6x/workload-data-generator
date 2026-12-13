@@ -2,14 +2,18 @@
 //! Semantics: docs/design/generator-semantics.md (the Python reference is
 //! workload_planner.generate.ReferenceGenerator).
 
+pub mod columnar;
 pub mod gen;
 pub mod keys;
 pub mod layout;
 pub mod plan;
 pub mod prng;
 pub mod render;
+pub mod types;
 pub mod write;
 
 pub use layout::Layout;
 pub use plan::Plan;
-pub use write::{csv_rows, generate, generate_chunks, FileResult};
+pub use write::{
+    csv_rows, generate, generate_chunks, Compression, FileResult, Format, ParquetOptions,
+};

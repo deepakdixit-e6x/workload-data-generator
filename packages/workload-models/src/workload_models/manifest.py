@@ -16,7 +16,7 @@ from .plan import Int, Model
 
 MANIFEST_FORMAT_NAME = "workload-data-generator.manifest"
 MANIFEST_FORMAT_MAJOR = 1
-MANIFEST_FORMAT_MINOR = 3  # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition
+MANIFEST_FORMAT_MINOR = 4  # 1.1: plan_sha256; 1.2: shard; 1.3: partition_by, sort_by, partition; 1.4: parquet
 MANIFEST_FORMAT = f"{MANIFEST_FORMAT_NAME}/{MANIFEST_FORMAT_MAJOR}.{MANIFEST_FORMAT_MINOR}"
 
 
@@ -46,6 +46,15 @@ class TableOutput(Model):
     sort_by: list[str] | None = None  # row order inside each file (nulls first), then row number
 
 
+class ParquetOutput(Model):
+    """How Parquet files were written (data_format "parquet")."""
+
+    compression: Literal["zstd", "snappy", "none"]
+    compression_level: Int | None = None  # zstd only
+    row_group_rows: Int  # rows per row group, at most
+    created_by: str  # the files' created_by: engine and version
+
+
 class Shard(Model):
     """The part of the chunks one process wrote: chunk i of the plan (counting every chunk of every
     table in plan order) belongs to shard i mod count."""
@@ -60,12 +69,15 @@ class GenerationManifest(Model):
     plan_format: str
     config_fingerprint: str
     seed: str
-    data_format: Literal["csv"]
+    data_format: Literal["csv", "parquet"]
+    # TableOutput.planned_bytes stays in canonical CSV bytes whatever the format (the size target);
+    # bytes are what was written in data_format
     tables: list[TableOutput]
     # SHA-256 of the canonical plan.json text the data was generated from
     plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     # set in a shard's manifest (manifest.shard-<index>-of-<count>.json); merged manifests have none
     shard: Shard | None = None
+    parquet: ParquetOutput | None = None  # set when data_format is "parquet"
 
     @field_validator("manifest_format")
     @classmethod

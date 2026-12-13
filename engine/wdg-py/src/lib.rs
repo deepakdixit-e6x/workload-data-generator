@@ -70,7 +70,10 @@ impl Engine {
     /// temporary file renamed into place, with `layouts`: table -> (partition columns, sort
     /// columns). With `journal`, appends a JSON line per completed chunk to it. Returns one tuple
     /// per file, in the order of `work`.
-    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None))]
+    /// `format`: "csv" or "parquet"; Parquet: `compression` "zstd" (at `compression_level`),
+    /// "snappy" or "none", `row_group_rows` rows per row group.
+    #[pyo3(signature = (out_dir, work, threads=None, layouts=None, journal=None, format="csv", compression="zstd", compression_level=None, row_group_rows=None))]
+    #[allow(clippy::too_many_arguments)]
     fn generate_chunks(
         &self,
         py: Python<'_>,
@@ -79,7 +82,12 @@ impl Engine {
         threads: Option<usize>,
         layouts: Option<HashMap<String, ColumnLists>>,
         journal: Option<String>,
+        format: &str,
+        compression: &str,
+        compression_level: Option<i32>,
+        row_group_rows: Option<usize>,
     ) -> PyResult<Vec<FileTuple>> {
+        let fmt = output_format(format, compression, compression_level, row_group_rows)?;
         let mut by_index = HashMap::new();
         for (table, (partition, sort)) in layouts.unwrap_or_default() {
             let t = self
@@ -108,6 +116,7 @@ impl Engine {
                 &work,
                 &by_index,
                 journal.as_deref().map(Path::new),
+                fmt,
             )
         });
         // a layout the data cannot take is the caller's error; anything else is the file system's
@@ -158,9 +167,57 @@ impl Engine {
     }
 }
 
+/// The output format named by the Python API's arguments.
+fn output_format(
+    format: &str,
+    compression: &str,
+    level: Option<i32>,
+    row_group_rows: Option<usize>,
+) -> PyResult<wdg_core::Format> {
+    match format {
+        "csv" => Ok(wdg_core::Format::Csv),
+        "parquet" => {
+            let compression = match (compression, level) {
+                ("zstd", l) => {
+                    let l = l.unwrap_or(wdg_core::write::DEFAULT_ZSTD_LEVEL);
+                    if !(1..=22).contains(&l) {
+                        return Err(PyValueError::new_err("zstd level must be 1..22"));
+                    }
+                    wdg_core::Compression::Zstd(l)
+                }
+                ("snappy", None) => wdg_core::Compression::Snappy,
+                ("none", None) => wdg_core::Compression::None,
+                (c, Some(_)) if c == "snappy" || c == "none" => {
+                    return Err(PyValueError::new_err(format!(
+                        "{c} takes no compression level"
+                    )))
+                }
+                (c, _) => {
+                    return Err(PyValueError::new_err(format!(
+                        "unknown compression {c:?}: zstd, snappy or none"
+                    )))
+                }
+            };
+            let row_group_rows = row_group_rows.unwrap_or(wdg_core::write::DEFAULT_ROW_GROUP_ROWS);
+            if row_group_rows == 0 {
+                return Err(PyValueError::new_err("row_group_rows must be positive"));
+            }
+            Ok(wdg_core::Format::Parquet(wdg_core::ParquetOptions {
+                compression,
+                row_group_rows,
+            }))
+        }
+        other => Err(PyValueError::new_err(format!(
+            "unknown format {other:?}: csv or parquet"
+        ))),
+    }
+}
+
 #[pyfunction]
-fn chunk_file(table: &str, chunk: u64) -> String {
-    wdg_core::write::chunk_file(table, chunk)
+#[pyo3(signature = (table, chunk, format="csv"))]
+fn chunk_file(table: &str, chunk: u64, format: &str) -> PyResult<String> {
+    let f = output_format(format, "zstd", None, None)?;
+    Ok(wdg_core::write::chunk_file_as(table, chunk, f))
 }
 
 #[pymodule]
@@ -168,5 +225,11 @@ fn _engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
     m.add_function(wrap_pyfunction!(chunk_file, m)?)?;
     m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
+    m.add("CREATED_BY", wdg_core::write::created_by())?;
+    m.add("DEFAULT_ZSTD_LEVEL", wdg_core::write::DEFAULT_ZSTD_LEVEL)?;
+    m.add(
+        "DEFAULT_ROW_GROUP_ROWS",
+        wdg_core::write::DEFAULT_ROW_GROUP_ROWS,
+    )?;
     Ok(())
 }

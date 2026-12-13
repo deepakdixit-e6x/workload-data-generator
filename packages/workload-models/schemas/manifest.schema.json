@@ -1,5 +1,5 @@
 {
- "$comment": "workload-data-generator.manifest/1.3",
+ "$comment": "workload-data-generator.manifest/1.4",
  "$defs": {
   "ChunkFile": {
    "additionalProperties": false,
@@ -97,6 +97,66 @@
     "sha256"
    ],
    "title": "ChunkFile",
+   "type": "object"
+  },
+  "ParquetOutput": {
+   "additionalProperties": false,
+   "description": "How Parquet files were written (data_format \"parquet\").",
+   "properties": {
+    "compression": {
+     "enum": [
+      "zstd",
+      "snappy",
+      "none"
+     ],
+     "title": "Compression",
+     "type": "string"
+    },
+    "compression_level": {
+     "anyOf": [
+      {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "pattern": "^-?(0|[1-9][0-9]*)$",
+         "type": "string"
+        }
+       ],
+       "description": "integer; a decimal string when its magnitude exceeds 2^53"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Compression Level"
+    },
+    "created_by": {
+     "title": "Created By",
+     "type": "string"
+    },
+    "row_group_rows": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "pattern": "^-?(0|[1-9][0-9]*)$",
+       "type": "string"
+      }
+     ],
+     "description": "integer; a decimal string when its magnitude exceeds 2^53",
+     "title": "Row Group Rows"
+    }
+   },
+   "required": [
+    "compression",
+    "row_group_rows",
+    "created_by"
+   ],
+   "title": "ParquetOutput",
    "type": "object"
   },
   "Shard": {
@@ -240,7 +300,10 @@
    "type": "string"
   },
   "data_format": {
-   "const": "csv",
+   "enum": [
+    "csv",
+    "parquet"
+   ],
    "title": "Data Format",
    "type": "string"
   },
@@ -251,6 +314,17 @@
   "manifest_format": {
    "title": "Manifest Format",
    "type": "string"
+  },
+  "parquet": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/ParquetOutput"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
   },
   "plan_format": {
    "title": "Plan Format",
