@@ -4,7 +4,11 @@
 # material go into any layer; pass credentials at run time (docs/ext/container-and-wheels.md).
 #
 #   docker buildx build --platform linux/amd64,linux/arm64 \
-#     --build-arg VERSION=0.1.0rc1 --build-arg REVISION=$(git rev-parse HEAD) -t <ref> .
+#     --annotation "index:org.opencontainers.image.source=https://github.com/deepakdixit-e6x/workload-data-generator" \
+#     --build-arg VERSION=0.1.0rc1 --build-arg REVISION=$(git rev-parse HEAD) -t <ref> --push .
+#
+# The --annotation puts the source on the multi-arch index, which is where GitHub looks to link a
+# pushed image to the repository; the LABEL below only reaches each platform's image.
 
 # --- stage 1: build the wheels -----------------------------------------------------------------
 # Runs on the build machine's own platform and cross-compiles the engine for the target platform
